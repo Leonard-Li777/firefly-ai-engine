@@ -147,14 +147,29 @@ async function main() {
     assets['win32-x64'] = zipPath
   }
 
-  // 查找 Linux x64
-  const linuxDebDir = path.join(artifactsDir, 'firefly-ai-engine-linux-deb')
-  if (fs.existsSync(linuxDebDir)) {
-    const tarName = `firefly-ai-engine-${version}-linux-x64.tar.gz`
-    const tarPath = path.join(stagedDir, tarName)
-    log(`📦 正在打包 Linux x64 -> ${tarName}`)
-    compressToArchive(linuxDebDir, tarPath)
-    assets['linux-x64'] = { path: tarPath, ext: 'tar.gz' }
+  // 查找 Linux x64 & arm64（兼容既有 firefly-ai-engine-linux-deb 命名）
+  const linuxTargets = [
+    {
+      platformKey: 'linux-x64',
+      candidateDirs: ['firefly-ai-engine-linux-x64-deb', 'firefly-ai-engine-linux-deb']
+    },
+    {
+      platformKey: 'linux-arm64',
+      candidateDirs: ['firefly-ai-engine-linux-arm64-deb']
+    }
+  ]
+
+  for (const { platformKey, candidateDirs } of linuxTargets) {
+    const matchedDir = candidateDirs
+      .map(dirName => path.join(artifactsDir, dirName))
+      .find(dirPath => fs.existsSync(dirPath))
+    if (matchedDir) {
+      const tarName = `firefly-ai-engine-${version}-${platformKey}.tar.gz`
+      const tarPath = path.join(stagedDir, tarName)
+      log(`📦 正在打包 ${platformKey} -> ${tarName}`)
+      compressToArchive(matchedDir, tarPath)
+      assets[platformKey] = { path: tarPath, ext: 'tar.gz' }
+    }
   }
 
   if (Object.keys(assets).length === 0) {
@@ -168,6 +183,7 @@ async function main() {
         if (f.includes('darwin-arm64')) assets['darwin-arm64'] = { path: full, ext: 'tar.gz' }
         if (f.includes('darwin-x64')) assets['darwin-x64'] = { path: full, ext: 'tar.gz' }
         if (f.includes('linux-x64')) assets['linux-x64'] = { path: full, ext: 'tar.gz' }
+        if (f.includes('linux-arm64')) assets['linux-arm64'] = { path: full, ext: 'tar.gz' }
       }
     }
   }
