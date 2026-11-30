@@ -147,6 +147,7 @@ pub const DEFAULT_WORKER_NAMES: [&str; 10] = [
 /// 上层任何一次请求失败触发的重复拉起都能造成这种误杀。
 /// 现在只清理真正无人认领的残留，多实例并存也不会互相残杀。
 pub fn kill_stale_workers(target_names: &[&str], exclude_pid: Option<u32>) -> usize {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut killed_count = 0;
     #[cfg(windows)]
     {
@@ -338,6 +339,7 @@ fn get_process_exe_path(pid: u32) -> Option<std::path::PathBuf> {
 }
 
 /// 判断可执行文件路径是否位于指定目录内（Windows 大小写不敏感且统一正反斜杠）
+#[cfg(windows)]
 fn is_path_under_directory(exe_path: &std::path::Path, dir: &std::path::Path) -> bool {
     let exe_str = exe_path.to_string_lossy().replace('/', "\\").to_lowercase();
     let dir_str = dir.to_string_lossy().replace('/', "\\").to_lowercase();
@@ -355,6 +357,7 @@ fn is_path_under_directory(exe_path: &std::path::Path, dir: &std::path::Path) ->
 /// 否则将导致全局 Job 彻底失效并误杀所有并发运行的无关 Worker。
 /// 本函数通过 PID 遍历定向过滤与强杀，附带超时等待。
 pub fn terminate_processes_in_dir(dir: &std::path::Path, timeout_ms: u32) -> usize {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut terminated_count = 0;
     #[cfg(windows)]
     {

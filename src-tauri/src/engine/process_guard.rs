@@ -635,7 +635,6 @@ impl ProcessGuard {
             }
             #[cfg(not(windows))]
             {
-                use tokio::signal::unix::{SignalKind, signal};
                 let pid = child.id().unwrap_or(0);
                 if pid > 0 {
                     unsafe {
