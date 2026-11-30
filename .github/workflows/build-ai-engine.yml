@@ -72,6 +72,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
+      # 私有资源仓 firefly-resources 在独立公开仓中不再是同级目录，
+      # 装配前必须单独检出，并通过 FIREFLY_RESOURCES_DIR 告知装配脚本。
+      - name: Checkout firefly-resources (private)
+        uses: actions/checkout@v4
+        with:
+          repository: Leonard-Li777/firefly-resources
+          ref: master
+          token: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          path: .firefly-resources
+
       # 核心：根据目标平台与架构自动装配 fastfetch 与 llama-model-download
       - name: Setup Engine Resources (fastfetch & llama-model-download)
         shell: bash
@@ -79,6 +89,7 @@ jobs:
           node scripts/setup-extra-resources.cjs --platform=${{ matrix.os_name }} --arch=${{ matrix.arch }}
         env:
           GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          FIREFLY_RESOURCES_DIR: ${{ github.workspace }}/.firefly-resources
 
       - name: Build Frontend & Tauri App
         run: |
@@ -135,6 +146,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
+      # 私有资源仓 firefly-resources 在独立公开仓中不再是同级目录，
+      # 装配前必须单独检出，并通过 FIREFLY_RESOURCES_DIR 告知装配脚本。
+      - name: Checkout firefly-resources (private)
+        uses: actions/checkout@v4
+        with:
+          repository: Leonard-Li777/firefly-resources
+          ref: master
+          token: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          path: .firefly-resources
+
       # 核心：装配 Windows x64 二进制工具
       - name: Setup Engine Resources (fastfetch & llama-model-download)
         shell: pwsh
@@ -142,6 +163,7 @@ jobs:
           node scripts/setup-extra-resources.cjs --platform=win32 --arch=x64
         env:
           GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          FIREFLY_RESOURCES_DIR: ${{ github.workspace }}/.firefly-resources
 
       - name: Build Frontend & Tauri App
         run: |
@@ -210,6 +232,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
+      # 私有资源仓 firefly-resources 在独立公开仓中不再是同级目录，
+      # 装配前必须单独检出，并通过 FIREFLY_RESOURCES_DIR 告知装配脚本。
+      - name: Checkout firefly-resources (private)
+        uses: actions/checkout@v4
+        with:
+          repository: Leonard-Li777/firefly-resources
+          ref: master
+          token: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          path: .firefly-resources
+
       # 核心：装配 Linux 对应架构二进制工具 (x64 / arm64)
       - name: Setup Engine Resources (fastfetch & llama-model-download)
         shell: bash
@@ -218,6 +250,7 @@ jobs:
           node scripts/setup-extra-resources.cjs --platform=linux --arch=${{ matrix.arch.engine_arch }}
         env:
           GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          FIREFLY_RESOURCES_DIR: ${{ github.workspace }}/.firefly-resources
 
       - name: Build Frontend & Tauri App (${{ matrix.arch.name }} / ${{ matrix.bundle_type }})
         run: |

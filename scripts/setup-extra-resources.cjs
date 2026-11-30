@@ -28,9 +28,18 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const assemblerPath = path.resolve(ENGINE_ROOT, '../firefly-resources/lib/product-assembler.js')
+  // 资源仓定位优先级：
+  // 1. FIREFLY_RESOURCES_DIR 显式指定（独立公开仓 CI 用，资源仓单独 checkout 到别处）
+  // 2. 单体仓历史布局 ../firefly-resources（apps/firefly-ai-engine 的同级目录）
+  const resourcesDir = process.env.FIREFLY_RESOURCES_DIR
+    ? path.resolve(process.env.FIREFLY_RESOURCES_DIR)
+    : path.resolve(ENGINE_ROOT, '../firefly-resources')
+  const assemblerPath = path.join(resourcesDir, 'lib', 'product-assembler.js')
   if (!fs.existsSync(assemblerPath)) {
-    throw new Error(`[engine-setup] 未找到统一产品装配器: ${assemblerPath}`)
+    throw new Error(
+      `[engine-setup] 未找到统一产品装配器: ${assemblerPath}` +
+        '（若在独立仓 CI 运行，请先检出 firefly-resources 并设置 FIREFLY_RESOURCES_DIR）'
+    )
   }
   const { assembleProduct } = require(assemblerPath)
   const platform = args.platform === 'darwin' ? 'darwin' : args.platform === 'win32' ? 'win32' : 'linux'
