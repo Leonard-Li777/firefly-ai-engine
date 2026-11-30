@@ -1,22 +1,10 @@
-'use strict'
+import fs from 'fs'
+import path from 'path'
+import { spawnSync } from 'child_process'
+import { fileURLToPath } from 'url'
 
-/**
- * Firefly AI Engine 发布至统一资源中心 (firefly-resources) 聚合脚本
- *
- * 职责：
- * 1. 扫描 build-ai-engine.yml 下载的多平台构建构件 (Windows, macOS, Linux)
- * 2. 规范化打包并按 naming.js 规则命名为标准资产：
- *    - firefly-ai-engine-v{version}-win32-x64.zip
- *    - firefly-ai-engine-v{version}-darwin-arm64.tar.gz
- *    - firefly-ai-engine-v{version}-darwin-x64.tar.gz
- *    - firefly-ai-engine-v{version}-linux-x64.tar.gz
- * 3. 组装 manifest 并调用 publish-resources.js 双端发布 (GitHub Release + Cloudflare R2)
- * 4. 提交并推送 index.json
- */
-
-const fs = require('fs')
-const path = require('path')
-const { spawnSync } = require('child_process')
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
 
 const RESOURCE_ID = 'firefly-ai-engine'
 
@@ -273,11 +261,12 @@ async function main() {
   }
 }
 
-if (require.main === module) {
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename
+if (isMain) {
   main().catch(err => {
     console.error(`❌ 执行失败: ${err.message}`)
     process.exit(1)
   })
 }
 
-module.exports = { main }
+export { main }
