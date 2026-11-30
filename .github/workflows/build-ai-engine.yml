@@ -1,0 +1,300 @@
+name: firefly-ai-engine-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform_macos:
+        description: '构建 macOS 平台 (arm64 Apple Silicon & x64 Intel)'
+        required: false
+        type: boolean
+        default: true
+      platform_windows:
+        description: '构建 Windows 平台 (x64)'
+        required: false
+        type: boolean
+        default: true
+      platform_linux:
+        description: '构建 Linux 平台 (x64 & arm64 deb & rpm)'
+        required: false
+        type: boolean
+        default: true
+  push:
+    tags:
+      - 'engine-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  # ─────────────────────────────────────────────────────────────
+  # Job 1 & 2: macOS (Apple Silicon arm64 + Intel x64)
+  # ─────────────────────────────────────────────────────────────
+  build-macos:
+    name: Build macOS (${{ matrix.name }})
+    if: |
+      always() &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_macos == 'true' || github.event.inputs.platform_macos == true)))
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+            target: aarch64-apple-darwin
+            os_name: darwin
+            name: Apple Silicon (arm64)
+          - os: macos-15-intel
+            arch: x64
+            target: x86_64-apple-darwin
+            os_name: darwin
+            name: Intel (x64)
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      # 核心：根据目标平台与架构自动装配 fastfetch 与 llama-model-download
+      - name: Setup Engine Resources (fastfetch & llama-model-download)
+        shell: bash
+        run: |
+          node scripts/setup-extra-resources.cjs --platform=${{ matrix.os_name }} --arch=${{ matrix.arch }}
+        env:
+          GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Build Frontend & Tauri App
+        run: |
+          pnpm run build
+          pnpm exec tauri build --target ${{ matrix.target }}
+
+      - name: Stage macOS Runtime Artifacts
+        shell: bash
+        run: |
+          STAGE_DIR="dist/stage-macos-${{ matrix.arch }}"
+          mkdir -p "$STAGE_DIR"
+          cp "src-tauri/target/${{ matrix.target }}/release/firefly-ai-engine" "$STAGE_DIR/"
+          chmod +x "$STAGE_DIR/firefly-ai-engine"
+          if [ -d "build/extraResources" ]; then
+            mkdir -p "$STAGE_DIR/build/extraResources"
+            cp -r build/extraResources/* "$STAGE_DIR/build/extraResources/"
+          fi
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefly-ai-engine-${{ matrix.target }}
+          path: dist/stage-macos-${{ matrix.arch }}/
+
+  # ─────────────────────────────────────────────────────────────
+  # Job 3: Windows (x64)
+  # ─────────────────────────────────────────────────────────────
+  build-windows:
+    name: Build Windows (x64)
+    if: |
+      always() &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_windows == 'true' || github.event.inputs.platform_windows == true)))
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      # 核心：装配 Windows x64 二进制工具
+      - name: Setup Engine Resources (fastfetch & llama-model-download)
+        shell: pwsh
+        run: |
+          node scripts/setup-extra-resources.cjs --platform=win32 --arch=x64
+        env:
+          GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Build Frontend & Tauri App
+        run: |
+          pnpm run build
+          pnpm exec tauri build --target x86_64-pc-windows-msvc
+
+      - name: Stage Windows Runtime Artifacts
+        shell: pwsh
+        run: |
+          $stage = "dist/stage-win32-x64"
+          New-Item -ItemType Directory -Force -Path $stage
+          Copy-Item "src-tauri/target/x86_64-pc-windows-msvc/release/firefly-ai-engine.exe" -Destination $stage -Force
+          if (Test-Path "build/extraResources") {
+            New-Item -ItemType Directory -Force -Path "$stage/build/extraResources"
+            Copy-Item -Path "build/extraResources/*" -Destination "$stage/build/extraResources" -Recurse -Force
+          }
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefly-ai-engine-windows-x64
+          path: dist/stage-win32-x64/
+
+  # ─────────────────────────────────────────────────────────────
+  # Job 4 & 5: Linux (x64 & arm64 deb & rpm)
+  # ─────────────────────────────────────────────────────────────
+  build-linux:
+    name: Build Linux (${{ matrix.arch.name }} / ${{ matrix.bundle_type }})
+    if: |
+      always() &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_linux == 'true' || github.event.inputs.platform_linux == true)))
+    runs-on: ${{ matrix.arch.runner }}
+    container:
+      # Debian 12 bookworm (glibc 2.36) + Node 24（pnpm 11.26.0 依赖 Node >= 22.13 的 node:sqlite）
+      image: node:24-bookworm
+    strategy:
+      fail-fast: false
+      matrix:
+        bundle_type: [deb, rpm]
+        arch:
+          - name: x64
+            runner: ubuntu-latest
+            engine_arch: x64
+          - name: arm64
+            runner: ubuntu-22.04-arm
+            engine_arch: arm64
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Linux Build Dependencies (WebKit2GTK, RPM tools, etc.)
+        run: |
+          apt-get update && apt-get install -y \
+            build-essential curl wget file libssl-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev dpkg rpm git
+
+      - name: Install Rust Toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Install pnpm
+        run: npm install -g pnpm@11.26.0
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      # 核心：装配 Linux 对应架构二进制工具 (x64 / arm64)
+      - name: Setup Engine Resources (fastfetch & llama-model-download)
+        shell: bash
+        run: |
+          source $HOME/.cargo/env || true
+          node scripts/setup-extra-resources.cjs --platform=linux --arch=${{ matrix.arch.engine_arch }}
+        env:
+          GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Build Frontend & Tauri App (${{ matrix.arch.name }} / ${{ matrix.bundle_type }})
+        run: |
+          source $HOME/.cargo/env || true
+          pnpm run build
+          pnpm exec tauri build --bundles ${{ matrix.bundle_type }}
+
+      - name: Stage Linux Runtime Artifacts
+        shell: bash
+        run: |
+          STAGE_DIR="dist/stage-linux-${{ matrix.arch.name }}"
+          mkdir -p "$STAGE_DIR"
+          cp "src-tauri/target/release/firefly-ai-engine" "$STAGE_DIR/"
+          chmod +x "$STAGE_DIR/firefly-ai-engine"
+          if [ -d "build/extraResources" ]; then
+            mkdir -p "$STAGE_DIR/build/extraResources"
+            cp -r build/extraResources/* "$STAGE_DIR/build/extraResources/"
+          fi
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefly-ai-engine-linux-${{ matrix.arch.name }}-${{ matrix.bundle_type }}
+          path: dist/stage-linux-${{ matrix.arch.name }}/
+
+  # ─────────────────────────────────────────────────────────────
+  # Job 6: 聚合发布至统一资源中心 (GitHub Release + Cloudflare R2)
+  # ─────────────────────────────────────────────────────────────
+  publish-engine:
+    name: 聚合发布多平台构件至 firefly-resources 与 R2
+    needs: [build-macos, build-windows, build-linux]
+    if: |
+      always() && !cancelled() &&
+      !contains(needs.*.result, 'failure') &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Engine Repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+
+      - name: Download All Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: firefly-ai-engine-*
+          path: dist/artifacts
+
+      - name: Clone firefly-resources
+        shell: bash
+        env:
+          PAT: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+        run: |
+          if [ -z "$PAT" ]; then
+            echo "::error::缺失 PRO_SUBMODULE_TOKEN 或 GH_PAT，无法访问私有 firefly-resources 仓库！"
+            exit 1
+          fi
+          # 资源仓权威分支已统一为 master（main 已废弃，见 preset-resources.lock.json）
+          git clone --depth 1 --branch master \
+            "https://x-access-token:${PAT}@github.com/Leonard-Li777/firefly-resources.git" \
+            "$GITHUB_WORKSPACE/unisource-repo"
+
+      - name: Publish Engine to firefly-resources & Cloudflare R2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+        run: |
+          node scripts/publish-engine-to-firefly-resources.js \
+            dist/artifacts \
+            --fr "$GITHUB_WORKSPACE/unisource-repo" \
+            --force
