@@ -70,7 +70,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       # 私有资源仓 firefly-resources 在独立公开仓中不再是同级目录，
       # 装配前必须单独检出，并通过 FIREFLY_RESOURCES_DIR 告知装配脚本。
@@ -144,7 +144,7 @@ jobs:
           targets: x86_64-pc-windows-msvc
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       # 私有资源仓 firefly-resources 在独立公开仓中不再是同级目录，
       # 装配前必须单独检出，并通过 FIREFLY_RESOURCES_DIR 告知装配脚本。
@@ -230,7 +230,7 @@ jobs:
         run: npm install -g pnpm@11.26.0
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       # 私有资源仓 firefly-resources 在独立公开仓中不再是同级目录，
       # 装配前必须单独检出，并通过 FIREFLY_RESOURCES_DIR 告知装配脚本。
