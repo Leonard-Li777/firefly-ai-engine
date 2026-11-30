@@ -788,7 +788,10 @@
     "de-DE": "Wechseln Sie unter \"Engine und Hardware\" zu CPU Engine und versuchen Sie erneut zu starten",
     "fr-FR": "Basculez vers le moteur CPU dans \"Moteur et matériel\" et réessayez de démarrer",
     "ko-KR": "\"엔진 및 하드웨어\"에서 중앙 처리 장치 엔진으로 전환하고 다시 시작하십시오",
-    "$files": ["src/lib/error-analyzer.ts(5342-5370)", "src/lib/error-analyzer.ts(5537-5565)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(5342-5370)",
+      "src/lib/error-analyzer.ts(5537-5565)"
+    ],
     "$id": 1432
   },
   "当前环境无法运行本地 AI": {
@@ -886,7 +889,10 @@
     "de-DE": "Die ausführbare Engine-Datei wurde nicht gefunden und die Bereitstellung ist möglicherweise unvollständig",
     "fr-FR": "Le fichier exécutable du moteur n'a pas été trouvé et le déploiement est peut-être incomplet",
     "ko-KR": "엔진 실행 파일을 찾을 수 없으며 배포가 완료되지 않았을 수 있습니다",
-    "$files": ["src/lib/error-analyzer.ts(5915-5937)", "src/lib/error-analyzer.ts(6132-6154)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(5915-5937)",
+      "src/lib/error-analyzer.ts(6132-6154)"
+    ],
     "$id": 1433
   },
   "重新安装应用或恢复引擎组件": {
@@ -1120,7 +1126,10 @@
     "de-DE": "Der Engine-Inferenzdienst konnte nicht erfolgreich gestartet werden, oder der Port war abnormal",
     "fr-FR": "Le service d'inférence du moteur n'a pas réussi à démarrer ou le port était anormal",
     "ko-KR": "엔진 추론 서비스가 성공적으로 시작되지 않았거나 포트가 비정상이었습니다",
-    "$files": ["src/lib/error-analyzer.ts(6961-6982)", "src/lib/error-analyzer.ts(7217-7238)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(6961-6982)",
+      "src/lib/error-analyzer.ts(7217-7238)"
+    ],
     "$id": 1434
   },
   "检查端口是否被占用，稍后重试启动": {
@@ -1167,7 +1176,10 @@
     "de-DE": "Schalten Sie die Rechenengine unter \"Engine und Hardware\" um oder wählen Sie die CPU-Engine aus und versuchen Sie es erneut",
     "fr-FR": "Basculez le moteur de calcul dans \"Moteur et matériel\" ou sélectionnez le moteur CPU et réessayez",
     "ko-KR": "\"엔진 및 하드웨어\"에서 컴퓨팅 엔진을 전환하거나 프로세서 엔진을 선택하고 다시 시도하십시오",
-    "$files": ["src/lib/error-analyzer.ts(7080-7112)", "src/lib/error-analyzer.ts(7340-7372)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(7080-7112)",
+      "src/lib/error-analyzer.ts(7340-7372)"
+    ],
     "$id": 1435
   },
   "引擎异常崩溃": {
@@ -9326,7 +9338,9 @@
     "de-DE": "Wechseln Sie unter „Engine & Hardware“ in den CPU- oder Kompatibilitätsmodus.",
     "fr-FR": "Passez en mode CPU ou compatibilité dans \"Moteur et matériel\"",
     "ko-KR": "\"엔진 및 하드웨어\"에서 CPU 또는 호환 모드로 전환하세요.",
-    "$files": ["src/lib/error-analyzer.ts(5148-5174)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(5148-5174)"
+    ],
     "$id": 470
   },
   "启用兼容模式后重试启动": {
@@ -9339,7 +9353,9 @@
     "de-DE": "Versuchen Sie den Bootvorgang erneut, nachdem Sie den Kompatibilitätsmodus aktiviert haben",
     "fr-FR": "Réessayez de démarrer après avoir activé le mode de compatibilité",
     "ko-KR": "호환 모드를 활성화한 후 부팅을 다시 시도하세요.",
-    "$files": ["src/lib/error-analyzer.ts(5543-5558)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(5543-5558)"
+    ],
     "$id": 476
   },
   "在「引擎与硬件」中强制使用 CPU 模式": {
@@ -9352,7 +9368,9 @@
     "de-DE": "CPU-Modus in Engine & Hardware erzwingen",
     "fr-FR": "Forcer le mode CPU dans Moteur et matériel",
     "ko-KR": "엔진 및 하드웨어에서 강제 CPU 모드",
-    "$files": ["src/lib/error-analyzer.ts(5862-5886)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(5862-5886)"
+    ],
     "$id": 480
   },
   "未找到 llama.cpp 引擎可执行文件，部署可能不完整": {
@@ -9365,7 +9383,9 @@
     "de-DE": "Die ausführbare Datei der llama.cpp-Engine wurde nicht gefunden. Die Bereitstellung ist möglicherweise unvollständig",
     "fr-FR": "L'exécutable du moteur lama.cpp est introuvable, le déploiement peut être incomplet",
     "ko-KR": "llama.cpp 엔진 실행 파일을 찾을 수 없습니다. 배포가 불완전할 수 있습니다.",
-    "$files": ["src/lib/error-analyzer.ts(6126-6159)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(6126-6159)"
+    ],
     "$id": 483
   },
   "在「引擎与硬件」中切换到 CPU 模式": {
@@ -9378,7 +9398,9 @@
     "de-DE": "Wechseln Sie unter „Engine und Hardware“ in den CPU-Modus.",
     "fr-FR": "Passer en mode CPU dans \"Moteur et matériel\"",
     "ko-KR": "\"엔진 및 하드웨어\"에서 CPU 모드로 전환",
-    "$files": ["src/lib/error-analyzer.ts(6987-7010)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(6987-7010)"
+    ],
     "$id": 496
   },
   "llama.cpp 服务未能成功启动或端口异常": {
@@ -9391,7 +9413,9 @@
     "de-DE": "Der Dienst llama.cpp konnte nicht erfolgreich gestartet werden oder der Port war abnormal.",
     "fr-FR": "Le service llama.cpp n'a pas pu démarrer correctement ou le port était anormal.",
     "ko-KR": "llama.cpp 서비스를 성공적으로 시작하지 못했거나 포트가 비정상이었습니다.",
-    "$files": ["src/lib/error-analyzer.ts(7222-7249)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(7222-7249)"
+    ],
     "$id": 498
   },
   "切换计算引擎或强制 CPU 模式后重试": {
@@ -9404,7 +9428,9 @@
     "de-DE": "Versuchen Sie es erneut, nachdem Sie die Rechen-Engine gewechselt oder den CPU-Modus erzwungen haben",
     "fr-FR": "Réessayez après avoir changé de moteur de calcul ou forcé le mode CPU",
     "ko-KR": "컴퓨팅 엔진을 전환하거나 CPU 모드를 강제 적용한 후 다시 시도하세요.",
-    "$files": ["src/lib/error-analyzer.ts(7351-7374)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(7351-7374)"
+    ],
     "$id": 501
   },
   "尝试手动配置引擎为 CPU 模式": {
@@ -9417,7 +9443,9 @@
     "de-DE": "Versuchen Sie, den CPU-Modus in den Einstellungen zu erzwingen und das Minimalmodell zu verwenden",
     "fr-FR": "Essayez de forcer le mode CPU dans les paramètres et utilisez le modèle minimal",
     "ko-KR": "설정에서 CPU 모드를 강제로 켜고 최소 모델을 사용해 보세요.",
-    "$files": ["src/lib/error-analyzer.ts(7703-7723)"],
+    "$files": [
+      "src/lib/error-analyzer.ts(7703-7723)"
+    ],
     "$id": 506
   },
   "单步最大预测 token 数，增大可提升高命中率下的加速比，但会轻微增加显存压力 (默认: 5)": {
@@ -9480,7 +9508,9 @@
     "de-DE": "Wurde erfolgreich zur Modellliste hinzugefügt. Bitte gehen Sie zur Ansicht zur Liste",
     "fr-FR": "A été ajouté avec succès à la liste des modèles, veuillez accéder à la liste pour voir",
     "ko-KR": "모델 목록에 성공적으로 추가되었습니다. 보려면 목록으로 이동하세요.",
-    "$files": ["src/components/model/custom-model-add-card.tsx(2044-2067)"],
+    "$files": [
+      "src/components/model/custom-model-add-card.tsx(2044-2067)"
+    ],
     "$id": 690
   },
   "嗅探完成，已作为标准模型卡片加入下方模型列表": {
@@ -9493,7 +9523,9 @@
     "de-DE": "Das Schnüffeln ist abgeschlossen und wurde als Standardmodellkarte zur Modellliste unten hinzugefügt.",
     "fr-FR": "Le reniflage est terminé et a été ajouté à la liste des modèles ci-dessous en tant que carte modèle standard.",
     "ko-KR": "스니핑이 완료되어 아래 모델 목록에 표준 모델 카드로 추가되었습니다.",
-    "$files": ["src/components/model/custom-model-add-card.tsx(2117-2143)"],
+    "$files": [
+      "src/components/model/custom-model-add-card.tsx(2117-2143)"
+    ],
     "$id": 691
   },
   "自由添加 ModelScope / HuggingFace 托管的任意 GGUF 模型文件，并加入上面待下载模型列表。": {
@@ -9506,7 +9538,9 @@
     "de-DE": "Fühlen Sie sich frei, alle von ModelScope / HuggingFace gehosteten GGUF-Modelldateien hinzuzufügen und sie der Liste der oben herunterzuladenden Modelle hinzuzufügen.",
     "fr-FR": "N'hésitez pas à ajouter tous les fichiers de modèles GGUF hébergés par ModelScope / HuggingFace et à les ajouter à la liste des modèles à télécharger ci-dessus.",
     "ko-KR": "ModelScope / HuggingFace에서 호스팅하는 GGUF 모델 파일을 자유롭게 추가하고 위에서 다운로드할 모델 목록에 추가하세요.",
-    "$files": ["src/components/model/custom-model-add-card.tsx(2766-2829)"],
+    "$files": [
+      "src/components/model/custom-model-add-card.tsx(2766-2829)"
+    ],
     "$id": 693
   }
 }
