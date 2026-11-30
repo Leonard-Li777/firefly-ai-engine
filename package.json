@@ -49,14 +49,5 @@
     "typescript": "5.9.3",
     "vite": "6.4.1",
     "vitest": "3.2.4"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "@tailwindcss/oxide",
-      "core-js",
-      "core-js-pure",
-      "protobufjs"
-    ]
   }
 }

@@ -1,0 +1,15 @@
+# pnpm 11 起，构建脚本白名单已从 package.json 的 "pnpm.onlyBuiltDependencies"
+# 迁移到本文件（pnpm-workspace.yaml 是 pnpm 11 的配置落点），且默认策略由
+# "忽略构建脚本仅告警" 升级为 "直接以 ERR_PNPM_IGNORED_BUILDS 失败退出"。
+#
+# allowBuilds：显式放行本仓依赖树中带 postinstall 的包。
+# strictDepBuilds: false：兜底。若某平台新增了未在此登记的构建脚本依赖，
+# 只降级为日志告警而不整体中断 CI（告警仍会打印包名，便于及时补登记）。
+allowBuilds:
+  esbuild: true
+  "@tailwindcss/oxide": true
+  core-js: true
+  core-js-pure: true
+  protobufjs: true
+
+strictDepBuilds: false
