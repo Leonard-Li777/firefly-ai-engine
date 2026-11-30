@@ -13,8 +13,10 @@ index = "https://rsproxy.cn/crates.io-index"
 [net]
 git-fetch-with-cli = true
 
-[build]
-rustc-wrapper = "sccache"
+# 注意：不要在本文件写 [build] rustc-wrapper = "sccache"。
+# sccache 属于「本机装没装」的开发机优化，写进仓库会让没有 sccache 的
+# CI runner 与外部贡献者直接报 `could not execute process sccache ... program not found`。
+# 需要本地加速的，请写进各自的用户级配置（~/.cargo/config.toml）。
 
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "linker=rust-lld.exe"]
