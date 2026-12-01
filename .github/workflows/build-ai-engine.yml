@@ -317,15 +317,12 @@ jobs:
             "https://x-access-token:${PAT}@github.com/Leonard-Li777/firefly-resources.git" \
             "$GITHUB_WORKSPACE/unisource-repo"
 
-      - name: Publish Engine to firefly-resources & Cloudflare R2
+      - name: Publish Engine to firefly-resources (R2 & Signing delegated to hot-engines-signing)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          # R2 写凭据与 OFFLINE_BUNDLE_PRIVATE_KEY 已物理收敛至公开仓受保护 environment: hot-engines-signing
         run: |
           node scripts/publish-engine-to-firefly-resources.js \
             dist/artifacts \

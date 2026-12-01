@@ -28,12 +28,17 @@ function parseArgs(argv) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  // 资源仓定位优先级：
-  // 1. FIREFLY_RESOURCES_DIR 显式指定（独立公开仓 CI 用，资源仓单独 checkout 到别处）
-  // 2. 单体仓历史布局 ../firefly-resources（apps/firefly-ai-engine 的同级目录）
-  const resourcesDir = process.env.FIREFLY_RESOURCES_DIR
-    ? path.resolve(process.env.FIREFLY_RESOURCES_DIR)
-    : path.resolve(ENGINE_ROOT, '../firefly-resources')
+  // 私有资源仓定位优先级：
+  // 1. FIREFLY_PRIVATE_RESOURCES_DIR 显式指定（CI 检出至 .firefly-resources-private 或本地覆盖）
+  // 2. 兄弟目录 ../../firefly-resources-private（单仓根外独立私有仓）
+  // 3. 兼容回退 FIREFLY_RESOURCES_DIR
+  const resourcesDir = process.env.FIREFLY_PRIVATE_RESOURCES_DIR
+    ? path.resolve(process.env.FIREFLY_PRIVATE_RESOURCES_DIR)
+    : fs.existsSync(path.resolve(ENGINE_ROOT, '../../../firefly-resources-private'))
+      ? path.resolve(ENGINE_ROOT, '../../../firefly-resources-private')
+      : process.env.FIREFLY_RESOURCES_DIR
+        ? path.resolve(process.env.FIREFLY_RESOURCES_DIR)
+        : path.resolve(ENGINE_ROOT, '../firefly-resources-private')
   const assemblerPath = path.join(resourcesDir, 'lib', 'product-assembler.js')
   if (!fs.existsSync(assemblerPath)) {
     throw new Error(
