@@ -5,14 +5,14 @@
   "models": [
     {
       "id": "Vortecks/LFM3-1.7B-Heretic-Abliterated-GGUF:Q4_K_M",
-      "name": "LFM3 1.7B（Limiter•Léger）",
+      "name": "LFM3 1.7B（Sans restriction•Léger）",
       "company": "Vortecks",
       "parameterSize": "1.7B",
       "intelligenceLevel": 2,
       "modelSize": "1.02GB",
       "totalSize": "1.02GB",
       "recommended": true,
-      "description": "La mémoire vidéo est insuffisante, et si vous souhaitez classer correctement les fichiers, vous devez me choisir pour restreindre la version (Ablitérée).",
+      "description": "Peu de VRAM mais besoin d’une classification précise ? Choisissez cette version sans restriction (Abliterated).",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": false,
@@ -25,8 +25,8 @@
         "quality": "high"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Texte uniquement",
         "Léger",
@@ -39,7 +39,7 @@
     },
     {
       "id": "alexwkleung/LFM3-1.7B-Ablated-GGUF:Q4_K_M",
-      "name": "LFM3 1.7B（Évasion de prison•Léger）",
+      "name": "LFM3 1.7B（Non censuré•Léger）",
       "company": "alexwkleung",
       "parameterSize": "1.7B",
       "intelligenceLevel": 2,
@@ -59,8 +59,8 @@
         "quality": "high"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Texte uniquement",
         "Léger",
@@ -162,7 +162,7 @@
       "tags": [
         "Léger",
         "Multimodal",
-        "Évasion de prison",
+        "Non censuré",
         "Performances à coût élevé"
       ],
       "recommendedConfig": {
@@ -235,13 +235,13 @@
     },
     {
       "id": "Abiray/MiniCPM5-2B-heretic-abliterated-GGUF:Q4_K_M",
-      "name": "MiniCPM5 2B（Haute qualité•Évasion de prison）",
+      "name": "MiniCPM5 2B（Haute qualité•Non censuré）",
       "company": "Abiray",
       "parameterSize": "2B",
       "intelligenceLevel": 3,
       "totalSize": "1.45GB",
       "recommended": true,
-      "description": "La mémoire vidéo est insuffisante, et si vous souhaitez classer correctement les fichiers, vous devez me choisir pour restreindre la version (Ablitérée).",
+      "description": "Peu de VRAM mais besoin d’une classification précise ? Choisissez cette version sans restriction (Abliterated).",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": false,
@@ -254,8 +254,8 @@
         "quality": "high"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Texte uniquement",
         "Le chinois est meilleur"
@@ -267,13 +267,13 @@
     },
     {
       "id": "mradermacher/MiniCPM5-1B-Uncensored-GGUF:Q4_K_M",
-      "name": "MiniCPM5 1B（Mieux•Évasion de prison）",
+      "name": "MiniCPM5 1B（Mieux•Non censuré）",
       "company": "mradermacher",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
       "totalSize": "656MB",
       "recommended": true,
-      "description": "MiniCPM5 1B est utilisé pour revoir la version jailbreakée. Il est très petit et ne prend en charge que l'analyse de texte.",
+      "description": "Version non censurée de MiniCPM5 1B : taille ultra-compacte, analyse de texte uniquement.",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": false,
@@ -286,8 +286,8 @@
         "quality": "medium"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Texte uniquement",
         "Léger",
@@ -301,7 +301,7 @@
     },
     {
       "id": "zensignGG/MiniCPM5-1B-Claude-Opus-Fable5-V2-Thinking-heretic-GGUF:Q4KM",
-      "name": "MiniCPM5 1B（Mieux•Évasion de prison）",
+      "name": "MiniCPM5 1B（Mieux•Non censuré）",
       "company": "zensignGG",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
@@ -320,8 +320,8 @@
         "quality": "medium"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Texte uniquement",
         "Léger",
@@ -359,7 +359,7 @@
       },
       "tags": [
         "Multimodal",
-        "Rapide",
+        "jeûner",
         "Audio",
         "L'anglais est meilleur"
       ],
@@ -375,13 +375,13 @@
       "modelSize": "694MB",
       "mmprojSize": "858MB",
       "dsparkSize": "418MB",
-      "name": "MiniCPM-V 4.7 1B（Petit canon en acier à lecture d'images•Évasion de prison）",
+      "name": "MiniCPM-V 4.7 1B（Champion compact de la vision•Non censuré）",
       "company": "dealignai",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
       "totalSize": "1.52GB",
       "recommended": true,
-      "description": "Version de reconnaissance et de révision de carte multimodale MiniCPM-V 4.7 1B, prend en charge l'analyse de texte et d'image et peut télécharger le modèle de brouillon DSpark pour accélérer le raisonnement.",
+      "description": "Version multimodale de vision non censurée MiniCPM-V 4.7 1B : prend en charge l'analyse de texte et d'images, avec accélération possible via le modèle brouillon DSpark.",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": true,
@@ -395,8 +395,8 @@
         "quality": "high"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Multimodal",
         "Reconnaissance optique de caractères",
@@ -415,13 +415,13 @@
       "modelSize": "694MB",
       "mmprojSize": "858MB",
       "dsparkSize": "418MB",
-      "name": "MiniCPM-V 4.7 1B（Petit canon en acier à lecture d'images•Évasion de prison）",
+      "name": "MiniCPM-V 4.7 1B（Champion compact de la vision•Non censuré）",
       "company": "dealignai",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
       "totalSize": "1.52GB",
       "recommended": true,
-      "description": "Version de reconnaissance et de révision de carte multimodale MiniCPM-V 4.7 1B, prend en charge l'analyse de texte et d'image et peut télécharger le modèle de brouillon DSpark pour accélérer le raisonnement.",
+      "description": "Version multimodale de vision non censurée MiniCPM-V 4.7 1B : prend en charge l'analyse de texte et d'images, avec accélération possible via le modèle brouillon DSpark.",
       "source": "modelscope",
       "quantization": "Q4_K_M",
       "isMultiModal": true,
@@ -435,8 +435,8 @@
         "quality": "high"
       },
       "tags": [
-        "Limiter",
-        "Évasion de prison",
+        "Sans restriction",
+        "Non censuré",
         "NSFW",
         "Multimodal",
         "Reconnaissance optique de caractères",
@@ -475,7 +475,7 @@
       },
       "tags": [
         "Multimodal",
-        "Rapide",
+        "jeûner",
         "Audio",
         "L'anglais est meilleur"
       ],
@@ -486,7 +486,7 @@
     },
     {
       "id": "mudler/gemma-4-26B-A4B-it-heretic-APEX-GGUF",
-      "name": "Gemma 4 26B-it（Tout-Puissant）",
+      "name": "Gemma 4 26B-it（Polyvalent）",
       "company": "Mudler",
       "parameterSize": "26B",
       "intelligenceLevel": 4,
@@ -510,9 +510,9 @@
         "quality": "very_high"
       },
       "tags": [
-        "Évasion de prison",
+        "Non censuré",
         "NSFW",
-        "Évasion de prison",
+        "Non censuré",
         "L'anglais est meilleur"
       ],
       "recommendedConfig": {
@@ -522,7 +522,7 @@
     },
     {
       "id": "unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL",
-      "name": "Gemma 4 E2B-it QAT（Tout-Puissant - force principale）",
+      "name": "Gemma 4 E2B-it QAT（Polyvalent principal）",
       "company": "unsloth",
       "parameterSize": "2B",
       "intelligenceLevel": 2,
@@ -566,7 +566,7 @@
       "mmproj": "F16",
       "mmprojSize": "940MB",
       "draftSize": "100MB",
-      "name": "Gemma 4 E2B-it QAT MTP（Polyvalent – ​​grande vitesse）",
+      "name": "Gemma 4 E2B-it QAT MTP（Polyvalent – grande vitesse）",
       "company": "unsloth",
       "parameterSize": "2B",
       "intelligenceLevel": 2,
@@ -601,7 +601,7 @@
     },
     {
       "id": "OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-GGUF:PQ2_0",
-      "name": "Bonsai 2 ternary 27B（2 bits•Évasion de prison）",
+      "name": "Bonsai 2 ternary 27B（2 bits•Non censuré）",
       "company": "OS-Software",
       "parameterSize": "27B",
       "intelligenceLevel": 3,
@@ -625,8 +625,8 @@
       },
       "tags": [
         "2 bits",
-        "Évasion de prison",
-        "Évasion de prison",
+        "Non censuré",
+        "Non censuré",
         "NSFW",
         "Multimodal",
         "Mémoire vidéo faible"
@@ -638,7 +638,7 @@
     },
     {
       "id": "OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-GGUF:PTQ1_0",
-      "name": "Bonsai 2 ternary 27B（Super-compression•Évasion de prison）",
+      "name": "Bonsai 2 ternary 27B（Super-compression•Non censuré）",
       "company": "OS-Software",
       "parameterSize": "27B",
       "intelligenceLevel": 3,
@@ -662,8 +662,8 @@
       },
       "tags": [
         "1-bit",
-        "Évasion de prison",
-        "Évasion de prison",
+        "Non censuré",
+        "Non censuré",
         "NSFW",
         "Multimodal",
         "Mémoire vidéo faible"
@@ -778,7 +778,7 @@
     },
     {
       "id": "HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF:Q4_K_P",
-      "name": "Qwen 3.8 27B（Évasion de prison）",
+      "name": "Qwen 3.8 27B（Non censuré）",
       "company": "HauhauCS",
       "parameterSize": "27B",
       "intelligenceLevel": 4,
@@ -801,8 +801,8 @@
         "quality": "very_high"
       },
       "tags": [
-        "Évasion de prison",
-        "Évasion de prison",
+        "Non censuré",
+        "Non censuré",
         "NSFW",
         "Multimodal",
         "Grands paramètres",

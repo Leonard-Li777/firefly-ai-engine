@@ -5,14 +5,14 @@
   "models": [
     {
       "id": "Vortecks/LFM3-1.7B-Heretic-Abliterated-GGUF:Q4_K_M",
-      "name": "LFM3 1.7B（Begrenzen•Leicht）",
+      "name": "LFM3 1.7B（Uneingeschränkt•Leicht）",
       "company": "Vortecks",
       "parameterSize": "1.7B",
       "intelligenceLevel": 2,
       "modelSize": "1.02GB",
       "totalSize": "1.02GB",
       "recommended": true,
-      "description": "Es ist nicht genügend Videospeicher vorhanden, und wenn Sie Dateien richtig klassifizieren möchten, müssen Sie mich auswählen, um die Version einzuschränken (Abliteriert).",
+      "description": "Wenig VRAM, aber dennoch präzise Dateiklassifizierung gewünscht? Wählen Sie diese uneingeschränkte Version (Abliterated).",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": false,
@@ -25,8 +25,8 @@
         "quality": "high"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Nur Text",
         "Leicht",
@@ -39,7 +39,7 @@
     },
     {
       "id": "alexwkleung/LFM3-1.7B-Ablated-GGUF:Q4_K_M",
-      "name": "LFM3 1.7B（Gefängnisausbruch•Leicht）",
+      "name": "LFM3 1.7B（Unzensiert•Leicht）",
       "company": "alexwkleung",
       "parameterSize": "1.7B",
       "intelligenceLevel": 2,
@@ -59,8 +59,8 @@
         "quality": "high"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Nur Text",
         "Leicht",
@@ -162,7 +162,7 @@
       "tags": [
         "Leicht",
         "Multimodal",
-        "Gefängnisausbruch",
+        "Unzensiert",
         "Hohe Kostenleistung"
       ],
       "recommendedConfig": {
@@ -235,13 +235,13 @@
     },
     {
       "id": "Abiray/MiniCPM5-2B-heretic-abliterated-GGUF:Q4_K_M",
-      "name": "MiniCPM5 2B（Hohe Qualität•Gefängnisausbruch）",
+      "name": "MiniCPM5 2B（Hohe Qualität•Unzensiert）",
       "company": "Abiray",
       "parameterSize": "2B",
       "intelligenceLevel": 3,
       "totalSize": "1.45GB",
       "recommended": true,
-      "description": "Es ist nicht genügend Videospeicher vorhanden, und wenn Sie Dateien richtig klassifizieren möchten, müssen Sie mich auswählen, um die Version einzuschränken (Abliteriert).",
+      "description": "Wenig VRAM, aber dennoch präzise Dateiklassifizierung gewünscht? Wählen Sie diese uneingeschränkte Version (Abliterated).",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": false,
@@ -254,8 +254,8 @@
         "quality": "high"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Nur Text",
         "Chinesisch ist besser"
@@ -267,13 +267,13 @@
     },
     {
       "id": "mradermacher/MiniCPM5-1B-Uncensored-GGUF:Q4_K_M",
-      "name": "MiniCPM5 1B（Besser•Gefängnisausbruch）",
+      "name": "MiniCPM5 1B（Besser•Unzensiert）",
       "company": "mradermacher",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
       "totalSize": "656MB",
       "recommended": true,
-      "description": "MiniCPM5 1B wird verwendet, um die Version mit Jailbreak zu überprüfen. Es ist sehr klein und unterstützt nur die Textanalyse.",
+      "description": "Unzensierte Version von MiniCPM5 1B — extrem kompakt, nur für Textanalyse.",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": false,
@@ -286,8 +286,8 @@
         "quality": "medium"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Nur Text",
         "Leicht",
@@ -301,7 +301,7 @@
     },
     {
       "id": "zensignGG/MiniCPM5-1B-Claude-Opus-Fable5-V2-Thinking-heretic-GGUF:Q4KM",
-      "name": "MiniCPM5 1B（Besser•Gefängnisausbruch）",
+      "name": "MiniCPM5 1B（Besser•Unzensiert）",
       "company": "zensignGG",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
@@ -320,8 +320,8 @@
         "quality": "medium"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Nur Text",
         "Leicht",
@@ -359,7 +359,7 @@
       },
       "tags": [
         "Multimodal",
-        "Schnell",
+        "rasch",
         "Audio",
         "Englisch ist besser"
       ],
@@ -375,13 +375,13 @@
       "modelSize": "694MB",
       "mmprojSize": "858MB",
       "dsparkSize": "418MB",
-      "name": "MiniCPM-V 4.7 1B（Bildlesbare kleine Stahlkanone•Gefängnisausbruch）",
+      "name": "MiniCPM-V 4.7 1B（Kompaktes Vision-Kraftpaket•Unzensiert）",
       "company": "dealignai",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
       "totalSize": "1.52GB",
       "recommended": true,
-      "description": "MiniCPM-V 4.7 1B multimodale Kartenerkennungs- und Überprüfungsversion, unterstützt Text- und Bildanalyse und kann das DSpark-Entwurfsmodell herunterladen, um das Denken zu beschleunigen.",
+      "description": "Unzensierte multimodale Vision-Version von MiniCPM-V 4.7 1B: unterstützt Text- und Bildanalyse sowie das DSpark-Entwurfsmodell zur Inferenzbeschleunigung.",
       "source": "huggingface",
       "quantization": "Q4_K_M",
       "isMultiModal": true,
@@ -395,8 +395,8 @@
         "quality": "high"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Multimodal",
         "OCR",
@@ -415,13 +415,13 @@
       "modelSize": "694MB",
       "mmprojSize": "858MB",
       "dsparkSize": "418MB",
-      "name": "MiniCPM-V 4.7 1B（Bildlesbare kleine Stahlkanone•Gefängnisausbruch）",
+      "name": "MiniCPM-V 4.7 1B（Kompaktes Vision-Kraftpaket•Unzensiert）",
       "company": "dealignai",
       "parameterSize": "1B",
       "intelligenceLevel": 2,
       "totalSize": "1.52GB",
       "recommended": true,
-      "description": "MiniCPM-V 4.7 1B multimodale Kartenerkennungs- und Überprüfungsversion, unterstützt Text- und Bildanalyse und kann das DSpark-Entwurfsmodell herunterladen, um das Denken zu beschleunigen.",
+      "description": "Unzensierte multimodale Vision-Version von MiniCPM-V 4.7 1B: unterstützt Text- und Bildanalyse sowie das DSpark-Entwurfsmodell zur Inferenzbeschleunigung.",
       "source": "modelscope",
       "quantization": "Q4_K_M",
       "isMultiModal": true,
@@ -435,8 +435,8 @@
         "quality": "high"
       },
       "tags": [
-        "Begrenzen",
-        "Gefängnisausbruch",
+        "Uneingeschränkt",
+        "Unzensiert",
         "NSFW",
         "Multimodal",
         "OCR",
@@ -475,7 +475,7 @@
       },
       "tags": [
         "Multimodal",
-        "Schnell",
+        "rasch",
         "Audio",
         "Englisch ist besser"
       ],
@@ -486,7 +486,7 @@
     },
     {
       "id": "mudler/gemma-4-26B-A4B-it-heretic-APEX-GGUF",
-      "name": "Gemma 4 26B-it（Allmächtig）",
+      "name": "Gemma 4 26B-it（Allround）",
       "company": "Mudler",
       "parameterSize": "26B",
       "intelligenceLevel": 4,
@@ -510,9 +510,9 @@
         "quality": "very_high"
       },
       "tags": [
-        "Gefängnisausbruch",
+        "Unzensiert",
         "NSFW",
-        "Gefängnisausbruch",
+        "Unzensiert",
         "Englisch ist besser"
       ],
       "recommendedConfig": {
@@ -522,7 +522,7 @@
     },
     {
       "id": "unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL",
-      "name": "Gemma 4 E2B-it QAT（Allmächtig – Hauptkraft）",
+      "name": "Gemma 4 E2B-it QAT（Allround-Flaggschiff）",
       "company": "unsloth",
       "parameterSize": "2B",
       "intelligenceLevel": 2,
@@ -601,7 +601,7 @@
     },
     {
       "id": "OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-GGUF:PQ2_0",
-      "name": "Bonsai 2 ternary 27B（2-Bit•Gefängnisausbruch）",
+      "name": "Bonsai 2 ternary 27B（2-Bit•Unzensiert）",
       "company": "OS-Software",
       "parameterSize": "27B",
       "intelligenceLevel": 3,
@@ -625,8 +625,8 @@
       },
       "tags": [
         "2-Bit",
-        "Gefängnisausbruch",
-        "Gefängnisausbruch",
+        "Unzensiert",
+        "Unzensiert",
         "NSFW",
         "Multimodal",
         "Wenig Videospeicher"
@@ -638,7 +638,7 @@
     },
     {
       "id": "OS-Software/Ternary-Bonsai-2-27B-Uncensored-Heretic-GGUF:PTQ1_0",
-      "name": "Bonsai 2 ternary 27B（Super Kompression•Gefängnisausbruch）",
+      "name": "Bonsai 2 ternary 27B（Super Kompression•Unzensiert）",
       "company": "OS-Software",
       "parameterSize": "27B",
       "intelligenceLevel": 3,
@@ -662,8 +662,8 @@
       },
       "tags": [
         "1 Bit",
-        "Gefängnisausbruch",
-        "Gefängnisausbruch",
+        "Unzensiert",
+        "Unzensiert",
         "NSFW",
         "Multimodal",
         "Wenig Videospeicher"
@@ -778,7 +778,7 @@
     },
     {
       "id": "HauhauCS/Qwen3.8-27B-Uncensored-HauhauCS-Aggressive-MTP-GGUF:Q4_K_P",
-      "name": "Qwen 3.8 27B（Gefängnisausbruch）",
+      "name": "Qwen 3.8 27B（Unzensiert）",
       "company": "HauhauCS",
       "parameterSize": "27B",
       "intelligenceLevel": 4,
@@ -801,8 +801,8 @@
         "quality": "very_high"
       },
       "tags": [
-        "Gefängnisausbruch",
-        "Gefängnisausbruch",
+        "Unzensiert",
+        "Unzensiert",
         "NSFW",
         "Multimodal",
         "Große Parameter",
