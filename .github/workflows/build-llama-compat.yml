@@ -287,7 +287,7 @@ jobs:
         env:
           PAT: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
         run: |
-          git clone --depth 1 --branch main \
+          git clone --depth 1 --branch master \
             "https://x-access-token:${PAT}@github.com/Leonard-Li777/firefly-resources.git" \
             "$GITHUB_WORKSPACE/unisource-repo"
 
