@@ -222,7 +222,19 @@ async function main() {
     spawnSync('git', ['-C', frDir, 'commit', '-m', `ci: 登记 llama-cpp ${tag} 跨平台推理资产`], {
       stdio: 'inherit'
     })
-    spawnSync('git', ['-C', frDir, 'push', 'origin', 'HEAD'], { stdio: 'inherit' })
+    let pushed = false
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const pushRes = spawnSync('git', ['-C', frDir, 'push', 'origin', 'HEAD'], { stdio: 'inherit' })
+      if (pushRes.status === 0) {
+        pushed = true
+        break
+      }
+      log(`⚠️ 推送冲突（第 ${attempt} 次），执行 git pull --rebase 后重试...`)
+      spawnSync('git', ['-C', frDir, 'pull', '--rebase', 'origin', 'master'], { stdio: 'inherit' })
+    }
+    if (!pushed) {
+      throw new Error('ERR_LLAMA_INDEX_PUSH_CONFLICT: 经 3 次 rebase 重试仍无法推送 index.json')
+    }
     log(`🎉 统一资源中心索引更新推送完成！`)
   } else {
     log(`ℹ️ index.json 无变化，跳过提交`)
