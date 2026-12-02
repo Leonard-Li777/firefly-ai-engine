@@ -213,48 +213,8 @@ jobs:
           name: llama-${{ needs.resolve-tag.outputs.tag }}-official-mirror
           path: dist/official/*
 
-  publish-r2-and-rotate:
-    name: Publish R2 & Two-Version Rotation
-    needs: [resolve-tag, build-compat-matrix, sync-official-assets]
-    runs-on: ubuntu-latest
-    if: needs.resolve-tag.outputs.needed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload_r2)
-    steps:
-      - name: Checkout repository scripts
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Download Custom Compat Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: llama-${{ needs.resolve-tag.outputs.tag }}-bin-win-*-x64
-          path: dist/all
-          merge-multiple: true
-
-      - name: Download Official Mirror Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: llama-${{ needs.resolve-tag.outputs.tag }}-official-mirror
-          path: dist/all
-
-      - name: Publish to Cloudflare R2 & Rotate Versions
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-        run: |
-          # --report 让发布脚本具备「上游应有 vs 本地落地」差集：缺包即中止，绝不写半套清单
-          node scripts/publish-engine-r2.cjs \
-            --tag ${{ needs.resolve-tag.outputs.tag }} \
-            --dir dist/all \
-            --report dist/all/_mirror-report.json
-
   publish-unisource:
-    name: Publish llama.cpp to firefly-resources & R2
+    name: Publish llama.cpp to firefly-resources (GitHub Release + index)
     needs: [resolve-tag, build-compat-matrix, sync-official-assets]
     runs-on: ubuntu-latest
     if: needs.resolve-tag.outputs.needed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload_r2)
@@ -291,14 +251,10 @@ jobs:
             "https://x-access-token:${PAT}@github.com/Leonard-Li777/firefly-resources.git" \
             "$GITHUB_WORKSPACE/unisource-repo"
 
-      - name: Publish llama.cpp to firefly-resources (GitHub Release + R2)
+      - name: Publish llama.cpp to firefly-resources (GitHub Release only; R2 delegated to protected environment)
         env:
           GH_TOKEN: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
         run: |
           node scripts/publish-llama-to-firefly-resources.cjs \
             --tag ${{ needs.resolve-tag.outputs.tag }} \
@@ -310,7 +266,7 @@ jobs:
     name: Publish Custom Compat to GitHub Release
     needs: [resolve-tag, build-compat-matrix]
     runs-on: ubuntu-latest
-    if: needs.resolve-tag.outputs.needed == 'true' && github.event_name == 'workflow_dispatch' && inputs.upload_release
+    if: needs.resolve-tag.outputs.needed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload_release || inputs.upload_r2)
     steps:
       - name: Download Custom Compat Artifacts
         uses: actions/download-artifact@v4
@@ -338,36 +294,18 @@ jobs:
             - `llama-${{ needs.resolve-tag.outputs.tag }}-bin-win-cpu-noavx-x64.zip`: 关闭所有 AVX 指令集（纯 SSE4.2 兜底），拯救老奔腾/赛扬等全系无 AVX 机器，杜绝 `0xC000001D` 崩溃。
             - `llama-${{ needs.resolve-tag.outputs.tag }}-bin-win-vulkan-compat-x64.zip`: 宽容型 Vulkan 1.2 规范构建，锁定 AVX1 主机端代码，适配 Pascal 架构老 N 卡（GTX 1060 等）及老驱动/旧核显。
 
-  verify-manifest:
-    name: Verify Published Manifest (Contract + Size Truth)
-    needs: [resolve-tag, publish-r2-and-rotate]
+  dispatch-protected-r2:
+    name: Dispatch Protected R2 Publish (firefly-resources/hot-engines-signing)
+    needs: [resolve-tag, publish-github-release, publish-unisource]
     runs-on: ubuntu-latest
+    if: needs.resolve-tag.outputs.needed == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload_r2)
     steps:
-      - name: Checkout repository scripts
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Download Custom Compat Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: llama-${{ needs.resolve-tag.outputs.tag }}-bin-win-*-x64
-          path: dist/all
-          merge-multiple: true
-
-      - name: Download Official Mirror Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: llama-${{ needs.resolve-tag.outputs.tag }}-official-mirror
-          path: dist/all
-
-      # 发布成功 = 线上清单可验证：latestVersion 对得上、必需档位键齐全、体积与产物字节一致
-      - name: Verify live manifest
+      - name: Trigger publish-llama-compat-r2.yml on firefly-resources@release
+        env:
+          GH_TOKEN: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
         run: |
-          node scripts/verify-llama-manifest.cjs \
-            --tag ${{ needs.resolve-tag.outputs.tag }} \
-            --dir dist/all \
-            --report dist/all/_mirror-report.json
+          gh workflow run publish-llama-compat-r2.yml \
+            -R Leonard-Li777/firefly-resources \
+            --ref release \
+            -f llama_tag="${{ needs.resolve-tag.outputs.tag }}" \
+            -f source_sha="${{ github.sha }}"
