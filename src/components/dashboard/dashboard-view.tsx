@@ -39,7 +39,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
     engineStatus,
     models,
     engineList,
-    fetchEngineList,
     runtimeParams,
     activeModelKey,
     activeLanguageModelKey,

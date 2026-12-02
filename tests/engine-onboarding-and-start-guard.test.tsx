@@ -92,7 +92,9 @@ describe('首次使用下载完成自动聚焦 & 引擎未就绪统一启动拦�
   it('尚未安装任何引擎时，在首页点击「启动服务」会拦截、弹 Toast 并自动跳转「引擎与硬件」页', async () => {
     const navigateSpy = vi.fn()
     useEngineStore.getState().setTabNavigator(navigateSpy)
+    const currentStatus = useEngineStore.getState().engineStatus
     useEngineStore.setState({
+      engineStatus: currentStatus ? { ...currentStatus, status: 'stopped' } : null,
       engineList: [
         {
           id: 'cuda12',
