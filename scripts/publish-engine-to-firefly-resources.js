@@ -254,7 +254,23 @@ async function main() {
       ['-C', frDir, 'commit', '-m', `ci: 发布 ${RESOURCE_ID} ${version} 多平台构件`],
       { stdio: 'inherit' }
     )
-    spawnSync('git', ['-C', frDir, 'push', 'origin', 'HEAD'], { stdio: 'inherit' })
+    let pushed = false
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const push = spawnSync('git', ['-C', frDir, 'push', 'origin', 'HEAD'], { stdio: 'inherit' })
+      if (push.status === 0) {
+        pushed = true
+        break
+      }
+      log(`⚠️ 第 ${attempt}/3 次推送冲突，执行 git pull --rebase origin master 重试...`)
+      const pull = spawnSync('git', ['-C', frDir, 'pull', '--rebase', 'origin', 'master'], {
+        stdio: 'inherit'
+      })
+      if (pull.status !== 0) {
+        spawnSync('git', ['-C', frDir, 'rebase', '--abort'], { stdio: 'ignore' })
+        throw new Error(`git pull --rebase 失败 (exit=${pull.status})`)
+      }
+    }
+    if (!pushed) throw new Error('推送 firefly-resources 连续 3 次冲突失败')
     log(`🎉 统一资源中心索引更新推送完成！`)
   } else {
     log(`ℹ️ index.json 无变化，跳过提交`)
