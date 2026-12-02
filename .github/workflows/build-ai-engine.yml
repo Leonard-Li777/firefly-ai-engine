@@ -306,10 +306,10 @@ jobs:
       - name: Clone firefly-resources
         shell: bash
         env:
-          PAT: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          PAT: ${{ secrets.RESOURCES_WRITE_TOKEN || secrets.GH_PAT }}
         run: |
           if [ -z "$PAT" ]; then
-            echo "::error::缺失 PRO_SUBMODULE_TOKEN 或 GH_PAT，无法访问私有 firefly-resources 仓库！"
+            echo "::error::缺失 RESOURCES_WRITE_TOKEN 或 GH_PAT，无法访问 firefly-resources 仓库！"
             exit 1
           fi
           # 资源仓权威分支已统一为 master（main 已废弃，见 preset-resources.lock.json）
@@ -320,11 +320,32 @@ jobs:
       - name: Publish Engine to firefly-resources (R2 & Signing delegated to hot-engines-signing)
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
-          GITHUB_TOKEN: ${{ secrets.PRO_SUBMODULE_TOKEN || secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.RESOURCES_WRITE_TOKEN || secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.RESOURCES_WRITE_TOKEN || secrets.GH_PAT }}
           # R2 写凭据与 OFFLINE_BUNDLE_PRIVATE_KEY 已物理收敛至公开仓受保护 environment: hot-engines-signing
         run: |
           node scripts/publish-engine-to-firefly-resources.js \
             dist/artifacts \
             --fr "$GITHUB_WORKSPACE/unisource-repo" \
             --force
+
+      - name: Promote firefly-resources release & dispatch hot-engine envelope signing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RESOURCES_WRITE_TOKEN || secrets.GH_PAT }}
+        run: |
+          cd "$GITHUB_WORKSPACE/unisource-repo"
+          ASSET_SHA=$(git rev-parse HEAD)
+          ENGINE_VER=$(node -e "const idx=JSON.parse(require('fs').readFileSync('index.json','utf8')); console.log(idx.resources?.['firefly-ai-engine']?.latest || '')")
+          if [ -z "$ENGINE_VER" ]; then
+            echo "::error::无法从 index.json 读取 firefly-ai-engine.latest"
+            exit 1
+          fi
+          git push origin "HEAD:refs/heads/release"
+          gh workflow run sign-hot-engine-envelope.yml \
+            -R Leonard-Li777/firefly-resources \
+            --ref release \
+            -f engine_id=firefly-ai-engine \
+            -f version="${ENGINE_VER}" \
+            -f asset_sha="${ASSET_SHA}"
+          echo "✅ Promoted release (${ASSET_SHA}) & dispatched sign-hot-engine-envelope.yml (firefly-ai-engine@${ENGINE_VER})"
