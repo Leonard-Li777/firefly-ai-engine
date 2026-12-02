@@ -208,14 +208,17 @@ pub struct DeleteModelReq {
 
 // ─────────────────────── 辅助函数 ───────────────────────
 
-/// 生成唯一任务 ID
+/// 生成唯一任务 ID（毫秒时间戳 + 进程内单调原子序号，杜绝同毫秒并发提交模型与引擎下载导致 task_id 撞车覆写）
 fn new_task_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+    static TASK_SEQ: AtomicU64 = AtomicU64::new(1);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
-    format!("task_{}", ts)
+    let seq = TASK_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("task_{}_{}", ts, seq)
 }
 
 /// 从文件名中提取标准化量化标识（如 q4_k_m, q4km, ptq1_0, pq2_0 等，去除 ud- 前缀，纯小写）
@@ -5490,6 +5493,18 @@ mod tests {
         assert_eq!(s2, 8 * 1024 * 1024);
         assert_eq!(e2, 10 * 1024 * 1024 - 1);
         assert_eq!(e2 - s2 + 1, 2 * 1024 * 1024);
+    }
+
+    /// 回归测试：同毫秒并发调用 new_task_id 必须产出严格唯一的任务 ID，防止模型与引擎下载任务互相覆写
+    #[test]
+    fn test_new_task_id_unique_in_same_millisecond() {
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..100 {
+            let id = new_task_id();
+            assert!(id.starts_with("task_"));
+            assert!(ids.insert(id), "new_task_id 在连续调用中发生了重复碰撞");
+        }
+        assert_eq!(ids.len(), 100);
     }
 }
 
