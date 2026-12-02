@@ -12,8 +12,24 @@ import { t } from '../../languages'
 
 export const EngineTable: React.FC = () => {
   const { engineList, fetchEngineList, switchEngine, deleteEngine, switchingBackend, engineStatus } = useEngineStore()
+  const engineTableFocusSeq = useEngineStore(s => s.engineTableFocusSeq)
   const { state: downloadState, startDownload } = useEngineDownload()
   const [deletingBackend, setDeletingBackend] = useState<string | null>(null)
+  const [focusHighlighted, setFocusHighlighted] = useState(false)
+  const cardRef = React.useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (engineTableFocusSeq === 0) return
+    setFocusHighlighted(true)
+    const raf = requestAnimationFrame(() => {
+      cardRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    })
+    const timer = setTimeout(() => setFocusHighlighted(false), 3000)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(timer)
+    }
+  }, [engineTableFocusSeq])
 
   useEffect(() => {
     fetchEngineList()
@@ -44,7 +60,15 @@ export const EngineTable: React.FC = () => {
   })
 
   return (
-    <Card className="p-5 border border-border/80 rounded-2xl bg-card shadow-xs space-y-4">
+    <Card
+      ref={cardRef}
+      data-testid="engine-table-card"
+      className={`p-5 border rounded-2xl bg-card shadow-xs space-y-4 transition-all duration-300 ${
+        focusHighlighted
+          ? 'border-primary ring-2 ring-primary/30 shadow-md'
+          : 'border-border/80'
+      }`}
+    >
       <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1.5">
         <div>
           <Label className="text-base font-bold tracking-tight text-foreground flex items-center gap-2">

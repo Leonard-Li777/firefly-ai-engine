@@ -54,6 +54,13 @@ export const App: React.FC = () => {
   const fetchModels = useEngineStore(s => s.fetchModels)
   const runRegionDetection = useEngineStore(s => s.runRegionDetection)
   const startEngine = useEngineStore(s => s.startEngine)
+  const setTabNavigator = useEngineStore(s => s.setTabNavigator)
+
+  // 注册全局 Tab 导航器，使所有启动按钮在引擎尚未下载完成时可统一跳转到「引擎与硬件」页
+  useEffect(() => {
+    setTabNavigator(setActiveMainTab)
+    return () => setTabNavigator(null)
+  }, [setTabNavigator])
   const engineStatusValue = useEngineStore(s => s.engineStatus?.status)
   const enginePort = useEngineStore(s => s.engineStatus?.port)
   const engineStatusLastError = useEngineStore(s => s.engineStatus?.last_error ?? null)

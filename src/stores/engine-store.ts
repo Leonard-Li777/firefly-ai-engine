@@ -80,8 +80,19 @@ interface EngineStoreState {
   logsLoading: boolean
   /** 自由添加成功信号：面板据此切换到新模型所属来源页签（seq 保证同来源连续添加也能触发） */
   lastAddedSource: { source: string; seq: number } | null
+  /** 顶层 Tab 导航器（由 App.tsx 挂载时注册，供任意启动入口在引擎未就绪时统一跳往「引擎与硬件」页） */
+  tabNavigator: ((tab: string) => void) | null
+  /** 引擎卡片聚焦信号：跳转到「引擎与硬件」页后触发 EngineTable 平滑定位与高亮 */
+  engineTableFocusSeq: number
 
   // 动作
+  setTabNavigator: (nav: ((tab: string) => void) | null) => void
+  navigateToEngineTab: () => void
+  checkEngineReadyForStart: () => Promise<{
+    ready: boolean
+    reason?: 'downloading' | 'not_installed'
+    message?: string
+  }>
   fetchEngineStatus: (silent?: boolean) => Promise<void>
   fetchEngineList: () => Promise<void>
   startEngineDownload: (backend?: string) => Promise<boolean>
@@ -150,6 +161,63 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   logs: [],
   logsLoading: false,
   lastAddedSource: null,
+  tabNavigator: null,
+  engineTableFocusSeq: 0,
+
+  setTabNavigator: nav => set({ tabNavigator: nav }),
+
+  navigateToEngineTab: () => {
+    set(s => ({ engineTableFocusSeq: s.engineTableFocusSeq + 1 }))
+    get().tabNavigator?.('engine')
+  },
+
+  checkEngineReadyForStart: async () => {
+    // 1. 先检查引擎下载 / 解压进行态，避免用户误触发无效启动并第一时间引导至下载进度页
+    const dl = get().engineDownloadState
+    if (dl.isDownloading || dl.status === 'downloading' || dl.status === 'extracting') {
+      const msg =
+        dl.status === 'extracting'
+          ? t('计算引擎正在解压安装，请稍候完成后再启动服务')
+          : t('计算引擎正在下载中，请等待下载完毕后再启动服务')
+      toast.warning(msg, 5000, 'engine-start-blocked')
+      get().navigateToEngineTab()
+      return { ready: false, reason: 'downloading', message: msg }
+    }
+
+    // 2. 若引擎列表尚未拉取，先刷新一次再判定安装态，避免空列表漏判
+    let list = get().engineList
+    if (!Array.isArray(list) || list.length === 0) {
+      await get().fetchEngineList()
+      list = get().engineList
+    }
+
+    // 3. 再次校验（刷新期间可能检测到活跃下载任务）
+    const dlAfterFetch = get().engineDownloadState
+    if (
+      dlAfterFetch.isDownloading ||
+      dlAfterFetch.status === 'downloading' ||
+      dlAfterFetch.status === 'extracting'
+    ) {
+      const msg =
+        dlAfterFetch.status === 'extracting'
+          ? t('计算引擎正在解压安装，请稍候完成后再启动服务')
+          : t('计算引擎正在下载中，请等待下载完毕后再启动服务')
+      toast.warning(msg, 5000, 'engine-start-blocked')
+      get().navigateToEngineTab()
+      return { ready: false, reason: 'downloading', message: msg }
+    }
+
+    // 4. 引擎列表已加载但无任何已安装引擎：跳转「引擎与硬件」页引导下载
+    const hasInstalledEngine = Array.isArray(list) && list.some(e => e.isInstalled)
+    if (Array.isArray(list) && list.length > 0 && !hasInstalledEngine) {
+      const msg = t('尚未安装计算引擎，请先在此页下载适配您设备的引擎后再启动')
+      toast.warning(msg, 5000, 'engine-start-blocked')
+      get().navigateToEngineTab()
+      return { ready: false, reason: 'not_installed', message: msg }
+    }
+
+    return { ready: true }
+  },
 
   fetchEngineStatus: async (silent?: boolean) => {
     try {
@@ -754,6 +822,10 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     modelName?: string,
     isEmbedding?: boolean
   ) => {
+    // 统一前置守卫：若引擎仍在下载/解压或尚未安装，立即跳转「引擎与硬件」页并 Toast 提示，不发无效启动请求
+    const preflight = await get().checkEngineReadyForStart()
+    if (!preflight.ready) return false
+
     // 先切换/激活模型，再启动引擎服务
     const switched = await get().switchModel(modelId, source, localPath, modelName, isEmbedding)
     if (!switched) return false
@@ -795,6 +867,10 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   startEngine: async (options?: { mode?: 'language' | 'embedding'; modelId?: string }) => {
     try {
+      // 统一前置守卫：所有启动入口（仪表盘 / 聊天 / 模型列表 / 参数抽屉 / 重试）均先校验引擎就绪态
+      const preflight = await get().checkEngineReadyForStart()
+      if (!preflight.ready) return false
+
       set({ loading: true, error: null })
 
       // 若前端已选定激活语言模型且未显式指定 options，先确保主语言模型同步

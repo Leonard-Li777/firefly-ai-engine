@@ -47,6 +47,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { RuntimeParams } from '../../api/types'
 import { recommendComponentsForModel } from '../../lib/model-component-recommender'
 import { ModelDownloadPopover } from './model-download-popover'
+import { toast } from '../common/Toast'
 import {
   DEFAULT_MODEL_PARAMS,
   getModelCustomParams,
@@ -138,6 +139,8 @@ interface ModelRowProps {
   isEx?: boolean
   /** Desktop 深链引导的目标行：呼吸高亮光晕（Issue 0046 §3） */
   highlighted?: boolean
+  /** 模型刚下载完成后自动将焦点落到「激活并启动」按钮 */
+  autoFocusActivate?: boolean
   onActivate: (
     modelId: string,
     source?: string,
@@ -147,6 +150,8 @@ interface ModelRowProps {
   onOpenConfig: (model: ModelItem) => void
   /** 模型下载提交前的联动回调（PRD-0043：联动提交引擎包下载并提示双 tab 进度） */
   onDownloadSubmit?: (modelName?: string) => void
+  /** 模型下载完成并刷新列表后的回调：驱动父面板滚动至「已下载模型」区块并聚焦该模型 */
+  onDownloadCompleted?: (model: ModelItem) => void
 }
 
 /**
@@ -160,9 +165,11 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
   isActiveModel = false,
   isEx = false,
   highlighted = false,
+  autoFocusActivate = false,
   onActivate,
   onOpenConfig,
-  onDownloadSubmit
+  onDownloadSubmit,
+  onDownloadCompleted
 }) => {
   const { fetchModels, modelsDir } = useEngineStore()
   const hardware = useEngineStore(useShallow(s => s.engineStatus?.hardware ?? null))
@@ -203,16 +210,14 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
     } catch (e) {
       console.warn('自动对齐伴随模型超参开关失败:', e)
     } finally {
-      fetchModels()
+      await fetchModels()
+      onDownloadCompleted?.(model)
     }
   }, [
-    model.id,
-    model.mmproj,
-    model.isMultiModal,
-    model.dspark,
-    model.draftId,
+    model,
     saveModelParams,
-    fetchModels
+    fetchModels,
+    onDownloadCompleted
   ])
 
   const dlOptions = React.useMemo(
@@ -250,6 +255,14 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
   // 若用 isCurrent 判定会把另一槽位的模型也误标为「已启动」。
   const isModelRunning = isActiveModel && isEngineReady
   const isModelLaunching = isStartLaunching || (isActiveModel && isEngineStarting)
+  const activateStartBtnRef = React.useRef<HTMLButtonElement>(null)
+
+  // 模型刚下载完成并滚入「已下载模型」区块后，将键盘与视觉焦点落到「激活并启动」按钮
+  useEffect(() => {
+    if (autoFocusActivate && !isModelRunning && !isModelLaunching) {
+      activateStartBtnRef.current?.focus()
+    }
+  }, [autoFocusActivate, isModelRunning, isModelLaunching])
 
   // 处理「激活并启动」：切换模型 → 启动引擎服务
   const handleActivateAndStart = async () => {
@@ -411,13 +424,21 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
             : 'hover:bg-muted/30'
       }`}
     >
-      {/* 引导安装提示横幅（Desktop 深链聚焦目标模型时呈现，Issue 0046 §3） */}
-      {highlighted && (
+      {/* 聚焦引导横幅：区分「刚下载完成待启动」与「Desktop 深链引导安装」两类场景 */}
+      {autoFocusActivate ? (
+        <div
+          data-testid="model-downloaded-focus-banner"
+          className="flex items-center gap-2 rounded-t-lg border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span>{t('模型已下载完成，点击下方「激活并启动」即可开始使用')}</span>
+        </div>
+      ) : highlighted ? (
         <div className="flex items-center gap-2 rounded-t-lg border-b border-primary/30 bg-primary/10 px-4 py-1.5 text-[11px] font-medium text-primary">
           <Sparkles className="h-3.5 w-3.5 shrink-0" />
           <span>{t('高维修正需要该模型，请下载后启用')}</span>
         </div>
-      )}
+      ) : null}
 
       {/* 主行网格：与表头 7 列严格对齐 */}
       <div className={`${MODEL_GRID} px-4 pt-3 pb-1.5`}>
@@ -810,9 +831,14 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
                 </Badge>
               ) : (
                 <Button
+                  ref={activateStartBtnRef}
                   size="sm"
                   variant="default"
-                  className="h-7.5 text-xs px-3.5 rounded-lg font-bold shadow-xs shrink-0"
+                  className={`h-7.5 text-xs px-3.5 rounded-lg font-bold shadow-xs shrink-0 ${
+                    autoFocusActivate
+                      ? 'ring-2 ring-primary/40 ring-offset-2 ring-offset-background'
+                      : ''
+                  }`}
                   onClick={handleActivateAndStart}
                   disabled={isStartLaunching || isActivating}
                 >
@@ -1080,9 +1106,23 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
   const handleCloseDrawer = useCallback(() => setDrawerModel(null), [])
   /** 当前处于呼吸高亮状态的模型行 key（`${id}@${source}`） */
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null)
+  /** 下载完成后等待滚回「已下载模型」区块并聚焦的模型 key */
+  const [pendingDownloadedFocusKey, setPendingDownloadedFocusKey] = useState<string | null>(null)
+  /** 当前自动聚焦「激活并启动」按钮的模型 key */
+  const [autoFocusKey, setAutoFocusKey] = useState<string | null>(null)
   const listContainerRef = React.useRef<HTMLDivElement | null>(null)
   /** 已成功应用过聚焦的关键词：避免列表刷新时重复滚动/高亮 */
   const focusAppliedRef = React.useRef<string | null>(null)
+  /** 下载完成高亮消退计时器：独立于 pendingDownloadedFocusKey 生命周期，防止清 key 时误取消 */
+  const downloadHighlightTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (downloadHighlightTimerRef.current) {
+        clearTimeout(downloadHighlightTimerRef.current)
+      }
+    }
+  }, [])
 
   // 全局下载任务订阅与各源活跃下载计数统计
   const downloadTasks = useModelDownloadStore(s => s.tasks)
@@ -1131,6 +1171,41 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
     [triggerEngineAutoDownloadIfNeeded]
   )
 
+  /**
+   * 模型下载完成后的自动定位与引导反馈：
+   * - 切至该模型所属源页签，并登记待聚焦 key，待列表分组刷新后平滑滚回「已下载模型」区块；
+   * - 根据计算引擎是否已就绪弹出大白话完成提示，避免在引擎仍在下载时误导用户立即报错。
+   */
+  const handleModelDownloadCompleted = React.useCallback((completedModel: ModelItem) => {
+    const modelKey = `${completedModel.id}@${completedModel.source}`
+    setActiveSource(completedModel.source as ModelSource)
+    setPendingDownloadedFocusKey(modelKey)
+
+    const { engineDownloadState: dl, engineList } = useEngineStore.getState()
+    const isEngineBusy =
+      dl.isDownloading || dl.status === 'downloading' || dl.status === 'extracting'
+    const hasInstalledEngine = Array.isArray(engineList) && engineList.some(e => e.isInstalled)
+    const engineNotReady = isEngineBusy || (Array.isArray(engineList) && engineList.length > 0 && !hasInstalledEngine)
+
+    if (engineNotReady) {
+      toast.success(
+        t('模型「{name}」已下载完成，等待计算引擎准备就绪后即可启动', {
+          name: completedModel.name
+        }),
+        5000,
+        `model-download-done-${completedModel.id}`
+      )
+    } else {
+      toast.success(
+        t('模型「{name}」已下载完成，点击「激活并启动」即可开始使用', {
+          name: completedModel.name
+        }),
+        5000,
+        `model-download-done-${completedModel.id}`
+      )
+    }
+  }, [])
+
   // 气泡引导（PRD-0043）：模型列表已加载且本机无任何已下载模型时激活；
   // 会话内关闭后本次不再显示，下次进入仍会出现，直至完成首次模型下载提交（localStorage 永久标记）
   const [guideSessionDismissed, setGuideSessionDismissed] = useState(false)
@@ -1174,8 +1249,11 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
   useEffect(() => {
     const keyword = focusModel?.trim().toLowerCase()
     if (!keyword) {
-      setHighlightedKey(null)
-      focusAppliedRef.current = null
+      // 仅当此前确实激活过深链聚焦时才清除高亮，避免 safeModels 刷新误清「下载完成」聚焦高亮
+      if (focusAppliedRef.current !== null) {
+        setHighlightedKey(null)
+        focusAppliedRef.current = null
+      }
       return
     }
     const currentKey = `${keyword}@${activeSource}`
@@ -1209,6 +1287,45 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
       if (clearTimer) clearTimeout(clearTimer)
     }
   }, [focusModel, activeSource, safeModels, showRecommendedOnly])
+  // 模型下载完成后自动滚动到「已下载模型」区块，高亮并聚焦该模型的「激活并启动」按钮
+  useEffect(() => {
+    if (!pendingDownloadedFocusKey) return
+    const targetModel = safeModels.find(
+      m => m && `${m.id}@${m.source}` === pendingDownloadedFocusKey && m.isDownloaded
+    )
+    if (!targetModel) return
+
+    let cancelled = false
+    const focusKey = pendingDownloadedFocusKey
+
+    const raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (cancelled) return
+        const container = listContainerRef.current
+        if (!container) return
+        const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-model-key]'))
+        const target = rows.find(el => el.dataset.modelKey === focusKey)
+        if (!target) return
+        setPendingDownloadedFocusKey(null)
+        setHighlightedKey(focusKey)
+        setAutoFocusKey(focusKey)
+        target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+        if (downloadHighlightTimerRef.current) {
+          clearTimeout(downloadHighlightTimerRef.current)
+        }
+        downloadHighlightTimerRef.current = setTimeout(() => {
+          setHighlightedKey(curr => (curr === focusKey ? null : curr))
+          setAutoFocusKey(curr => (curr === focusKey ? null : curr))
+        }, FOCUS_HIGHLIGHT_DURATION_MS)
+      })
+    })
+
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf)
+    }
+  }, [pendingDownloadedFocusKey, activeSource, safeModels])
+
   const userVramGB = totalVramGB
 
   // 按渠道和推荐过滤，并执行超标计算与加权排序后，分为三组：
@@ -1305,11 +1422,13 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
         isActiveModel={isActiveModel}
         isEx={model.isEx}
         highlighted={highlightedKey === modelKey}
+        autoFocusActivate={autoFocusKey === modelKey}
         onActivate={async (id, source, localPath, modelName) => {
           await switchModel(id, source, localPath, modelName || model.name, model.isEmbedding)
         }}
         onOpenConfig={targetModel => setDrawerModel(targetModel)}
         onDownloadSubmit={handleModelDownloadSubmit}
+        onDownloadCompleted={handleModelDownloadCompleted}
       />
     )
   }

@@ -149,32 +149,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
       setActionLoading(true)
       setStartFailedError(null)
 
-      // 1. 确保已拥有最新的 engineList
-      let currentEngineList = engineList
-      if (!currentEngineList || currentEngineList.length === 0) {
-        await fetchEngineList()
-        currentEngineList = useEngineStore.getState().engineList
-      }
-
-      // 2. 检查引擎下载中态（用户特别强调：模型已下载完，但引擎没下载完，点击启动服务也需要相应的提示）
-      const currentEngineDl = useEngineStore.getState().engineDownloadState
-      if (
-        currentEngineDl.isDownloading ||
-        currentEngineDl.status === 'downloading' ||
-        currentEngineDl.status === 'extracting'
-      ) {
-        const msg = t('AI 推理引擎正在下载中，请等待下载解压完成后再启动服务')
-        toast.warning(msg)
-        setStartFailedError(msg)
-        return
-      }
-
-      // 3. 检查引擎未安装态
-      const currentHasInstalledEngine = (currentEngineList || []).some(e => e.isInstalled)
-      if (currentEngineList && currentEngineList.length > 0 && !currentHasInstalledEngine) {
-        const msg = t('尚未安装 AI 推理引擎，请先前往「引擎与硬件」页面下载适配您硬件的引擎')
-        toast.warning(msg)
-        setStartFailedError(msg)
+      // 1-3. 统一前置守卫：校验引擎下载中 / 解压中 / 未安装态；未就绪时自动 Toast 提示并跳转「引擎与硬件」页
+      const preflight = await useEngineStore.getState().checkEngineReadyForStart()
+      if (!preflight.ready) {
+        if (preflight.message) {
+          setStartFailedError(preflight.message)
+        }
         return
       }
 
