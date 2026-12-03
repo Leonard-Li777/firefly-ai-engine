@@ -3221,6 +3221,14 @@ async fn run_model_download(
         }
     }
 
+    // Windows App-Local VC++ 14.40+ 运行库兜底水合：
+    // 若安装目录已随包部署 >= 14.40 CRT DLL，此处直接命中快速路径；若下载器位于可写目录且缺失 CRT，自动补齐。
+    if let Some(downloader_dir) = downloader_path.parent() {
+        if let Err(e) = crate::win_proc::ensure_vc_runtime_for_dir(downloader_dir) {
+            warn!("[模型下载] 下载器目录 VC++ 运行库水合未完成（继续尝试启动）: {}", e);
+        }
+    }
+
     let mut cmd = tokio::process::Command::new(&downloader_path);
     let downloader_args = build_downloader_args(
         source_flag,
@@ -3495,8 +3503,19 @@ async fn run_model_download(
                         String::new()
                     }
                 };
+                let is_access_violation = matches!(
+                    &exit_status,
+                    Ok(status) if status.code() == Some(-1073741819)
+                );
                 let reason = if !process_succeeded {
-                    format!("下载进程未正常结束（{}）", exit_desc)
+                    if is_access_violation {
+                        format!(
+                            "下载组件异常退出（{}），可能是系统运行环境版本过旧导致，请更新软件或安装最新版微软运行库后重试",
+                            exit_desc
+                        )
+                    } else {
+                        format!("下载进程未正常结束（{}）", exit_desc)
+                    }
                 } else if stream_error_reported {
                     "下载器上报下载失败".to_string()
                 } else {

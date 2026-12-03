@@ -78,6 +78,13 @@ impl FlagDetector {
     }
 
     async fn probe_binary_help(binary_path: &Path) -> ServerFeatureFlags {
+        // 探活前确保同级目录具备 App-Local VC++ 14.40+ 运行库，防旧版 System32 msvcp140.dll 触发 0xC0000005
+        if let Some(dir) = binary_path.parent() {
+            if let Err(e) = crate::win_proc::ensure_vc_runtime_for_dir(dir) {
+                tracing::warn!("llama-server --help 探活前 VC++ 运行库水合失败: {}", e);
+            }
+        }
+
         let mut cmd = tokio::process::Command::new(binary_path);
         cmd.arg("--help");
 
