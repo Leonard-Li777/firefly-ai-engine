@@ -791,6 +791,26 @@ pub fn dir_has_supported_vc_runtime(dir: &std::path::Path) -> bool {
     true
 }
 
+/// Windows 杀软短锁退避重试 rename（对齐 TS 侧 `renameWithAvRetry`：50/150/400/1000ms）
+fn rename_with_av_retry(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    const BACKOFF_MS: &[u64] = &[50, 150, 400, 1000];
+    let mut attempt = 0usize;
+    loop {
+        match std::fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                let is_transient_av_lock = e.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(e.raw_os_error(), Some(5 | 32 | 33));
+                if !is_transient_av_lock || attempt >= BACKOFF_MS.len() {
+                    return Err(e);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(BACKOFF_MS[attempt]));
+                attempt += 1;
+            }
+        }
+    }
+}
+
 /// 从指定候选目录列表中寻找第一个具备 `>= 14.40` VC++ 运行库的目录，并通过临时文件校验 + 原子 rename 水合到 `target_dir`。
 /// 返回：
 /// - `Ok(false)`：目标目录已具备合法运行库，无需操作
@@ -848,19 +868,20 @@ pub fn ensure_vc_runtime_in_dir_from_candidates(
                 .map(is_vc_runtime_version_supported)
                 .unwrap_or(false)
         } else {
-            std::fs::metadata(&tmp)
-                .map(|m| m.is_file() && m.len() > 0)
+            // 与 TS 侧 ensureAppLocalVcrt 对齐：可选 CRT DLL 同样校验结构化 PE + AMD64
+            read_pe_file_version(&tmp)
+                .map(|info| info.machine == PE_MACHINE_AMD64)
                 .unwrap_or(false)
         };
         if !tmp_valid {
             let _ = std::fs::remove_file(&tmp);
             return Err(format!(
-                "VC++ 运行库临时文件校验未通过（可能被截断或版本不合规）: {:?}",
+                "VC++ 运行库临时文件校验未通过（可能被截断或版本/架构不合规）: {:?}",
                 tmp
             ));
         }
 
-        if let Err(e) = std::fs::rename(&tmp, &dst) {
+        if let Err(e) = rename_with_av_retry(&tmp, &dst) {
             let _ = std::fs::remove_file(&tmp);
             return Err(format!(
                 "原子替换 VC++ 运行库失败 ({:?} -> {:?}): {}",
