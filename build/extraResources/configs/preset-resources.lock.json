@@ -2,9 +2,9 @@
   "schema": 1,
   "updatedAt": "2026-10-17",
   "resourcePackage": {
-    "repo": "Leonard-Li777/firefly-resources",
-    "containerTag": "resources",
-    "branch": "master"
+    "repo": "Leonard-Li777/firefly-resources-private",
+    "containerTag": "bundled",
+    "branch": "release"
   },
   "resources": {
     "fastfetch": {
