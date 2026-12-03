@@ -11,6 +11,8 @@
   "homepage": "https://github.com/Leonard-Li777/firefly-ai-engine",
   "type": "module",
   "scripts": {
+    "pnpm:devPreinstall": "node -e \"const fs=require('fs'),p=require('path').resolve(process.cwd(),'../../scripts/guard-worktree-preinstall.js');if(fs.existsSync(p))require(p).guardWorktreePreinstall(process.cwd())\"",
+    "preinstall": "node -e \"const fs=require('fs'),p=require('path').resolve(process.cwd(),'../../scripts/guard-worktree-preinstall.js');if(fs.existsSync(p))require(p).guardWorktreePreinstall(process.cwd())\"",
     "dev": "node scripts/run.js vite",
     "dev:ui": "node scripts/run.js vite",
     "dev:tauri": "pnpm setup-resources && cargo tauri dev",

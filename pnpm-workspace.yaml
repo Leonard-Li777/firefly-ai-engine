@@ -5,6 +5,10 @@
 # allowBuilds：显式放行本仓依赖树中带 postinstall 的包。
 # strictDepBuilds: false：兜底。若某平台新增了未在此登记的构建脚本依赖，
 # 只降级为日志告警而不整体中断 CI（告警仍会打印包名，便于及时补登记）。
+# pnpm 11 起此配置必须写在 pnpm-workspace.yaml（.npmrc 中的同名项已失效）。
+# 统一使用 hoisted 物理扁平布局，禁止生成 .pnpm 虚拟存储，防 Worktree 联接穿透。
+nodeLinker: hoisted
+
 allowBuilds:
   esbuild: true
   "@tailwindcss/oxide": true
@@ -13,3 +17,5 @@ allowBuilds:
   protobufjs: true
 
 strictDepBuilds: false
+trustLockfile: true
+verifyDepsBeforeRun: false
