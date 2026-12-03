@@ -3223,9 +3223,11 @@ async fn run_model_download(
 
     // Windows App-Local VC++ 14.40+ 运行库兜底水合：
     // 若安装目录已随包部署 >= 14.40 CRT DLL，此处直接命中快速路径；若下载器位于可写目录且缺失 CRT，自动补齐。
-    if let Some(downloader_dir) = downloader_path.parent() {
-        if let Err(e) = crate::win_proc::ensure_vc_runtime_for_dir(downloader_dir) {
-            warn!("[模型下载] 下载器目录 VC++ 运行库水合未完成（继续尝试启动）: {}", e);
+    if let Some(downloader_dir) = downloader_path.parent().map(|d| d.to_path_buf()) {
+        match tokio::task::spawn_blocking(move || crate::win_proc::ensure_vc_runtime_for_dir(&downloader_dir)).await {
+            Ok(Err(e)) => warn!("[模型下载] 下载器目录 VC++ 运行库水合未完成（继续尝试启动）: {}", e),
+            Err(e) => warn!("[模型下载] 下载器目录 VC++ 运行库水合任务异常（继续尝试启动）: {}", e),
+            Ok(Ok(_)) => {}
         }
     }
 

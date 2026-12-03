@@ -247,8 +247,11 @@ impl ProcessGuard {
         // Windows App-Local VC++ 14.40+ 运行库水合：
         // 在线下载的 llama-server-impl.dll / llama.dll / ggml-*.dll 均采用 VS 2022 17.10+ constexpr std::mutex ABI，
         // 启动前补齐同级目录 >= 14.40 的 CRT DLL，彻底阻断旧版 System32 msvcp140.dll 触发 0xC0000005 崩溃。
-        if let Err(e) = crate::win_proc::ensure_vc_runtime_for_dir(engine_dir) {
-            warn!("llama-server 目录 VC++ 运行库水合失败（继续尝试启动）: {}", e);
+        let engine_dir_owned = engine_dir.to_path_buf();
+        match tokio::task::spawn_blocking(move || crate::win_proc::ensure_vc_runtime_for_dir(&engine_dir_owned)).await {
+            Ok(Err(e)) => warn!("llama-server 目录 VC++ 运行库水合失败（继续尝试启动）: {}", e),
+            Err(e) => warn!("llama-server 目录 VC++ 运行库水合任务异常（继续尝试启动）: {}", e),
+            Ok(Ok(_)) => {}
         }
 
         let mut cmd = Command::new(&engine.binary_path);

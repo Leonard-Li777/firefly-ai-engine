@@ -621,6 +621,11 @@ pub fn read_pe_file_version_from_bytes(buf: &[u8]) -> Option<PeFileInfo> {
     }
 
     // DataDirectory 起始偏移：PE32 = opt_offset + 96, PE32+ = opt_offset + 112
+    // 读取 DataDirectory[2]（含 RVA+Size 共 8 字节）需要 OptionalHeader 至少 120 (PE32) / 136 (PE32+) 字节
+    let min_opt_size = if opt_magic == 0x20b { 136 } else { 120 };
+    if size_of_optional_header < min_opt_size {
+        return None;
+    }
     let data_dir_start = opt_offset + if opt_magic == 0x20b { 112 } else { 96 };
     let num_rva_and_sizes = read_u32_le(buf, data_dir_start.checked_sub(4)?)?;
     if num_rva_and_sizes < 3 {
@@ -786,11 +791,11 @@ pub fn dir_has_supported_vc_runtime(dir: &std::path::Path) -> bool {
     true
 }
 
-/// 从指定候选目录列表中寻找第一个具备 `>= 14.40` VC++ 运行库的目录，并水合到 `target_dir`。
+/// 从指定候选目录列表中寻找第一个具备 `>= 14.40` VC++ 运行库的目录，并通过临时文件校验 + 原子 rename 水合到 `target_dir`。
 /// 返回：
-/// - `Ok(false)`：目标目录已具备合法运行库（或非 Windows 平台），无需操作
-/// - `Ok(true)`：成功从候选源补齐运行库
-/// - `Err(msg)`：未找到合法运行库或拷贝失败
+/// - `Ok(false)`：目标目录已具备合法运行库，无需操作
+/// - `Ok(true)`：成功从候选源原子补齐运行库
+/// - `Err(msg)`：未找到合法运行库或拷贝/校验失败
 pub fn ensure_vc_runtime_in_dir_from_candidates(
     target_dir: &std::path::Path,
     candidates: &[std::path::PathBuf],
@@ -812,19 +817,56 @@ pub fn ensure_vc_runtime_in_dir_from_candidates(
             )
         })?;
 
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let pid = std::process::id();
+
     let mut copied = Vec::new();
-    for dll in VCRT_CORE_DLLS.iter().chain(VCRT_OPTIONAL_DLLS.iter()) {
+    for (idx, dll) in VCRT_CORE_DLLS
+        .iter()
+        .chain(VCRT_OPTIONAL_DLLS.iter())
+        .enumerate()
+    {
         let src = source_dir.join(dll);
         if !src.is_file() {
             continue;
         }
+        let is_core = idx < VCRT_CORE_DLLS.len();
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = target_dir.join(format!(".fftmp-{}-{}-{}", pid, seq, dll));
         let dst = target_dir.join(dll);
-        std::fs::copy(&src, &dst).map_err(|e| {
-            format!(
-                "拷贝 VC++ 运行库失败 ({:?} -> {:?}): {}",
-                src, dst, e
-            )
-        })?;
+
+        if let Err(e) = std::fs::copy(&src, &tmp) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!(
+                "拷贝 VC++ 运行库临时文件失败 ({:?} -> {:?}): {}",
+                src, tmp, e
+            ));
+        }
+
+        let tmp_valid = if is_core {
+            read_pe_file_version(&tmp)
+                .map(is_vc_runtime_version_supported)
+                .unwrap_or(false)
+        } else {
+            std::fs::metadata(&tmp)
+                .map(|m| m.is_file() && m.len() > 0)
+                .unwrap_or(false)
+        };
+        if !tmp_valid {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!(
+                "VC++ 运行库临时文件校验未通过（可能被截断或版本不合规）: {:?}",
+                tmp
+            ));
+        }
+
+        if let Err(e) = std::fs::rename(&tmp, &dst) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!(
+                "原子替换 VC++ 运行库失败 ({:?} -> {:?}): {}",
+                tmp, dst, e
+            ));
+        }
         copied.push(*dll);
     }
 
@@ -836,7 +878,7 @@ pub fn ensure_vc_runtime_in_dir_from_candidates(
     }
 
     tracing::info!(
-        "[VC++ CRT] 已为 {:?} 水合 App-Local 运行库（来源 {:?}，共 {} 件: {}）",
+        "[VC++ CRT] 已为 {:?} 原子水合 App-Local 运行库（来源 {:?}，共 {} 件: {}）",
         target_dir,
         source_dir,
         copied.len(),
@@ -845,8 +887,8 @@ pub fn ensure_vc_runtime_in_dir_from_candidates(
     Ok(true)
 }
 
-/// 为指定可执行文件所在目录确保存在 App-Local VC++ 14.40+ 运行库。
-/// 优先从随包分发的 `llama-model-download` / 兄弟 `omni` 目录拷贝，最后回退检查 `System32`（仅接受 `>= 14.40`）。
+/// 为指定可执行文件所在目录确保存在 App-Local VC++ 14.40+ 运行库（非 Windows 平台直接返回 `Ok(false)`）。
+/// 优先从随包/热更槽位内的 `llama-model-download` 或兄弟 `omni` 目录拷贝，最后回退检查 `System32`（仅接受 `>= 14.40`）。
 pub fn ensure_vc_runtime_for_dir(target_dir: &std::path::Path) -> Result<bool, String> {
     #[cfg(not(windows))]
     {
@@ -863,7 +905,7 @@ pub fn ensure_vc_runtime_for_dir(target_dir: &std::path::Path) -> Result<bool, S
         let mut candidates: Vec<std::path::PathBuf> = Vec::new();
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
-                // 1. 随包集成目录内的 llama-model-download（构建期已随包部署 VC++ 14.40+ CRT）
+                // 1. 随包集成目录及热更槽位标准布局内的 llama-model-download（含 slotDir/bin/ 二级布局）
                 candidates.push(
                     exe_dir
                         .join("build")
@@ -877,6 +919,8 @@ pub fn ensure_vc_runtime_for_dir(target_dir: &std::path::Path) -> Result<bool, S
                         .join("bin")
                         .join("llama-model-download"),
                 );
+                candidates.push(exe_dir.join("bin").join("llama-model-download"));
+                candidates.push(exe_dir.join("llama-model-download"));
                 // 2. 宿主 desktop 共享兄弟目录 resources/bin/omni（构建期硬门禁保证 >= 14.40）
                 if let Some(parent1) = exe_dir.parent() {
                     candidates.push(parent1.join("omni"));
