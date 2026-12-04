@@ -1887,44 +1887,23 @@ async fn resolve_best_engine_for_state(state: &AppState) -> BestEngineResolution
     )
 }
 
-/// 内部统一入口：发起 AI 计算引擎下载任务（带同后端在途任务幂等去重）
-pub(crate) async fn spawn_engine_download_task(
-    state: AppState,
-    requested_backend: String,
-) -> (String, String, u64) {
-    let backend = if requested_backend == "auto" {
-        resolve_best_engine_for_state(&state).await.backend
-    } else {
-        let status = state.coordinator.get_status().await;
-        correct_cpu_backend(
-            &requested_backend,
-            status.hardware.has_avx2,
-            status.hardware.has_avx,
-        )
-    };
-
+/// 原子查重并注册引擎下载任务（单次加锁消除 Check-then-Act TOCTOU 竞态）。
+/// 返回 `(task_id, total_bytes, reused_existing)`。
+fn reserve_or_reuse_engine_download_task(
+    tasks: &mut HashMap<String, DownloadTask>,
+    backend: &str,
+) -> (String, u64, bool) {
     let engine_model_id = format!("engine-{}", backend);
-
-    // 防重复提交：若同一后端已有正在下载中的任务（如启动自检已发起），直接复用其 taskId
-    {
-        let tasks = state.download_tasks.lock().await;
-        if let Some(existing) = tasks.values().find(|t| {
-            t.model_id == engine_model_id
-                && (t.status == DownloadStatus::Pending || t.status == DownloadStatus::Downloading)
-        }) {
-            debug!(
-                "引擎 {} 已有进行中的下载任务: {}，直接复用",
-                backend, existing.task_id
-            );
-            return (existing.task_id.clone(), backend, existing.total_bytes);
-        }
+    if let Some(existing) = tasks.values().find(|t| {
+        t.model_id == engine_model_id
+            && (t.status == DownloadStatus::Pending || t.status == DownloadStatus::Downloading)
+    }) {
+        return (existing.task_id.clone(), existing.total_bytes, true);
     }
 
     let task_id = new_task_id();
-    info!("请求下载 AI 计算引擎: {} 任务ID: {}", backend, task_id);
-
     let target_initial_name = if cfg!(windows) {
-        match backend.as_str() {
+        match backend {
             "cuda" | "cuda12" => Some("llama-bin-win-cuda-12.4-x64.zip".to_string()),
             // 仅作为下载任务的首帧占位名：真实文件名由候选链解析后覆盖，勿在此写死某一个小版本。
             "cuda13" | "cuda134" => Some(format!(
@@ -1943,27 +1922,58 @@ pub(crate) async fn spawn_engine_download_task(
         Some("llama-bin-ubuntu-x64.tar.gz".to_string())
     };
 
-    // 初始化任务条目（预填初始状态，防止前端前几秒轮询全是 null）
-    {
+    tasks.insert(
+        task_id.clone(),
+        DownloadTask {
+            task_id: task_id.clone(),
+            model_id: engine_model_id,
+            source: "GitHub 官方 (连接中...)".to_string(),
+            status: DownloadStatus::Downloading,
+            percent: 0.0,
+            received_bytes: 0,
+            total_bytes: 0,
+            speed_bps: 0.0,
+            current_file_name: target_initial_name,
+            file_index: 0,
+            total_files: 1,
+            error: None,
+        },
+    );
+
+    (task_id, 0, false)
+}
+
+/// 内部统一入口：发起 AI 计算引擎下载任务（单次临界区原子幂等去重）
+pub(crate) async fn spawn_engine_download_task(
+    state: AppState,
+    requested_backend: String,
+) -> (String, String, u64) {
+    let backend = if requested_backend == "auto" {
+        resolve_best_engine_for_state(&state).await.backend
+    } else {
+        let status = state.coordinator.get_status().await;
+        correct_cpu_backend(
+            &requested_backend,
+            status.hardware.has_avx2,
+            status.hardware.has_avx,
+        )
+    };
+
+    // 单次加锁完成查重与插入，彻底消除启动自检与前端并发调用的 TOCTOU 竞态
+    let (task_id, total_bytes, reused) = {
         let mut tasks = state.download_tasks.lock().await;
-        tasks.insert(
-            task_id.clone(),
-            DownloadTask {
-                task_id: task_id.clone(),
-                model_id: engine_model_id,
-                source: "GitHub 官方 (连接中...)".to_string(),
-                status: DownloadStatus::Downloading,
-                percent: 0.0,
-                received_bytes: 0,
-                total_bytes: 0,
-                speed_bps: 0.0,
-                current_file_name: target_initial_name,
-                file_index: 0,
-                total_files: 1,
-                error: None,
-            },
+        reserve_or_reuse_engine_download_task(&mut tasks, &backend)
+    };
+
+    if reused {
+        debug!(
+            "引擎 {} 已有进行中的下载任务: {}，直接复用",
+            backend, task_id
         );
+        return (task_id, backend, total_bytes);
     }
+
+    info!("请求下载 AI 计算引擎: {} 任务ID: {}", backend, task_id);
 
     let tasks_store = state.download_tasks.clone();
     let task_id_spawn = task_id.clone();
@@ -1974,7 +1984,7 @@ pub(crate) async fn spawn_engine_download_task(
         run_engine_download(task_id_spawn, backend_spawn, tasks_store, app_state).await;
     });
 
-    (task_id, backend, 0)
+    (task_id, backend, total_bytes)
 }
 
 /// 引擎启动时主动自检：无论是否下载模型，只要当前硬件的最佳引擎未安装（含上次中途中断），
@@ -5813,6 +5823,28 @@ mod tests {
             false, false, false, false, false, false, false, false, false, false,
         );
         assert_eq!(r, BestEngineResolution { backend: "cpu-avx".to_string(), is_installed: false });
+    }
+
+    /// 验证原子查重与占位函数对同一后端在途任务幂等复用，对已失败任务允许重建
+    #[test]
+    fn test_reserve_or_reuse_engine_download_task_atomic_dedup() {
+        let mut tasks: HashMap<String, DownloadTask> = HashMap::new();
+        let (id1, _, reused1) = reserve_or_reuse_engine_download_task(&mut tasks, "cuda134");
+        assert!(!reused1);
+        assert_eq!(tasks.len(), 1);
+
+        // 同一后端第二次请求必须复用同一 task_id，不新增条目
+        let (id2, _, reused2) = reserve_or_reuse_engine_download_task(&mut tasks, "cuda134");
+        assert!(reused2);
+        assert_eq!(id1, id2);
+        assert_eq!(tasks.len(), 1);
+
+        // 终态为 Error 后允许重新创建任务
+        tasks.get_mut(&id1).unwrap().status = DownloadStatus::Error;
+        let (id3, _, reused3) = reserve_or_reuse_engine_download_task(&mut tasks, "cuda134");
+        assert!(!reused3);
+        assert_ne!(id1, id3);
+        assert_eq!(tasks.len(), 2);
     }
 }
 

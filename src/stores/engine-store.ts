@@ -49,6 +49,39 @@ function isRuntimeParamsEqual(a?: RuntimeParams | null, b?: RuntimeParams | null
   return true
 }
 
+/**
+ * 统一映射后端下载进度事件到前端 EngineDownloadState：
+ * - `completed` 仅由权威终态 `progress.status === 'completed'` 判定，禁止用 `percent >= 100`
+ *   提前翻转完成（后端解压主包与下载 CUDA 运行时阶段均可能处于 percent=100 + status=downloading）；
+ * - 消除嵌套三元并供 startEngineDownload 与 syncActiveEngineTasks 共享。
+ */
+function mapEngineDownloadProgress(
+  progress: DownloadProgressEvent,
+  backend: string
+): EngineDownloadState {
+  const isDone = progress.status === 'completed'
+  const isTerminalFailure = progress.status === 'error' || progress.status === 'canceled'
+  let nextStatus: EngineDownloadState['status'] = 'downloading'
+  if (isDone) {
+    nextStatus = 'completed'
+  } else if (progress.status === 'error') {
+    nextStatus = 'error'
+  } else if (progress.percent >= 100) {
+    nextStatus = 'extracting'
+  }
+  return {
+    isDownloading: !isDone && !isTerminalFailure,
+    progress: isDone ? 100 : progress.percent,
+    receivedBytes: progress.receivedBytes,
+    totalBytes: progress.totalBytes,
+    speedBps: progress.speedBps,
+    sourceName: progress.sourceName,
+    status: nextStatus,
+    currentBackend: backend,
+    error: progress.error
+  }
+}
+
 export interface EngineDownloadState {
   isDownloading: boolean
   progress: number
@@ -326,26 +359,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       const res = await engineApiClient.downloadEngine(
         effectiveBackend,
         (progress: DownloadProgressEvent) => {
-          const isDone = progress.status === 'completed' || progress.percent >= 100
           set({
-            engineDownloadState: {
-              isDownloading:
-                !isDone && progress.status !== 'error' && progress.status !== 'canceled',
-              progress: isDone ? 100 : progress.percent,
-              receivedBytes: progress.receivedBytes,
-              totalBytes: progress.totalBytes,
-              speedBps: progress.speedBps,
-              sourceName: progress.sourceName,
-              status: isDone
-                ? 'completed'
-                : progress.percent >= 100
-                  ? 'extracting'
-                  : progress.status === 'error'
-                    ? 'error'
-                    : 'downloading',
-              currentBackend: effectiveBackend,
-              error: progress.error
-            }
+            engineDownloadState: mapEngineDownloadProgress(progress, effectiveBackend)
           })
         }
       )
@@ -369,8 +384,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       } else {
         throw new Error(t('下载未正常完成'))
       }
-    } catch (err: any) {
-      const errMsg = err?.message || t('引擎下载失败')
+    } catch (err: unknown) {
+      console.error('引擎下载失败:', err)
+      const detail = err instanceof Error ? err.message : undefined
       set({
         engineDownloadState: {
           isDownloading: false,
@@ -379,11 +395,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
           receivedBytes: 0,
           totalBytes: 0,
           status: 'error',
-          error: errMsg,
+          error: detail || t('引擎下载失败'),
           currentBackend: effectiveBackend
         }
       })
-      toast.error(errMsg)
+      toast.error(t('引擎下载失败，请检查网络连接后重试'))
       return false
     }
   },
@@ -445,31 +461,17 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
         // 持续轮询后端在途任务直到终态，确保进度实时刷新并在完成后刷新引擎列表与状态
         if (engineApiClient.pollEngineDownloadTask) {
-          void engineApiClient
-            .pollEngineDownloadTask(engineTask.taskId, backend, (progress: DownloadProgressEvent) => {
-              const isDone = progress.status === 'completed' || progress.percent >= 100
-              set({
-                engineDownloadState: {
-                  isDownloading:
-                    !isDone && progress.status !== 'error' && progress.status !== 'canceled',
-                  progress: isDone ? 100 : progress.percent,
-                  receivedBytes: progress.receivedBytes,
-                  totalBytes: progress.totalBytes,
-                  speedBps: progress.speedBps,
-                  sourceName: progress.sourceName,
-                  status: isDone
-                    ? 'completed'
-                    : progress.percent >= 100
-                      ? 'extracting'
-                      : progress.status === 'error'
-                        ? 'error'
-                        : 'downloading',
-                  currentBackend: backend,
-                  error: progress.error
+          void (async () => {
+            try {
+              const res = await engineApiClient.pollEngineDownloadTask!(
+                engineTask.taskId,
+                backend,
+                (progress: DownloadProgressEvent) => {
+                  set({
+                    engineDownloadState: mapEngineDownloadProgress(progress, backend)
+                  })
                 }
-              })
-            })
-            .then(async res => {
+              )
               if (res.success) {
                 set({
                   engineDownloadState: {
@@ -485,10 +487,22 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
                 await get().fetchEngineList()
                 await get().fetchEngineStatus(true)
                 toast.success(t('引擎更新并部署成功'))
+              } else {
+                set({
+                  engineDownloadState: {
+                    isDownloading: false,
+                    progress: 0,
+                    speedBps: 0,
+                    receivedBytes: 0,
+                    totalBytes: 0,
+                    status: 'idle',
+                    currentBackend: backend
+                  }
+                })
               }
-            })
-            .catch((err: any) => {
-              const errMsg = err?.message || t('引擎下载失败')
+            } catch (err: unknown) {
+              console.error('轮询后台引擎下载任务失败:', err)
+              const detail = err instanceof Error ? err.message : undefined
               set({
                 engineDownloadState: {
                   isDownloading: false,
@@ -497,12 +511,13 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
                   receivedBytes: 0,
                   totalBytes: 0,
                   status: 'error',
-                  error: errMsg,
+                  error: detail || t('引擎下载失败'),
                   currentBackend: backend
                 }
               })
-              toast.error(errMsg)
-            })
+              toast.error(t('引擎下载失败，请检查网络连接后重试'))
+            }
+          })()
         }
       }
     } catch (e) {

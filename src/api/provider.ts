@@ -68,7 +68,8 @@ class FallbackEngineApiClient implements IEngineApiClient {
     if (this.inner.pollEngineDownloadTask) {
       return this.inner.pollEngineDownloadTask(taskId, backend, onProgress)
     }
-    return Promise.resolve({ success: true })
+    console.warn('[EngineApiClient] pollEngineDownloadTask 不可用，无法轮询后台引擎下载任务')
+    return Promise.resolve({ success: false })
   }
 
   listModels(source?: string) {
