@@ -86,7 +86,7 @@ export const ModelBubbleGuide: React.FC<ModelBubbleGuideProps> = ({ onSessionDis
         <div className="flex items-start gap-2">
           <Zap className="h-3.5 w-3.5 mt-0.5 text-primary shrink-0" />
           <span>
-            {t('选择模型开始下载时，系统会自动为您匹配并下载最佳计算引擎包。可在「模型」与「引擎」标签页查看各自下载进度。')}
+            {t('引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。')}
           </span>
         </div>
       </div>

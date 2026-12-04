@@ -1691,25 +1691,233 @@ async fn delete_engine(
     }
 }
 
-/// POST /api/engine/download/start
-/// 发起 AI 计算引擎包下载（如 Windows CUDA 12.4 套件）
-/// 支持双轨故障转移（GitHub Releases 直连 -> EdgeOne R2 加速）与 HTTP Range 断点续传
-async fn start_engine_download(
-    State(state): State<AppState>,
-    Json(payload): Json<DownloadEngineReq>,
-) -> impl IntoResponse {
-    let mut backend = payload.backend.clone();
-    let status = state.coordinator.get_status().await;
+/// 硬件最佳计算引擎解析结果（与 GET /api/engine/list 推荐规则单一事实源对齐）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BestEngineResolution {
+    pub backend: String,
+    pub is_installed: bool,
+}
 
-    // 零试探智能路由：自动根据硬件特性修正 CPU 后端或响应 "auto" 模式
-    if backend == "auto" {
-        backend = resolve_auto_backend(
-            status.hardware.best_tier.as_str(),
+/// 纯函数：根据硬件信息、平台、驱动合规性与已安装状态，计算当前机器的最佳计算引擎及其安装态。
+/// 规则与 `engine_list()` 保持完全同源（NVIDIA 按驱动合规优先 CUDA 13.x -> CUDA 12.4 -> Vulkan；
+/// AMD 优先 HIP -> Vulkan；Intel 优先 SYCL -> Vulkan；macOS 优先 Metal -> CPU；其余按 GPU/CPU 指令集判定）。
+#[allow(clippy::too_many_arguments)]
+pub fn resolve_best_engine_for_hardware(
+    is_darwin: bool,
+    best_tier: &str,
+    gpu_name: &str,
+    has_avx2: Option<bool>,
+    has_avx: Option<bool>,
+    cuda13_compliant: bool,
+    cuda12_compliant: bool,
+    has_metal: bool,
+    has_cuda13: bool,
+    has_cuda12: bool,
+    has_hip: bool,
+    has_sycl: bool,
+    has_vulkan: bool,
+    has_cpu: bool,
+    has_compatible_cpu: bool,
+) -> BestEngineResolution {
+    let gpu_lower = gpu_name.to_lowercase();
+    let is_nvidia = best_tier == "cuda" || gpu_lower.contains("nvidia") || gpu_lower.contains("geforce");
+    let is_amd = best_tier == "hip" || best_tier == "rocm" || gpu_lower.contains("amd") || gpu_lower.contains("radeon");
+    let is_intel = best_tier == "sycl" || gpu_lower.contains("intel") || gpu_lower.contains("arc");
+
+    let cpu_backend = if has_avx2.unwrap_or(false) {
+        "cpu"
+    } else if has_avx.unwrap_or(false) {
+        "cpu-avx"
+    } else {
+        "cpu-noavx"
+    };
+
+    if is_darwin {
+        if best_tier == "metal" {
+            BestEngineResolution {
+                backend: "metal".to_string(),
+                is_installed: has_metal,
+            }
+        } else {
+            BestEngineResolution {
+                backend: "cpu".to_string(),
+                is_installed: has_cpu,
+            }
+        }
+    } else if is_nvidia {
+        if cuda13_compliant {
+            BestEngineResolution {
+                backend: "cuda134".to_string(),
+                is_installed: has_cuda13,
+            }
+        } else if cuda12_compliant {
+            BestEngineResolution {
+                backend: "cuda".to_string(),
+                is_installed: has_cuda12,
+            }
+        } else {
+            BestEngineResolution {
+                backend: "vulkan".to_string(),
+                is_installed: has_vulkan,
+            }
+        }
+    } else if is_amd {
+        if best_tier == "hip" || best_tier == "rocm" {
+            BestEngineResolution {
+                backend: "hip".to_string(),
+                is_installed: has_hip,
+            }
+        } else {
+            BestEngineResolution {
+                backend: "vulkan".to_string(),
+                is_installed: has_vulkan,
+            }
+        }
+    } else if is_intel {
+        if best_tier == "sycl" {
+            BestEngineResolution {
+                backend: "sycl".to_string(),
+                is_installed: has_sycl,
+            }
+        } else {
+            BestEngineResolution {
+                backend: "vulkan".to_string(),
+                is_installed: has_vulkan,
+            }
+        }
+    } else if !gpu_name.is_empty() {
+        BestEngineResolution {
+            backend: "vulkan".to_string(),
+            is_installed: has_vulkan,
+        }
+    } else {
+        BestEngineResolution {
+            backend: cpu_backend.to_string(),
+            is_installed: has_compatible_cpu,
+        }
+    }
+}
+
+/// 异步解析当前运行环境的最佳计算引擎及其安装态
+async fn resolve_best_engine_for_state(state: &AppState) -> BestEngineResolution {
+    let installed = state.coordinator.scheduler.scan_installed_engines().await;
+    let status = state.coordinator.get_status().await;
+    let best_tier = status.hardware.best_tier.as_str();
+    let gpu_name = status.hardware.gpu_name.as_str();
+    let gpu_lower = gpu_name.to_lowercase();
+    let is_darwin = cfg!(target_os = "macos") || status.hardware.os_platform.as_deref() == Some("darwin");
+
+    let has_cuda13 = installed.iter().any(|e| {
+        e.tier == crate::hardware::gpu_info::AccelerationTier::Cuda && e.dir_name.contains("cuda-13")
+    });
+    let has_cuda12 = installed.iter().any(|e| {
+        e.tier == crate::hardware::gpu_info::AccelerationTier::Cuda && !e.dir_name.contains("cuda-13")
+    });
+    let has_vulkan = installed
+        .iter()
+        .any(|e| e.tier == crate::hardware::gpu_info::AccelerationTier::Vulkan);
+    let has_cpu = installed
+        .iter()
+        .any(|e| e.tier == crate::hardware::gpu_info::AccelerationTier::Cpu);
+    let has_metal = installed
+        .iter()
+        .any(|e| e.tier == crate::hardware::gpu_info::AccelerationTier::Metal);
+    let has_hip = installed.iter().any(|e| {
+        e.tier == crate::hardware::gpu_info::AccelerationTier::Hip
+            || e.tier == crate::hardware::gpu_info::AccelerationTier::Rocm
+    });
+    let has_sycl = installed
+        .iter()
+        .any(|e| e.tier == crate::hardware::gpu_info::AccelerationTier::Sycl);
+
+    let has_compatible_cpu = installed.iter().any(|e| {
+        if e.tier != crate::hardware::gpu_info::AccelerationTier::Cpu {
+            return false;
+        }
+        crate::engine::scheduler::EngineScheduler::is_cpu_engine_compatible(
+            &e.dir_name,
+            &crate::hardware::CpuInfo {
+                model: "query".to_string(),
+                cores: status.hardware.cpu_cores.unwrap_or(4) as u32,
+                threads: status.hardware.cpu_threads.unwrap_or(4) as u32,
+                speed_mhz: 3000,
+                has_avx2: status.hardware.has_avx2.unwrap_or(false),
+                has_avx: status.hardware.has_avx.unwrap_or(false),
+                has_fma: false,
+            },
+        )
+    });
+
+    let is_nvidia =
+        best_tier == "cuda" || gpu_lower.contains("nvidia") || gpu_lower.contains("geforce");
+    let (driver_ver, cuda_max_ver) = if is_nvidia {
+        crate::hardware::driver_compliance::detect_nvidia_driver_info().await
+    } else {
+        (None, None)
+    };
+
+    let cuda13_compliant = match driver_ver {
+        Some(ver) => ver >= 560.0,
+        None => match cuda_max_ver {
+            Some(cuda_v) => cuda_v >= 12.6,
+            None => true,
+        },
+    };
+    let cuda12_compliant = match driver_ver {
+        Some(ver) => ver >= 525.0,
+        None => true,
+    };
+
+    resolve_best_engine_for_hardware(
+        is_darwin,
+        best_tier,
+        gpu_name,
+        status.hardware.has_avx2,
+        status.hardware.has_avx,
+        cuda13_compliant,
+        cuda12_compliant,
+        has_metal,
+        has_cuda13,
+        has_cuda12,
+        has_hip,
+        has_sycl,
+        has_vulkan,
+        has_cpu,
+        has_compatible_cpu,
+    )
+}
+
+/// 内部统一入口：发起 AI 计算引擎下载任务（带同后端在途任务幂等去重）
+pub(crate) async fn spawn_engine_download_task(
+    state: AppState,
+    requested_backend: String,
+) -> (String, String, u64) {
+    let backend = if requested_backend == "auto" {
+        resolve_best_engine_for_state(&state).await.backend
+    } else {
+        let status = state.coordinator.get_status().await;
+        correct_cpu_backend(
+            &requested_backend,
             status.hardware.has_avx2,
             status.hardware.has_avx,
-        );
-    } else {
-        backend = correct_cpu_backend(&backend, status.hardware.has_avx2, status.hardware.has_avx);
+        )
+    };
+
+    let engine_model_id = format!("engine-{}", backend);
+
+    // 防重复提交：若同一后端已有正在下载中的任务（如启动自检已发起），直接复用其 taskId
+    {
+        let tasks = state.download_tasks.lock().await;
+        if let Some(existing) = tasks.values().find(|t| {
+            t.model_id == engine_model_id
+                && (t.status == DownloadStatus::Pending || t.status == DownloadStatus::Downloading)
+        }) {
+            debug!(
+                "引擎 {} 已有进行中的下载任务: {}，直接复用",
+                backend, existing.task_id
+            );
+            return (existing.task_id.clone(), backend, existing.total_bytes);
+        }
     }
 
     let task_id = new_task_id();
@@ -1738,33 +1946,71 @@ async fn start_engine_download(
     // 初始化任务条目（预填初始状态，防止前端前几秒轮询全是 null）
     {
         let mut tasks = state.download_tasks.lock().await;
-        tasks.insert(task_id.clone(), DownloadTask {
-            task_id: task_id.clone(),
-            model_id: format!("engine-{}", backend),
-            source: "GitHub 官方 (连接中...)".to_string(),
-            status: DownloadStatus::Downloading,
-            percent: 0.0,
-            received_bytes: 0,
-            total_bytes: 0,
-            speed_bps: 0.0,
-            current_file_name: target_initial_name,
-            file_index: 0,
-            total_files: 1,
-            error: None,
-        });
+        tasks.insert(
+            task_id.clone(),
+            DownloadTask {
+                task_id: task_id.clone(),
+                model_id: engine_model_id,
+                source: "GitHub 官方 (连接中...)".to_string(),
+                status: DownloadStatus::Downloading,
+                percent: 0.0,
+                received_bytes: 0,
+                total_bytes: 0,
+                speed_bps: 0.0,
+                current_file_name: target_initial_name,
+                file_index: 0,
+                total_files: 1,
+                error: None,
+            },
+        );
     }
 
     let tasks_store = state.download_tasks.clone();
     let task_id_spawn = task_id.clone();
+    let backend_spawn = backend.clone();
     let app_state = state.clone();
 
     tokio::spawn(async move {
-        run_engine_download(task_id_spawn, backend, tasks_store, app_state).await;
+        run_engine_download(task_id_spawn, backend_spawn, tasks_store, app_state).await;
     });
+
+    (task_id, backend, 0)
+}
+
+/// 引擎启动时主动自检：无论是否下载模型，只要当前硬件的最佳引擎未安装（含上次中途中断），
+/// 立即在后台触发最佳引擎下载（底层支持 HTTP Range 断点续传）。
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) async fn ensure_best_engine_on_startup(state: AppState) -> Option<String> {
+    let resolution = resolve_best_engine_for_state(&state).await;
+    if resolution.is_installed {
+        info!(
+            "[启动引擎自检] 硬件最佳引擎 {} 已安装，跳过自动下载",
+            resolution.backend
+        );
+        return None;
+    }
+
+    info!(
+        "[启动引擎自检] 硬件最佳引擎 {} 尚未安装，主动启动后台下载",
+        resolution.backend
+    );
+    let (task_id, _, _) = spawn_engine_download_task(state, resolution.backend).await;
+    Some(task_id)
+}
+
+/// POST /api/engine/download/start
+/// 发起 AI 计算引擎包下载（如 Windows CUDA 12.4 套件）
+/// 支持双轨故障转移（GitHub Releases 直连 -> EdgeOne R2 加速）与 HTTP Range 断点续传
+async fn start_engine_download(
+    State(state): State<AppState>,
+    Json(payload): Json<DownloadEngineReq>,
+) -> impl IntoResponse {
+    let (task_id, _backend, total_bytes) =
+        spawn_engine_download_task(state, payload.backend).await;
 
     Json(json!({
         "taskId": task_id,
-        "totalBytes": 0,
+        "totalBytes": total_bytes,
         "status": "downloading"
     }))
 }
@@ -3045,6 +3291,8 @@ async fn run_engine_download(
 
     // 重新扫描已安装引擎（绕过 TTL 缓存，确保新部署的引擎立刻可见）
     let _ = app_state.coordinator.scheduler.refresh_installed_engines().await;
+    // 通知所有 SSE 订阅者（如 Desktop engine-bridge）新引擎已安装就绪，触发自动拉起推理服务
+    app_state.coordinator.notify_status_changed().await;
     info!("[引擎下载] 任务 {} 全部执行完成！引擎已就绪部署。", task_id);
 }
 
@@ -5526,6 +5774,45 @@ mod tests {
             assert!(ids.insert(id), "new_task_id 在连续调用中发生了重复碰撞");
         }
         assert_eq!(ids.len(), 100);
+    }
+
+    /// 验证启动自检最佳引擎判定与 engine_list 规则严格同源（含仅装保底 CPU 时仍判定最佳 GPU 未安装）
+    #[test]
+    fn test_resolve_best_engine_for_hardware() {
+        // NVIDIA 驱动 >= 560：最佳为 cuda134；即使已装 cpu，cuda134 未装仍应判定 is_installed=false
+        let r = resolve_best_engine_for_hardware(
+            false, "cuda", "NVIDIA GeForce RTX 4070", Some(true), Some(true),
+            true, true, false, false, false, false, false, false, true, true,
+        );
+        assert_eq!(r, BestEngineResolution { backend: "cuda134".to_string(), is_installed: false });
+
+        // NVIDIA 驱动仅满足 CUDA 12.4：最佳为 cuda
+        let r = resolve_best_engine_for_hardware(
+            false, "cuda", "NVIDIA GeForce RTX 3060", Some(true), Some(true),
+            false, true, false, false, true, false, false, false, false, false,
+        );
+        assert_eq!(r, BestEngineResolution { backend: "cuda".to_string(), is_installed: true });
+
+        // NVIDIA 驱动过旧：降级最佳为 vulkan
+        let r = resolve_best_engine_for_hardware(
+            false, "cuda", "NVIDIA GeForce GTX 1060", Some(true), Some(true),
+            false, false, false, false, false, false, false, false, false, false,
+        );
+        assert_eq!(r, BestEngineResolution { backend: "vulkan".to_string(), is_installed: false });
+
+        // macOS Apple Silicon：最佳为 metal
+        let r = resolve_best_engine_for_hardware(
+            true, "metal", "Apple M3", None, None,
+            false, false, false, false, false, false, false, false, true, true,
+        );
+        assert_eq!(r, BestEngineResolution { backend: "metal".to_string(), is_installed: false });
+
+        // 纯 CPU 无 AVX2 有 AVX：最佳为 cpu-avx
+        let r = resolve_best_engine_for_hardware(
+            false, "cpu", "", Some(false), Some(true),
+            false, false, false, false, false, false, false, false, false, false,
+        );
+        assert_eq!(r, BestEngineResolution { backend: "cpu-avx".to_string(), is_installed: false });
     }
 }
 

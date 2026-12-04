@@ -735,7 +735,7 @@ describe('Tier 2 管理视窗核心组件交互测试', () => {
     expect(navSpy).toHaveBeenCalledWith('engine')
   })
 
-  it('ModelListPanel 触发未下载模型下载时，联动触发适配硬件的最佳引擎自动下载', async () => {
+  it('ModelListPanel 触发未下载模型下载时，与计算引擎下载解耦（不随模型下载触发引擎下载）', async () => {
     // 构造初始未安装引擎状态
     mockApiClient.setEngines([
       {
@@ -753,7 +753,7 @@ describe('Tier 2 管理视窗核心组件交互测试', () => {
     ])
     await useEngineStore.getState().fetchEngineList()
 
-    const triggerSpy = vi.spyOn(useEngineStore.getState(), 'triggerEngineAutoDownloadIfNeeded')
+    const startEngineDownloadSpy = vi.spyOn(useEngineStore.getState(), 'startEngineDownload')
 
     render(<ModelListPanel />)
 
@@ -761,6 +761,7 @@ describe('Tier 2 管理视窗核心组件交互测试', () => {
     const downloadBtns = screen.getAllByRole('button', { name: /下载模型/ })
     expect(downloadBtns.length).toBeGreaterThan(0)
     fireEvent.click(downloadBtns[0])
-    expect(triggerSpy).toHaveBeenCalled()
+    expect(startEngineDownloadSpy).not.toHaveBeenCalled()
+    startEngineDownloadSpy.mockRestore()
   })
 })

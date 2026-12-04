@@ -96,7 +96,7 @@ interface EngineStoreState {
   fetchEngineStatus: (silent?: boolean) => Promise<void>
   fetchEngineList: () => Promise<void>
   startEngineDownload: (backend?: string) => Promise<boolean>
-  triggerEngineAutoDownloadIfNeeded: (modelName?: string) => Promise<boolean>
+  ensureBestEngineOnStartup: () => Promise<boolean>
   syncActiveEngineTasks: () => Promise<void>
   fetchModels: (source?: string) => Promise<void>
   switchEngine: (backend: string) => Promise<boolean>
@@ -388,42 +388,33 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     }
   },
 
-  triggerEngineAutoDownloadIfNeeded: async (modelName?: string) => {
+  ensureBestEngineOnStartup: async () => {
+    // 1. 优先同步并附着后端启动自检已发起的在途引擎下载任务，避免重复发起
+    await get().syncActiveEngineTasks()
+    if (get().engineDownloadState.isDownloading) {
+      return true
+    }
+
+    // 2. 拉取最新引擎列表并定位硬件最佳引擎（与模型是否下载完全无关）
     let currentEngineList = get().engineList
     if (!currentEngineList || currentEngineList.length === 0) {
       await get().fetchEngineList()
       currentEngineList = get().engineList
     }
 
-    const hasInstalledEngine = (currentEngineList || []).some(e => e.isInstalled)
-    const isDownloadingEngine = get().engineDownloadState.isDownloading
+    const bestEngine =
+      (currentEngineList || []).find(e => e.isRecommended) ||
+      (currentEngineList || []).find(e => e.matchType === 'best') ||
+      (currentEngineList || [])[0]
 
-    if (!hasInstalledEngine && !isDownloadingEngine) {
-      const bestEngine =
-        (currentEngineList || []).find(e => e.matchType === 'best') ||
-        (currentEngineList || []).find(e => e.isRecommended) ||
-        (currentEngineList || [])[0]
-      const targetBackend = bestEngine?.backend || 'auto'
-      const targetName = bestEngine?.name || t('硬件最佳适配引擎')
-
-      void get().startEngineDownload(targetBackend)
-      toast.info(
-        t(
-          '已为您自动匹配并开始下载最佳引擎包（{name}），可在「模型」与「引擎」标签页查看下载进度',
-          { name: targetName }
-        )
-      )
-      return true
-    } else {
-      if (modelName) {
-        toast.info(
-          t('已开始下载模型「{name}」，可在「模型」标签页查看下载进度', { name: modelName })
-        )
-      } else {
-        toast.info(t('已开始下载模型，可在「模型」标签页查看下载进度'))
-      }
+    if (!bestEngine || bestEngine.isInstalled) {
       return false
     }
+
+    // 3. 最佳引擎尚未安装（含上次下载中途中断）：主动触发后台下载
+    const targetBackend = bestEngine.backend || 'auto'
+    void get().startEngineDownload(targetBackend)
+    return true
   },
 
   syncActiveEngineTasks: async () => {
@@ -432,8 +423,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       const backendTasks = await engineApiClient.getDownloadTasks()
       if (!Array.isArray(backendTasks)) return
       const engineTask = backendTasks.find(
-        t =>
-          t.modelId?.startsWith('engine-') && (t.status === 'downloading' || t.status === 'pending')
+        task =>
+          task.modelId?.startsWith('engine-') &&
+          (task.status === 'downloading' || task.status === 'pending')
       )
       if (engineTask && engineTask.taskId) {
         const backend = engineTask.modelId.replace('engine-', '')
@@ -450,6 +442,68 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
             error: engineTask.error
           }
         })
+
+        // 持续轮询后端在途任务直到终态，确保进度实时刷新并在完成后刷新引擎列表与状态
+        if (engineApiClient.pollEngineDownloadTask) {
+          void engineApiClient
+            .pollEngineDownloadTask(engineTask.taskId, backend, (progress: DownloadProgressEvent) => {
+              const isDone = progress.status === 'completed' || progress.percent >= 100
+              set({
+                engineDownloadState: {
+                  isDownloading:
+                    !isDone && progress.status !== 'error' && progress.status !== 'canceled',
+                  progress: isDone ? 100 : progress.percent,
+                  receivedBytes: progress.receivedBytes,
+                  totalBytes: progress.totalBytes,
+                  speedBps: progress.speedBps,
+                  sourceName: progress.sourceName,
+                  status: isDone
+                    ? 'completed'
+                    : progress.percent >= 100
+                      ? 'extracting'
+                      : progress.status === 'error'
+                        ? 'error'
+                        : 'downloading',
+                  currentBackend: backend,
+                  error: progress.error
+                }
+              })
+            })
+            .then(async res => {
+              if (res.success) {
+                set({
+                  engineDownloadState: {
+                    isDownloading: false,
+                    progress: 100,
+                    speedBps: 0,
+                    receivedBytes: 0,
+                    totalBytes: 0,
+                    status: 'completed',
+                    currentBackend: backend
+                  }
+                })
+                await get().fetchEngineList()
+                await get().fetchEngineStatus(true)
+                toast.success(t('引擎更新并部署成功'))
+              }
+            })
+            .catch((err: any) => {
+              const errMsg = err?.message || t('引擎下载失败')
+              set({
+                engineDownloadState: {
+                  isDownloading: false,
+                  progress: 0,
+                  speedBps: 0,
+                  receivedBytes: 0,
+                  totalBytes: 0,
+                  status: 'error',
+                  error: errMsg,
+                  currentBackend: backend
+                }
+              })
+              toast.error(errMsg)
+            })
+        }
       }
     } catch (e) {
       console.warn('同步引擎下载任务失败:', e)

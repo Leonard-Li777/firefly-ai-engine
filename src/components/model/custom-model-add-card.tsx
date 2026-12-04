@@ -421,7 +421,6 @@ const CustomModelRowItem: React.FC<CustomModelRowProps> = ({ model, onOpenConfig
               variant="outline"
               className="h-7 text-xs px-3 rounded-lg font-bold border-border hover:border-primary/60 shrink-0"
               onClick={() => {
-                void useEngineStore.getState().triggerEngineAutoDownloadIfNeeded(model.name)
                 startDownload()
               }}
             >

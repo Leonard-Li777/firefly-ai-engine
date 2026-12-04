@@ -64,6 +64,13 @@ class FallbackEngineApiClient implements IEngineApiClient {
     )
   }
 
+  pollEngineDownloadTask(taskId: string, backend: string, onProgress?: (p: any) => void) {
+    if (this.inner.pollEngineDownloadTask) {
+      return this.inner.pollEngineDownloadTask(taskId, backend, onProgress)
+    }
+    return Promise.resolve({ success: true })
+  }
+
   listModels(source?: string) {
     return this.withFallback(
       'listModels',

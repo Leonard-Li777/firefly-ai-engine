@@ -135,9 +135,11 @@ export const App: React.FC = () => {
         fetchEngineList(),
         fetchModels(),
         runRegionDetection(),
-        useModelDownloadStore.getState().syncActiveTasks(),
-        useEngineStore.getState().syncActiveEngineTasks()
+        useModelDownloadStore.getState().syncActiveTasks()
       ])
+
+      // 启动主动检查并下载硬件最佳引擎（与是否下载模型完全解耦，若后端已启动下载则直接附着轮询）
+      await useEngineStore.getState().ensureBestEngineOnStartup()
     }
 
     initApp()

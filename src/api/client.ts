@@ -41,6 +41,15 @@ export interface IEngineApiClient {
   ): Promise<{ success: boolean }>
 
   /**
+   * 附着轮询后端已在进行中的引擎下载任务（如进程启动自检发起的后台下载）
+   */
+  pollEngineDownloadTask?(
+    taskId: string,
+    backend: string,
+    onProgress?: (progress: DownloadProgressEvent) => void
+  ): Promise<{ success: boolean }>
+
+  /**
    * 获取模型列表
    */
   listModels(source?: string): Promise<ModelItem[]>
@@ -259,9 +268,16 @@ export class HttpEngineApiClient implements IEngineApiClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ backend })
     })
-    const taskId: string = task.taskId
+    return this.pollEngineDownloadTask(task.taskId, backend, onProgress)
+  }
 
-    // 2. 轮询下载进度直到完成（统一委托 DownloadTaskPoller）
+  async pollEngineDownloadTask(
+    taskId: string,
+    backend: string,
+    onProgress?: (progress: DownloadProgressEvent) => void
+  ): Promise<{ success: boolean }> {
+    await this.ensureReady()
+    // 轮询下载进度直到完成（统一委托 DownloadTaskPoller）
     const poller = new DownloadTaskPoller(id => this.requestJson<any>(`/api/engine/download/status/${id}`))
     const outcome = await poller.pollUntilDone(taskId, status => ({
       taskId,

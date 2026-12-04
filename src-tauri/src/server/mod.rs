@@ -226,6 +226,20 @@ pub async fn start_server(
         ui_intent: Arc::new(Mutex::new(None)),
     };
 
+    // 引擎每次启动主动检查并下载硬件最佳计算引擎（与模型下载完全解耦；中途停止后下次启动自动断点续传）
+    #[cfg(not(test))]
+    {
+        let disable_startup_download = std::env::var("FIREFLY_DISABLE_STARTUP_ENGINE_DOWNLOAD")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        if !disable_startup_download {
+            let startup_state = app_state.clone();
+            tokio::spawn(async move {
+                api::ensure_best_engine_on_startup(startup_state).await;
+            });
+        }
+    }
+
     // CORS 配置（允许主程序前端跨域调用）
     let cors = CorsLayer::new()
         .allow_origin(Any)

@@ -1155,21 +1155,21 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
     return { modelscope: ms, huggingface: hf, activeTask: activeTaskDesc }
   }, [downloadTasks])
 
-  // 引擎包联动下载（PRD-0043）：实例化引擎下载 hook 与全局自适应下载 action
+  // 引擎下载状态订阅（用于在模型页顶部展示后台引擎下载进度条，与模型下载本身解耦）
   const { state: engineDownloadState } = useEngineDownload()
-  const triggerEngineAutoDownloadIfNeeded = useEngineStore(s => s.triggerEngineAutoDownloadIfNeeded)
 
   /**
-   * 模型下载提交前的联动处理（PRD-0043）：
-   * - 硬件最佳适配引擎包（matchType === 'best'）未安装时，联动提交引擎包下载（用户无需感知选择）；
-   * - 无论是否联动，均提示用户可在「模型」与「引擎」两个标签页查看各自下载进度。
+   * 模型下载提交后的反馈提示（仅负责模型下载本身，与计算引擎下载完全解耦）
    */
-  const handleModelDownloadSubmit = React.useCallback(
-    (modelName?: string) => {
-      void triggerEngineAutoDownloadIfNeeded(modelName)
-    },
-    [triggerEngineAutoDownloadIfNeeded]
-  )
+  const handleModelDownloadSubmit = React.useCallback((modelName?: string) => {
+    if (modelName) {
+      toast.info(
+        t('已开始下载模型「{name}」，可在「模型」标签页查看下载进度', { name: modelName })
+      )
+    } else {
+      toast.info(t('已开始下载模型，可在「模型」标签页查看下载进度'))
+    }
+  }, [])
 
   /**
    * 模型下载完成后的自动定位与引导反馈：
@@ -1226,7 +1226,7 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
 
   useEffect(() => {
     fetchModels()
-    // 联动下载（PRD-0043）：确保引擎列表已加载，供提交下载时判定最佳引擎包安装态
+    // 确保引擎列表已加载，供模型启动前置守卫判定引擎安装态
     fetchEngineList()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
