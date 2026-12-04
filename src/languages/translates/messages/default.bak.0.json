@@ -14959,15 +14959,15 @@
     "$id": 1477
   },
   "引擎下载失败，请检查网络连接后重试": {
-    "en-US": "引擎下载失败，请检查网络连接后重试",
-    "es-ES": "引擎下载失败，请检查网络连接后重试",
-    "ar-EG": "引擎下载失败，请检查网络连接后重试",
-    "pt-PT": "引擎下载失败，请检查网络连接后重试",
-    "ru-RU": "引擎下载失败，请检查网络连接后重试",
-    "ja-JP": "引擎下载失败，请检查网络连接后重试",
-    "de-DE": "引擎下载失败，请检查网络连接后重试",
-    "fr-FR": "引擎下载失败，请检查网络连接后重试",
-    "ko-KR": "引擎下载失败，请检查网络连接后重试",
+    "en-US": "Engine download failed, please check the network connection and try again",
+    "es-ES": "Error en la descarga del motor. Verifique la conexión de red e inténtelo nuevamente.",
+    "ar-EG": "فشل تنزيل المحرك، يرجى التحقق من اتصال الشبكة والمحاولة مرة أخرى",
+    "pt-PT": "Falha no download do mecanismo. Verifique a conexão de rede e tente novamente",
+    "ru-RU": "Не удалось загрузить движок. Проверьте сетевое соединение и повторите попытку.",
+    "ja-JP": "エンジンのダウンロードに失敗しました。ネットワーク接続を確認して、もう一度お試しください。",
+    "de-DE": "Der Engine-Download ist fehlgeschlagen. Bitte überprüfen Sie die Netzwerkverbindung und versuchen Sie es erneut",
+    "fr-FR": "Le téléchargement du moteur a échoué. Veuillez vérifier la connexion réseau et réessayer.",
+    "ko-KR": "엔진 다운로드에 실패했습니다. 네트워크 연결을 확인한 후 다시 시도해 주세요.",
     "$files": [
       "src/stores/engine-store.ts(13303-13324)",
       "src/stores/engine-store.ts(17244-17265)"
@@ -14975,15 +14975,15 @@
     "$id": 1478
   },
   "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。": {
-    "en-US": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "es-ES": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "ar-EG": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "pt-PT": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "ru-RU": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "ja-JP": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "de-DE": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "fr-FR": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
-    "ko-KR": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "en-US": "When the engine starts, it will automatically match and download the best calculation engine package for you, independent of model download. You can check the respective download progress on the \"Model\" and \"Engine\" tabs.",
+    "es-ES": "Cuando el motor arranca, buscará y descargará automáticamente el mejor paquete de motor de cálculo para usted, independientemente de la descarga del modelo. Puede comprobar el progreso de descarga respectivo en las pestañas \"Modelo\" y \"Motor\".",
+    "ar-EG": "عندما يبدأ المحرك، سيقوم تلقائيًا بمطابقة وتنزيل أفضل حزمة محرك حسابية لك، بغض النظر عن تنزيل النموذج. يمكنك التحقق من تقدم التنزيل المعني من خلال علامتي التبويب \"النموذج\" و\"المحرك\".",
+    "pt-PT": "Quando o mecanismo for iniciado, ele combinará e baixará automaticamente o melhor pacote de mecanismo de cálculo para você, independentemente do download do modelo. Você pode verificar o respectivo andamento do download nas abas “Modelo” e “Motor”.",
+    "ru-RU": "Когда механизм запустится, он автоматически подберет и загрузит для вас лучший пакет механизма расчета, независимо от загрузки модели. Вы можете проверить ход загрузки на вкладках «Модель» и «Движок».",
+    "ja-JP": "エンジンが開始すると、モデルのダウンロードとは関係なく、最適な計算エンジン パッケージが自動的に照合され、ダウンロードされます。 「モデル」タブと「エンジン」タブでそれぞれのダウンロードの進行状況を確認できます。",
+    "de-DE": "Wenn die Engine startet, sucht sie unabhängig vom Modell-Download automatisch nach dem für Sie besten Berechnungs-Engine-Paket und lädt es herunter. Den jeweiligen Download-Fortschritt können Sie auf den Reitern „Modell“ und „Engine“ überprüfen.",
+    "fr-FR": "Lorsque le moteur démarre, il recherche automatiquement et télécharge le meilleur package de moteur de calcul pour vous, indépendamment du téléchargement du modèle. Vous pouvez vérifier la progression du téléchargement respectif dans les onglets « Modèle » et « Moteur ».",
+    "ko-KR": "엔진이 시작되면 모델 다운로드와 관계없이 가장 적합한 계산 엔진 패키지를 자동으로 일치시키고 다운로드합니다. \"모델\" 및 \"엔진\" 탭에서 해당 다운로드 진행 상황을 확인할 수 있습니다.",
     "$files": ["src/components/model/model-bubble-guide.tsx(3032-3092)"],
     "$id": 1479
   }

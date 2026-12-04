@@ -460,6 +460,6 @@ export default  {
     "1475": "El modelo ha sido descargado. Haga clic en \"Activar e iniciar\" a continuación para comenzar a usarlo.",
     "1476": "El modelo \"{name}\" se ha descargado y se puede iniciar una vez que el motor de cálculo esté listo.",
     "1477": "Se ha descargado el modelo \"{name}\". Haga clic en \"Activar e iniciar\" para comenzar a usarlo.",
-    "1478": "引擎下载失败，请检查网络连接后重试",
-    "1479": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。"
+    "1478": "Error en la descarga del motor. Verifique la conexión de red e inténtelo nuevamente.",
+    "1479": "Cuando el motor arranca, buscará y descargará automáticamente el mejor paquete de motor de cálculo para usted, independientemente de la descarga del modelo. Puede comprobar el progreso de descarga respectivo en las pestañas \"Modelo\" y \"Motor\"."
 }

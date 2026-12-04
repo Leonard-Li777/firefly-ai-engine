@@ -460,6 +460,6 @@ export default  {
     "1475": "The model has been downloaded. Click \"Activate and Start\" below to start using it.",
     "1476": "The model \"{name}\" has been downloaded and can be started after the calculation engine is ready.",
     "1477": "The model \"{name}\" has been downloaded. Click \"Activate and Start\" to start using it.",
-    "1478": "引擎下载失败，请检查网络连接后重试",
-    "1479": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。"
+    "1478": "Engine download failed, please check the network connection and try again",
+    "1479": "When the engine starts, it will automatically match and download the best calculation engine package for you, independent of model download. You can check the respective download progress on the \"Model\" and \"Engine\" tabs."
 }

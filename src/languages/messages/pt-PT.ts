@@ -460,6 +460,6 @@ export default  {
     "1475": "O modelo foi baixado. Clique em \"Ativar e Iniciar\" abaixo para começar a usá-lo.",
     "1476": "O modelo \"{name}\" foi baixado e pode ser iniciado depois que o mecanismo de cálculo estiver pronto.",
     "1477": "O modelo \"{name}\" foi baixado. Clique em “Ativar e Iniciar” para começar a usá-lo.",
-    "1478": "引擎下载失败，请检查网络连接后重试",
-    "1479": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。"
+    "1478": "Falha no download do mecanismo. Verifique a conexão de rede e tente novamente",
+    "1479": "Quando o mecanismo for iniciado, ele combinará e baixará automaticamente o melhor pacote de mecanismo de cálculo para você, independentemente do download do modelo. Você pode verificar o respectivo andamento do download nas abas “Modelo” e “Motor”."
 }

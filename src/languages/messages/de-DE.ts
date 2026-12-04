@@ -460,6 +460,6 @@ export default  {
     "1475": "Das Modell wurde heruntergeladen. Klicken Sie unten auf „Aktivieren und starten“, um mit der Nutzung zu beginnen.",
     "1476": "Das Modell „{name}“ wurde heruntergeladen und kann gestartet werden, sobald die Berechnungs-Engine bereit ist.",
     "1477": "Das Modell „{name}“ wurde heruntergeladen. Klicken Sie auf „Aktivieren und starten“, um es zu verwenden.",
-    "1478": "引擎下载失败，请检查网络连接后重试",
-    "1479": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。"
+    "1478": "Der Engine-Download ist fehlgeschlagen. Bitte überprüfen Sie die Netzwerkverbindung und versuchen Sie es erneut",
+    "1479": "Wenn die Engine startet, sucht sie unabhängig vom Modell-Download automatisch nach dem für Sie besten Berechnungs-Engine-Paket und lädt es herunter. Den jeweiligen Download-Fortschritt können Sie auf den Reitern „Modell“ und „Engine“ überprüfen."
 }
