@@ -19,11 +19,13 @@
       "src/App.tsx(8415-8425)",
       "src/App.tsx(8460-8470)",
       "src/App.tsx(8481-8491)",
+      "src/App.tsx(8543-8553)",
       "src/App.tsx(8613-8623)",
       "src/App.tsx(8676-8686)",
       "src/App.tsx(8736-8746)",
       "src/App.tsx(8836-8846)",
-      "src/App.tsx(8850-8860)"
+      "src/App.tsx(8850-8860)",
+      "src/App.tsx(8912-8922)"
     ],
     "$id": 440,
     "$reviewed": {
@@ -55,7 +57,8 @@
       "src/App.tsx(8894-8920)",
       "src/App.tsx(8954-8980)",
       "src/App.tsx(9120-9146)",
-      "src/App.tsx(9128-9154)"
+      "src/App.tsx(9128-9154)",
+      "src/App.tsx(9190-9216)"
     ],
     "$id": 441,
     "$reviewed": {
@@ -87,7 +90,8 @@
       "src/App.tsx(9198-9209)",
       "src/App.tsx(9212-9223)",
       "src/App.tsx(9434-9445)",
-      "src/App.tsx(9435-9446)"
+      "src/App.tsx(9435-9446)",
+      "src/App.tsx(9497-9508)"
     ],
     "$id": 442,
     "$reviewed": {
@@ -119,6 +123,7 @@
       "src/App.tsx(10818-10824)",
       "src/App.tsx(11005-11011)",
       "src/App.tsx(11040-11046)",
+      "src/App.tsx(11067-11073)",
       "src/App.tsx(9664-9670)",
       "src/App.tsx(9879-9885)",
       "src/components/dashboard/dashboard-view.tsx(17145-17151)",
@@ -158,6 +163,7 @@
       "src/App.tsx(10905-10915)",
       "src/App.tsx(11090-11100)",
       "src/App.tsx(11127-11137)",
+      "src/App.tsx(11152-11162)",
       "src/components/chat/local-chat-view.tsx(2387-2397)",
       "src/components/chat/local-chat-view.tsx(2445-2455)",
       "src/components/model/custom-model-add-card.tsx(9489-9499)",
@@ -197,6 +203,7 @@
       "src/App.tsx(10992-11000)",
       "src/App.tsx(11175-11183)",
       "src/App.tsx(11214-11222)",
+      "src/App.tsx(11237-11245)",
       "src/App.tsx(9751-9759)",
       "src/App.tsx(9966-9974)",
       "src/components/dashboard/dashboard-view.tsx(3837-3845)",
@@ -236,6 +243,7 @@
       "src/App.tsx(11056-11063)",
       "src/App.tsx(11237-11244)",
       "src/App.tsx(11278-11285)",
+      "src/App.tsx(11299-11306)",
       "src/App.tsx(9811-9818)"
     ],
     "$id": 445,
@@ -269,6 +277,7 @@
       "src/App.tsx(11088-11098)",
       "src/App.tsx(11268-11278)",
       "src/App.tsx(11310-11320)",
+      "src/App.tsx(11330-11340)",
       "src/App.tsx(9841-9851)",
       "src/components/chat/local-chat-view.tsx(4899-4909)",
       "src/components/chat/local-chat-view.tsx(5048-5058)",
@@ -349,6 +358,7 @@
       "src/App.tsx(12529-12540)",
       "src/App.tsx(12573-12584)",
       "src/App.tsx(12810-12821)",
+      "src/App.tsx(12872-12883)",
       "src/App.tsx(12886-12897)"
     ],
     "$id": 447,
@@ -382,6 +392,7 @@
       "src/App.tsx(12544-12555)",
       "src/App.tsx(12588-12599)",
       "src/App.tsx(12825-12836)",
+      "src/App.tsx(12887-12898)",
       "src/App.tsx(12901-12912)"
     ],
     "$id": 448,
@@ -415,6 +426,7 @@
       "src/App.tsx(12898-12904)",
       "src/App.tsx(12934-12940)",
       "src/App.tsx(13171-13177)",
+      "src/App.tsx(13233-13239)",
       "src/App.tsx(13255-13261)"
     ],
     "$id": 449,
@@ -448,6 +460,7 @@
       "src/App.tsx(12908-12914)",
       "src/App.tsx(12944-12950)",
       "src/App.tsx(13181-13187)",
+      "src/App.tsx(13243-13249)",
       "src/App.tsx(13265-13271)"
     ],
     "$id": 450,
@@ -481,6 +494,7 @@
       "src/App.tsx(13073-13083)",
       "src/App.tsx(13104-13114)",
       "src/App.tsx(13341-13351)",
+      "src/App.tsx(13403-13413)",
       "src/App.tsx(13430-13440)"
     ],
     "$id": 451,
@@ -514,6 +528,7 @@
       "src/App.tsx(14328-14335)",
       "src/App.tsx(14366-14373)",
       "src/App.tsx(14565-14572)",
+      "src/App.tsx(14627-14634)",
       "src/App.tsx(14672-14679)"
     ],
     "$id": 452,
@@ -547,6 +562,7 @@
       "src/App.tsx(14963-14971)",
       "src/App.tsx(15010-15018)",
       "src/App.tsx(15200-15208)",
+      "src/App.tsx(15262-15270)",
       "src/App.tsx(15316-15324)"
     ],
     "$id": 453,
@@ -579,6 +595,7 @@
       "src/App.tsx(15239-15246)",
       "src/App.tsx(15248-15255)",
       "src/App.tsx(15485-15492)",
+      "src/App.tsx(15547-15554)",
       "src/App.tsx(15607-15614)"
     ],
     "$id": 1210,
@@ -612,6 +629,7 @@
       "src/App.tsx(15947-15956)",
       "src/App.tsx(15949-15958)",
       "src/App.tsx(16184-16193)",
+      "src/App.tsx(16246-16255)",
       "src/App.tsx(16317-16326)"
     ],
     "$id": 454,
@@ -645,6 +663,7 @@
       "src/App.tsx(16632-16645)",
       "src/App.tsx(16643-16656)",
       "src/App.tsx(16869-16882)",
+      "src/App.tsx(16931-16944)",
       "src/App.tsx(17011-17024)",
       "src/components/chat/local-chat-view.tsx(1783-1796)",
       "src/components/chat/local-chat-view.tsx(1841-1854)",
@@ -681,6 +700,7 @@
       "src/App.tsx(17271-17279)",
       "src/App.tsx(17291-17299)",
       "src/App.tsx(17508-17516)",
+      "src/App.tsx(17570-17578)",
       "src/App.tsx(17659-17667)",
       "src/components/logs/engine-logs-view.tsx(10151-10159)",
       "src/components/logs/engine-logs-view.tsx(9854-9862)"
@@ -716,6 +736,7 @@
       "src/App.tsx(17923-17932)",
       "src/App.tsx(17952-17961)",
       "src/App.tsx(18160-18169)",
+      "src/App.tsx(18222-18231)",
       "src/App.tsx(18320-18329)"
     ],
     "$id": 457,
@@ -749,6 +770,7 @@
       "src/App.tsx(18540-18581)",
       "src/App.tsx(18583-18624)",
       "src/App.tsx(18777-18818)",
+      "src/App.tsx(18839-18880)",
       "src/App.tsx(18951-18992)"
     ],
     "$id": 458,
@@ -782,6 +804,7 @@
       "src/App.tsx(19119-19129)",
       "src/App.tsx(19173-19183)",
       "src/App.tsx(19356-19366)",
+      "src/App.tsx(19418-19428)",
       "src/App.tsx(19541-19551)",
       "src/components/dashboard/dashboard-view.tsx(17488-17498)",
       "src/components/dashboard/dashboard-view.tsx(18242-18252)",
@@ -818,6 +841,7 @@
       "src/App.tsx(19420-19428)",
       "src/App.tsx(19480-19488)",
       "src/App.tsx(19657-19665)",
+      "src/App.tsx(19719-19727)",
       "src/App.tsx(19848-19856)"
     ],
     "$id": 460,
@@ -2778,6 +2802,7 @@
     "ko-KR": "엔진 상태를 가져오지 못했습니다.",
     "$files": [
       "src/stores/engine-store.ts(10178-10190)",
+      "src/stores/engine-store.ts(11337-11349)",
       "src/stores/engine-store.ts(5780-5792)",
       "src/stores/engine-store.ts(6038-6050)",
       "src/stores/engine-store.ts(6160-6172)",
@@ -2816,6 +2841,8 @@
       "src/stores/engine-store.ts(10064-10077)",
       "src/stores/engine-store.ts(10267-10280)",
       "src/stores/engine-store.ts(12338-12351)",
+      "src/stores/engine-store.ts(12752-12765)",
+      "src/stores/engine-store.ts(16247-16260)",
       "src/stores/engine-store.ts(9969-9982)"
     ],
     "$id": 461,
@@ -2846,7 +2873,8 @@
       "src/stores/engine-store.ts(10044-10055)",
       "src/stores/engine-store.ts(10142-10153)",
       "src/stores/engine-store.ts(10345-10356)",
-      "src/stores/engine-store.ts(12413-12424)"
+      "src/stores/engine-store.ts(12413-12424)",
+      "src/stores/engine-store.ts(12827-12838)"
     ],
     "$id": 462,
     "$reviewed": {
@@ -2876,7 +2904,9 @@
       "src/stores/engine-store.ts(10128-10138)",
       "src/stores/engine-store.ts(10229-10239)",
       "src/stores/engine-store.ts(10432-10442)",
-      "src/stores/engine-store.ts(12497-12507)"
+      "src/stores/engine-store.ts(12497-12507)",
+      "src/stores/engine-store.ts(13210-13220)",
+      "src/stores/engine-store.ts(17128-17138)"
     ],
     "$id": 463,
     "$reviewed": {
@@ -2978,6 +3008,7 @@
       "src/components/model/model-list-panel.tsx(35870-35905)",
       "src/components/model/model-list-panel.tsx(36921-36956)",
       "src/components/model/model-list-panel.tsx(42451-42486)",
+      "src/components/model/model-list-panel.tsx(44231-44266)",
       "src/stores/engine-store.ts(11548-11583)",
       "src/stores/engine-store.ts(11651-11686)",
       "src/stores/engine-store.ts(11899-11934)",
@@ -3016,6 +3047,7 @@
       "src/components/model/model-list-panel.tsx(35965-35992)",
       "src/components/model/model-list-panel.tsx(37016-37043)",
       "src/components/model/model-list-panel.tsx(42546-42573)",
+      "src/components/model/model-list-panel.tsx(44327-44354)",
       "src/stores/engine-store.ts(11650-11677)",
       "src/stores/engine-store.ts(11746-11773)",
       "src/stores/engine-store.ts(12004-12031)",
@@ -3055,7 +3087,8 @@
       "src/stores/engine-store.ts(18563-18574)",
       "src/stores/engine-store.ts(18586-18597)",
       "src/stores/engine-store.ts(19129-19140)",
-      "src/stores/engine-store.ts(20955-20966)"
+      "src/stores/engine-store.ts(20955-20966)",
+      "src/stores/engine-store.ts(23212-23223)"
     ],
     "$id": 521,
     "$reviewed": {
@@ -3091,7 +3124,8 @@
       "src/stores/engine-store.ts(18654-18664)",
       "src/stores/engine-store.ts(18674-18684)",
       "src/stores/engine-store.ts(19220-19230)",
-      "src/stores/engine-store.ts(21043-21053)"
+      "src/stores/engine-store.ts(21043-21053)",
+      "src/stores/engine-store.ts(23300-23310)"
     ],
     "$id": 522,
     "$reviewed": {
@@ -3127,7 +3161,8 @@
       "src/stores/engine-store.ts(18778-18788)",
       "src/stores/engine-store.ts(18794-18804)",
       "src/stores/engine-store.ts(19344-19354)",
-      "src/stores/engine-store.ts(21163-21173)"
+      "src/stores/engine-store.ts(21163-21173)",
+      "src/stores/engine-store.ts(23420-23430)"
     ],
     "$id": 523,
     "$reviewed": {
@@ -3156,6 +3191,7 @@
       "src/components/model/custom-model-add-card.tsx(17898-17908)",
       "src/components/model/custom-model-add-card.tsx(17919-17929)",
       "src/components/model/custom-model-add-card.tsx(18371-18381)",
+      "src/components/model/custom-model-add-card.tsx(18735-18745)",
       "src/components/model/custom-model-add-card.tsx(18757-18767)",
       "src/components/model/custom-model-add-card.tsx(18828-18838)",
       "src/components/model/custom-model-add-card.tsx(18887-18897)",
@@ -3172,7 +3208,8 @@
       "src/stores/engine-store.ts(22537-22547)",
       "src/stores/engine-store.ts(22647-22657)",
       "src/stores/engine-store.ts(23213-23223)",
-      "src/stores/engine-store.ts(24906-24916)"
+      "src/stores/engine-store.ts(24906-24916)",
+      "src/stores/engine-store.ts(27163-27173)"
     ],
     "$id": 524,
     "$reviewed": {
@@ -3209,7 +3246,8 @@
       "src/stores/engine-store.ts(23733-23743)",
       "src/stores/engine-store.ts(23811-23821)",
       "src/stores/engine-store.ts(24443-24453)",
-      "src/stores/engine-store.ts(26102-26112)"
+      "src/stores/engine-store.ts(26102-26112)",
+      "src/stores/engine-store.ts(28359-28369)"
     ],
     "$id": 525,
     "$reviewed": {
@@ -3246,7 +3284,8 @@
       "src/stores/engine-store.ts(24883-24893)",
       "src/stores/engine-store.ts(24929-24939)",
       "src/stores/engine-store.ts(25627-25637)",
-      "src/stores/engine-store.ts(27252-27262)"
+      "src/stores/engine-store.ts(27252-27262)",
+      "src/stores/engine-store.ts(29509-29519)"
     ],
     "$id": 526,
     "$reviewed": {
@@ -8328,6 +8367,7 @@
       "src/components/model/custom-model-add-card.tsx(21069-21075)",
       "src/components/model/custom-model-add-card.tsx(21090-21096)",
       "src/components/model/custom-model-add-card.tsx(21622-21628)",
+      "src/components/model/custom-model-add-card.tsx(21934-21940)",
       "src/components/model/custom-model-add-card.tsx(22008-22014)",
       "src/components/model/custom-model-add-card.tsx(22027-22033)",
       "src/components/model/custom-model-add-card.tsx(22138-22144)",
@@ -8911,6 +8951,7 @@
       "src/components/model/custom-model-add-card.tsx(15238-15246)",
       "src/components/model/custom-model-add-card.tsx(15608-15616)",
       "src/components/model/custom-model-add-card.tsx(15621-15629)",
+      "src/components/model/custom-model-add-card.tsx(15658-15666)",
       "src/components/model/custom-model-add-card.tsx(15751-15759)",
       "src/components/model/custom-model-add-card.tsx(16179-16187)",
       "src/components/model/model-list-panel.tsx(27417-27425)",
@@ -8970,6 +9011,7 @@
       "src/components/model/custom-model-add-card.tsx(15748-15758)",
       "src/components/model/custom-model-add-card.tsx(16133-16143)",
       "src/components/model/custom-model-add-card.tsx(16146-16156)",
+      "src/components/model/custom-model-add-card.tsx(16168-16178)",
       "src/components/model/custom-model-add-card.tsx(16261-16271)",
       "src/components/model/custom-model-add-card.tsx(16276-16286)",
       "src/components/model/custom-model-add-card.tsx(16704-16714)"
@@ -9002,6 +9044,7 @@
       "src/components/model/custom-model-add-card.tsx(15762-15772)",
       "src/components/model/custom-model-add-card.tsx(16147-16157)",
       "src/components/model/custom-model-add-card.tsx(16160-16170)",
+      "src/components/model/custom-model-add-card.tsx(16182-16192)",
       "src/components/model/custom-model-add-card.tsx(16275-16285)",
       "src/components/model/custom-model-add-card.tsx(16290-16300)",
       "src/components/model/custom-model-add-card.tsx(16718-16728)"
@@ -9033,6 +9076,7 @@
       "src/components/model/custom-model-add-card.tsx(17718-17736)",
       "src/components/model/custom-model-add-card.tsx(17739-17757)",
       "src/components/model/custom-model-add-card.tsx(18187-18205)",
+      "src/components/model/custom-model-add-card.tsx(18555-18573)",
       "src/components/model/custom-model-add-card.tsx(18573-18591)",
       "src/components/model/custom-model-add-card.tsx(18648-18666)",
       "src/components/model/custom-model-add-card.tsx(18703-18721)",
@@ -9065,6 +9109,7 @@
       "src/components/model/custom-model-add-card.tsx(17785-17806)",
       "src/components/model/custom-model-add-card.tsx(17806-17827)",
       "src/components/model/custom-model-add-card.tsx(18255-18276)",
+      "src/components/model/custom-model-add-card.tsx(18622-18643)",
       "src/components/model/custom-model-add-card.tsx(18641-18662)",
       "src/components/model/custom-model-add-card.tsx(18715-18736)",
       "src/components/model/custom-model-add-card.tsx(18771-18792)",
@@ -9097,6 +9142,7 @@
       "src/components/model/custom-model-add-card.tsx(18343-18353)",
       "src/components/model/custom-model-add-card.tsx(18364-18374)",
       "src/components/model/custom-model-add-card.tsx(18827-18837)",
+      "src/components/model/custom-model-add-card.tsx(19180-19190)",
       "src/components/model/custom-model-add-card.tsx(19213-19223)",
       "src/components/model/custom-model-add-card.tsx(19273-19283)",
       "src/components/model/custom-model-add-card.tsx(19343-19353)",
@@ -9130,6 +9176,7 @@
       "src/components/model/custom-model-add-card.tsx(18484-18547)",
       "src/components/model/custom-model-add-card.tsx(18505-18568)",
       "src/components/model/custom-model-add-card.tsx(18971-19034)",
+      "src/components/model/custom-model-add-card.tsx(19321-19399)",
       "src/components/model/custom-model-add-card.tsx(19357-19420)",
       "src/components/model/custom-model-add-card.tsx(19414-19492)",
       "src/components/model/custom-model-add-card.tsx(19487-19550)",
@@ -9162,6 +9209,7 @@
       "src/components/model/custom-model-add-card.tsx(18752-18762)",
       "src/components/model/custom-model-add-card.tsx(18773-18783)",
       "src/components/model/custom-model-add-card.tsx(19244-19254)",
+      "src/components/model/custom-model-add-card.tsx(19617-19627)",
       "src/components/model/custom-model-add-card.tsx(19630-19640)",
       "src/components/model/custom-model-add-card.tsx(19710-19720)",
       "src/components/model/custom-model-add-card.tsx(19760-19770)",
@@ -9194,6 +9242,7 @@
       "src/components/model/custom-model-add-card.tsx(19258-19270)",
       "src/components/model/custom-model-add-card.tsx(19279-19291)",
       "src/components/model/custom-model-add-card.tsx(19765-19777)",
+      "src/components/model/custom-model-add-card.tsx(20123-20135)",
       "src/components/model/custom-model-add-card.tsx(20151-20163)",
       "src/components/model/custom-model-add-card.tsx(20216-20228)",
       "src/components/model/custom-model-add-card.tsx(20281-20293)",
@@ -9227,6 +9276,7 @@
       "src/components/model/custom-model-add-card.tsx(20550-20560)",
       "src/components/model/custom-model-add-card.tsx(20571-20581)",
       "src/components/model/custom-model-add-card.tsx(21088-21098)",
+      "src/components/model/custom-model-add-card.tsx(21415-21425)",
       "src/components/model/custom-model-add-card.tsx(21474-21484)",
       "src/components/model/custom-model-add-card.tsx(21508-21518)",
       "src/components/model/custom-model-add-card.tsx(21604-21614)",
@@ -9260,6 +9310,7 @@
       "src/components/model/custom-model-add-card.tsx(20720-20729)",
       "src/components/model/custom-model-add-card.tsx(20741-20750)",
       "src/components/model/custom-model-add-card.tsx(21263-21272)",
+      "src/components/model/custom-model-add-card.tsx(21585-21594)",
       "src/components/model/custom-model-add-card.tsx(21649-21658)",
       "src/components/model/custom-model-add-card.tsx(21678-21687)",
       "src/components/model/custom-model-add-card.tsx(21779-21788)",
@@ -9293,6 +9344,7 @@
       "src/components/model/custom-model-add-card.tsx(21405-21424)",
       "src/components/model/custom-model-add-card.tsx(21426-21445)",
       "src/components/model/custom-model-add-card.tsx(21967-21986)",
+      "src/components/model/custom-model-add-card.tsx(22270-22289)",
       "src/components/model/custom-model-add-card.tsx(22353-22372)",
       "src/components/model/custom-model-add-card.tsx(22363-22382)",
       "src/components/model/custom-model-add-card.tsx(22483-22502)",
@@ -9326,6 +9378,7 @@
       "src/components/model/custom-model-add-card.tsx(22005-22038)",
       "src/components/model/custom-model-add-card.tsx(22026-22059)",
       "src/components/model/custom-model-add-card.tsx(22583-22616)",
+      "src/components/model/custom-model-add-card.tsx(22870-22903)",
       "src/components/model/custom-model-add-card.tsx(22963-22996)",
       "src/components/model/custom-model-add-card.tsx(22969-23002)",
       "src/components/model/custom-model-add-card.tsx(23099-23132)",
@@ -9359,6 +9412,7 @@
       "src/components/model/custom-model-add-card.tsx(22830-22852)",
       "src/components/model/custom-model-add-card.tsx(22851-22873)",
       "src/components/model/custom-model-add-card.tsx(23429-23451)",
+      "src/components/model/custom-model-add-card.tsx(23712-23734)",
       "src/components/model/custom-model-add-card.tsx(23805-23827)",
       "src/components/model/custom-model-add-card.tsx(23815-23837)",
       "src/components/model/custom-model-add-card.tsx(23945-23967)",
@@ -9392,6 +9446,7 @@
       "src/components/model/custom-model-add-card.tsx(23268-23281)",
       "src/components/model/custom-model-add-card.tsx(23289-23302)",
       "src/components/model/custom-model-add-card.tsx(23878-23891)",
+      "src/components/model/custom-model-add-card.tsx(24165-24178)",
       "src/components/model/custom-model-add-card.tsx(24258-24271)",
       "src/components/model/custom-model-add-card.tsx(24264-24277)",
       "src/components/model/custom-model-add-card.tsx(24394-24407)",
@@ -11122,6 +11177,7 @@
       "src/components/model/model-list-panel.tsx(50424-50432)",
       "src/components/model/model-list-panel.tsx(50543-50551)",
       "src/components/model/model-list-panel.tsx(51874-51882)",
+      "src/components/model/model-list-panel.tsx(55062-55070)",
       "src/components/model/model-list-panel.tsx(55206-55214)"
     ],
     "$id": 762,
@@ -11172,7 +11228,9 @@
       "src/components/model/model-list-panel.tsx(52192-52201)",
       "src/components/model/model-list-panel.tsx(52388-52397)",
       "src/components/model/model-list-panel.tsx(53547-53556)",
+      "src/components/model/model-list-panel.tsx(55569-55578)",
       "src/components/model/model-list-panel.tsx(55713-55722)",
+      "src/components/model/model-list-panel.tsx(56711-56720)",
       "src/components/model/model-list-panel.tsx(56855-56864)"
     ],
     "$id": 1212,
@@ -11212,6 +11270,7 @@
       "src/components/model/model-list-panel.tsx(51526-51534)",
       "src/components/model/model-list-panel.tsx(51683-51691)",
       "src/components/model/model-list-panel.tsx(53031-53039)",
+      "src/components/model/model-list-panel.tsx(56202-56210)",
       "src/components/model/model-list-panel.tsx(56346-56354)"
     ],
     "$id": 763,
@@ -11251,6 +11310,7 @@
       "src/components/model/model-list-panel.tsx(52569-52578)",
       "src/components/model/model-list-panel.tsx(52757-52766)",
       "src/components/model/model-list-panel.tsx(54129-54138)",
+      "src/components/model/model-list-panel.tsx(57276-57285)",
       "src/components/model/model-list-panel.tsx(57420-57429)"
     ],
     "$id": 764,
@@ -11280,6 +11340,7 @@
       "src/components/model/model-list-panel.tsx(52850-52903)",
       "src/components/model/model-list-panel.tsx(53486-53539)",
       "src/components/model/model-list-panel.tsx(54871-54924)",
+      "src/components/model/model-list-panel.tsx(58005-58058)",
       "src/components/model/model-list-panel.tsx(58149-58202)"
     ],
     "$id": 1464,
@@ -11309,6 +11370,7 @@
       "src/components/model/model-list-panel.tsx(53797-53807)",
       "src/components/model/model-list-panel.tsx(54539-54549)",
       "src/components/model/model-list-panel.tsx(55946-55956)",
+      "src/components/model/model-list-panel.tsx(59058-59068)",
       "src/components/model/model-list-panel.tsx(59202-59212)"
     ],
     "$id": 1465,
@@ -11347,6 +11409,7 @@
       "src/components/model/model-list-panel.tsx(54465-54525)",
       "src/components/model/model-list-panel.tsx(55216-55299)",
       "src/components/model/model-list-panel.tsx(56637-56721)",
+      "src/components/model/model-list-panel.tsx(59735-59818)",
       "src/components/model/model-list-panel.tsx(59879-59962)"
     ],
     "$id": 1213,
@@ -11385,6 +11448,7 @@
       "src/components/model/model-list-panel.tsx(55223-55231)",
       "src/components/model/model-list-panel.tsx(56143-56151)",
       "src/components/model/model-list-panel.tsx(57583-57591)",
+      "src/components/model/model-list-panel.tsx(60662-60670)",
       "src/components/model/model-list-panel.tsx(60806-60814)"
     ],
     "$id": 1214,
@@ -11424,6 +11488,7 @@
       "src/components/model/model-list-panel.tsx(55869-55913)",
       "src/components/model/model-list-panel.tsx(56785-56829)",
       "src/components/model/model-list-panel.tsx(58235-58279)",
+      "src/components/model/model-list-panel.tsx(61304-61348)",
       "src/components/model/model-list-panel.tsx(61448-61492)"
     ],
     "$id": 765,
@@ -11463,6 +11528,7 @@
       "src/components/model/model-list-panel.tsx(56380-56392)",
       "src/components/model/model-list-panel.tsx(57322-57334)",
       "src/components/model/model-list-panel.tsx(58786-58798)",
+      "src/components/model/model-list-panel.tsx(61841-61853)",
       "src/components/model/model-list-panel.tsx(61985-61997)"
     ],
     "$id": 766,
@@ -11502,6 +11568,7 @@
       "src/components/model/model-list-panel.tsx(56396-56409)",
       "src/components/model/model-list-panel.tsx(57338-57351)",
       "src/components/model/model-list-panel.tsx(58802-58815)",
+      "src/components/model/model-list-panel.tsx(61857-61870)",
       "src/components/model/model-list-panel.tsx(62001-62014)"
     ],
     "$id": 767,
@@ -11541,6 +11608,7 @@
       "src/components/model/model-list-panel.tsx(57324-57332)",
       "src/components/model/model-list-panel.tsx(58250-58258)",
       "src/components/model/model-list-panel.tsx(59730-59738)",
+      "src/components/model/model-list-panel.tsx(62769-62777)",
       "src/components/model/model-list-panel.tsx(62913-62921)"
     ],
     "$id": 768,
@@ -11580,6 +11648,7 @@
       "src/components/model/model-list-panel.tsx(57486-57529)",
       "src/components/model/model-list-panel.tsx(58409-58479)",
       "src/components/model/model-list-panel.tsx(59892-59963)",
+      "src/components/model/model-list-panel.tsx(62928-62998)",
       "src/components/model/model-list-panel.tsx(63072-63142)"
     ],
     "$id": 769,
@@ -11631,8 +11700,10 @@
       "src/components/model/model-list-panel.tsx(60590-60599)",
       "src/components/model/model-list-panel.tsx(61369-61378)",
       "src/components/model/model-list-panel.tsx(62318-62327)",
+      "src/components/model/model-list-panel.tsx(63610-63619)",
       "src/components/model/model-list-panel.tsx(63754-63763)",
       "src/components/model/model-list-panel.tsx(63883-63892)",
+      "src/components/model/model-list-panel.tsx(66837-66846)",
       "src/components/model/model-list-panel.tsx(66981-66990)"
     ],
     "$id": 770,
@@ -11684,8 +11755,10 @@
       "src/components/model/model-list-panel.tsx(61128-61137)",
       "src/components/model/model-list-panel.tsx(61910-61919)",
       "src/components/model/model-list-panel.tsx(62848-62857)",
+      "src/components/model/model-list-panel.tsx(64137-64146)",
       "src/components/model/model-list-panel.tsx(64281-64290)",
       "src/components/model/model-list-panel.tsx(64424-64433)",
+      "src/components/model/model-list-panel.tsx(67367-67376)",
       "src/components/model/model-list-panel.tsx(67511-67520)"
     ],
     "$id": 771,
@@ -11737,8 +11810,10 @@
       "src/components/model/model-list-panel.tsx(61685-61700)",
       "src/components/model/model-list-panel.tsx(62470-62485)",
       "src/components/model/model-list-panel.tsx(63397-63412)",
+      "src/components/model/model-list-panel.tsx(64683-64698)",
       "src/components/model/model-list-panel.tsx(64827-64842)",
       "src/components/model/model-list-panel.tsx(64984-64999)",
+      "src/components/model/model-list-panel.tsx(67916-67931)",
       "src/components/model/model-list-panel.tsx(68060-68075)"
     ],
     "$id": 772,
@@ -11778,6 +11853,7 @@
       "src/components/model/model-list-panel.tsx(60514-60532)",
       "src/components/model/model-list-panel.tsx(61428-61446)",
       "src/components/model/model-list-panel.tsx(62974-62992)",
+      "src/components/model/model-list-panel.tsx(65947-65965)",
       "src/components/model/model-list-panel.tsx(66091-66109)"
     ],
     "$id": 773,
@@ -11817,6 +11893,7 @@
       "src/components/model/model-list-panel.tsx(60686-60759)",
       "src/components/model/model-list-panel.tsx(61597-61697)",
       "src/components/model/model-list-panel.tsx(63146-63247)",
+      "src/components/model/model-list-panel.tsx(66116-66216)",
       "src/components/model/model-list-panel.tsx(66260-66360)"
     ],
     "$id": 774,
@@ -14797,7 +14874,12 @@
     "de-DE": "Die Computer-Engine wird dekomprimiert und installiert. Bitte warten Sie den Abschluss ab, bevor Sie den Dienst starten.",
     "fr-FR": "Le moteur informatique est en cours de décompression et d'installation. Veuillez attendre la fin avant de démarrer le service.",
     "ko-KR": "컴퓨팅 엔진의 압축을 풀고 설치하는 중입니다. 서비스를 시작하기 전에 완료될 때까지 기다려 주세요.",
-    "$files": ["src/stores/engine-store.ts(5923-5949)", "src/stores/engine-store.ts(6654-6680)"],
+    "$files": [
+      "src/stores/engine-store.ts(5923-5949)",
+      "src/stores/engine-store.ts(6654-6680)",
+      "src/stores/engine-store.ts(7082-7108)",
+      "src/stores/engine-store.ts(7813-7839)"
+    ],
     "$id": 1472
   },
   "计算引擎正在下载中，请等待下载完毕后再启动服务": {
@@ -14810,7 +14892,12 @@
     "de-DE": "Die Berechnungs-Engine wird heruntergeladen. Bitte warten Sie, bis der Download abgeschlossen ist, bevor Sie den Dienst starten.",
     "fr-FR": "Le moteur de calcul est en cours de téléchargement, veuillez attendre la fin du téléchargement avant de démarrer le service.",
     "ko-KR": "계산 엔진을 다운로드 중입니다. 다운로드가 완료될 때까지 기다려 서비스를 시작하세요.",
-    "$files": ["src/stores/engine-store.ts(5963-5990)", "src/stores/engine-store.ts(6694-6721)"],
+    "$files": [
+      "src/stores/engine-store.ts(5963-5990)",
+      "src/stores/engine-store.ts(6694-6721)",
+      "src/stores/engine-store.ts(7122-7149)",
+      "src/stores/engine-store.ts(7853-7880)"
+    ],
     "$id": 1473
   },
   "尚未安装计算引擎，请先在此页下载适配您设备的引擎后再启动": {
@@ -14823,7 +14910,7 @@
     "de-DE": "Die Berechnungs-Engine wurde noch nicht installiert. Bitte laden Sie auf dieser Seite die Engine herunter, die sich an Ihr Gerät anpasst, bevor Sie es starten.",
     "fr-FR": "Le moteur de calcul n'a pas encore été installé. Veuillez télécharger le moteur qui s'adapte à votre appareil sur cette page avant de le démarrer.",
     "ko-KR": "계산 엔진이 아직 설치되지 않았습니다. 시작하기 전에 이 페이지에서 귀하의 장치에 맞는 엔진을 다운로드하십시오.",
-    "$files": ["src/stores/engine-store.ts(7103-7135)"],
+    "$files": ["src/stores/engine-store.ts(7103-7135)", "src/stores/engine-store.ts(8262-8294)"],
     "$id": 1474
   },
   "模型已下载完成，点击下方「激活并启动」即可开始使用": {
@@ -14849,7 +14936,10 @@
     "de-DE": "Das Modell „{name}“ wurde heruntergeladen und kann gestartet werden, sobald die Berechnungs-Engine bereit ist.",
     "fr-FR": "Le modèle \"{name}\" a été téléchargé et peut être démarré une fois le moteur de calcul prêt.",
     "ko-KR": "\"{name}\" 모델이 다운로드되었으며 계산 엔진이 준비된 후에 시작할 수 있습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(45357-45392)"],
+    "$files": [
+      "src/components/model/model-list-panel.tsx(45228-45263)",
+      "src/components/model/model-list-panel.tsx(45357-45392)"
+    ],
     "$id": 1476
   },
   "模型「{name}」已下载完成，点击「激活并启动」即可开始使用": {
@@ -14862,7 +14952,39 @@
     "de-DE": "Das Modell „{name}“ wurde heruntergeladen. Klicken Sie auf „Aktivieren und starten“, um es zu verwenden.",
     "fr-FR": "Le modèle \"{name}\" a été téléchargé. Cliquez sur \"Activer et démarrer\" pour commencer à l'utiliser.",
     "ko-KR": "모델 \"{name}\"이(가) 다운로드되었습니다. 사용을 시작하려면 \"활성화 및 시작\"을 클릭하세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(45559-45594)"],
+    "$files": [
+      "src/components/model/model-list-panel.tsx(45430-45465)",
+      "src/components/model/model-list-panel.tsx(45559-45594)"
+    ],
     "$id": 1477
+  },
+  "引擎下载失败，请检查网络连接后重试": {
+    "en-US": "引擎下载失败，请检查网络连接后重试",
+    "es-ES": "引擎下载失败，请检查网络连接后重试",
+    "ar-EG": "引擎下载失败，请检查网络连接后重试",
+    "pt-PT": "引擎下载失败，请检查网络连接后重试",
+    "ru-RU": "引擎下载失败，请检查网络连接后重试",
+    "ja-JP": "引擎下载失败，请检查网络连接后重试",
+    "de-DE": "引擎下载失败，请检查网络连接后重试",
+    "fr-FR": "引擎下载失败，请检查网络连接后重试",
+    "ko-KR": "引擎下载失败，请检查网络连接后重试",
+    "$files": [
+      "src/stores/engine-store.ts(13303-13324)",
+      "src/stores/engine-store.ts(17244-17265)"
+    ],
+    "$id": 1478
+  },
+  "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。": {
+    "en-US": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "es-ES": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "ar-EG": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "pt-PT": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "ru-RU": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "ja-JP": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "de-DE": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "fr-FR": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "ko-KR": "引擎启动时会自动为您匹配并下载最佳计算引擎包，与模型下载相互独立。可在「模型」与「引擎」标签页查看各自下载进度。",
+    "$files": ["src/components/model/model-bubble-guide.tsx(3032-3092)"],
+    "$id": 1479
   }
 }
