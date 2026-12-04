@@ -66,6 +66,8 @@ function mapEngineDownloadProgress(
     nextStatus = 'completed'
   } else if (progress.status === 'error') {
     nextStatus = 'error'
+  } else if (progress.status === 'canceled') {
+    nextStatus = 'idle'
   } else if (progress.percent >= 100) {
     nextStatus = 'extracting'
   }
