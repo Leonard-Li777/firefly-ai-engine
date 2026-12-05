@@ -4,6 +4,8 @@
  * 遇到非 ASCII 字符 (如中文、日韩文、特殊符号) 或空格时的崩溃、乱码与参数截断问题。
  */
 
+import { t } from '../languages'
+
 /**
  * 判断当前是否处于 Windows 操作系统
  */
@@ -166,7 +168,7 @@ export function resolveModelArgForCmd(
  */
 export function validateModelPath(p: string): { isValid: boolean; error?: string } {
   if (!p || !p.trim()) {
-    return { isValid: false, error: '路径不能为空' }
+    return { isValid: false, error: t('路径不能为空') }
   }
 
   const trimmed = p.trim()
@@ -175,7 +177,7 @@ export function validateModelPath(p: string): { isValid: boolean; error?: string
   if (/[^\x00-\x7F]/.test(trimmed)) {
     return {
       isValid: false,
-      error: '路径只能包含英文字符、数字和常用符号，暂不支持中文等非英文字符'
+      error: t('路径只能包含英文字符、数字和常用符号，暂不支持中文等非英文字符')
     }
   }
 
@@ -186,22 +188,25 @@ export function validateModelPath(p: string): { isValid: boolean; error?: string
   if (trimmed.length > maxLen) {
     return {
       isValid: false,
-      error: `路径过长（当前 ${trimmed.length} 字符），建议不超过 ${maxLen} 字符`
+      error: t('路径过长（当前 {current} 字符），建议不超过 {max} 字符', {
+        current: trimmed.length,
+        max: maxLen
+      })
     }
   }
 
   // 2. Windows 盘符或 POSIX 路径校验
   if (isWin) {
     if (!/^[a-zA-Z]:[\\/]/.test(trimmed) && !/^\\[\\/][^\\/]+[\\/][^\\/]+/.test(trimmed)) {
-      return { isValid: false, error: '请输入合法的 Windows 绝对路径（如 D:\\AI_Models）' }
+      return { isValid: false, error: t('请输入合法的 Windows 绝对路径（如 D:\\AI_Models）') }
     }
     const pathContent = trimmed.includes(':') ? trimmed.split(':')[1] : trimmed
     if (/[*?"<>|]/.test(pathContent)) {
-      return { isValid: false, error: '路径包含非法字符（* ? " < > |）' }
+      return { isValid: false, error: t('路径包含非法字符（* ? " < > |）') }
     }
   } else {
     if (!trimmed.startsWith('/')) {
-      return { isValid: false, error: '请输入合法的 POSIX 绝对路径（如 /data/models）' }
+      return { isValid: false, error: t('请输入合法的 POSIX 绝对路径（如 /data/models）') }
     }
   }
 

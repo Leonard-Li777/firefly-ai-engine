@@ -180,38 +180,28 @@ impl DriverComplianceService {
         None
     }
 
-    /// 根据降级原因生成用户友好提示
+    /// 根据降级原因生成受控码（由 UI 层通过 t() 本地化展示，严禁后端硬编码中文）
     pub fn make_downgrade_message(
         reason: &DowngradeReason,
         best_tier: &str,
         current_tier: &str,
     ) -> String {
+        let from = best_tier.to_uppercase();
+        let to = current_tier.to_uppercase();
         match reason {
             DowngradeReason::GpuDriverOutdated => format!(
-                "NVIDIA 显卡驱动版本过低，已自动降级至 {} 引擎运行。建议前往官网更新驱动以启用最高性能 {} 加速。",
-                current_tier.to_uppercase(),
-                best_tier.to_uppercase()
+                "[I18N:DOWNGRADE_DRIVER_OUTDATED|from={}|to={}]",
+                from, to
             ),
-            DowngradeReason::GpuOom => format!(
-                "显存不足（OOM），已自动从 {} 降级至 {} 引擎运行。如需更高性能，请减少其他 GPU 占用进程。",
-                best_tier.to_uppercase(),
-                current_tier.to_uppercase()
-            ),
-            DowngradeReason::DllMissing => format!(
-                "缺少 {} 必要的运行库（DLL/SO），已自动降级至 {} 引擎。请重新安装对应引擎包。",
-                best_tier.to_uppercase(),
-                current_tier.to_uppercase()
-            ),
+            DowngradeReason::GpuOom => format!("[I18N:DOWNGRADE_GPU_OOM|from={}|to={}]", from, to),
+            DowngradeReason::DllMissing => {
+                format!("[I18N:DOWNGRADE_DLL_MISSING|from={}|to={}]", from, to)
+            }
             DowngradeReason::CpuInstructionUnsupported => format!(
-                "当前 CPU 缺少该引擎所需的高级指令集（如 AVX2），已自动从 {} 降级至兼容性更好的 {} 引擎运行。",
-                best_tier.to_uppercase(),
-                current_tier.to_uppercase()
+                "[I18N:DOWNGRADE_CPU_INSTRUCTION|from={}|to={}]",
+                from, to
             ),
-            DowngradeReason::Unknown => format!(
-                "引擎启动异常，已自动从 {} 降级至 {} 引擎运行。",
-                best_tier.to_uppercase(),
-                current_tier.to_uppercase()
-            ),
+            DowngradeReason::Unknown => format!("[I18N:DOWNGRADE_UNKNOWN|from={}|to={}]", from, to),
         }
     }
 }
@@ -510,7 +500,7 @@ mod tests {
         assert_eq!(get_fallback_tier(&AccelerationTier::Cpu), None);
     }
 
-    /// 驱动过旧降级消息包含用户可读指引（更新驱动以解锁 GPU 加速）
+    /// 驱动过旧降级消息输出结构化受控码（由 UI 层通过 t() 本地化展示）
     #[test]
     fn downgrade_message_mentions_driver_update() {
         let msg = DriverComplianceService::make_downgrade_message(
@@ -518,8 +508,7 @@ mod tests {
             "CUDA",
             "VULKAN",
         );
-        assert!(msg.contains("驱动"), "消息应提示更新驱动: {}", msg);
-        assert!(msg.contains("VULKAN"));
+        assert_eq!(msg, "[I18N:DOWNGRADE_DRIVER_OUTDATED|from=CUDA|to=VULKAN]");
     }
 
     /// NVIDIA 驱动探测走进程级缓存：命中缓存时不得再进入 nvidia-smi / nvcuda.dll FFI

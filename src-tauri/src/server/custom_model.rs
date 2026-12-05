@@ -31,7 +31,7 @@ pub struct ParsedModelUrl {
 pub fn parse_model_url(raw: &str) -> Result<ParsedModelUrl, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("模型下载地址为空".to_string());
+        return Err("[I18N:CUSTOM_MODEL_URL_EMPTY]".to_string());
     }
 
     // 去掉查询串与锚点
@@ -43,19 +43,19 @@ pub fn parse_model_url(raw: &str) -> Result<ParsedModelUrl, String> {
         .unwrap_or(without_tail);
     let (host, path) = match after_scheme.split_once('/') {
         Some((h, p)) => (h.to_lowercase(), p),
-        None => return Err("URL 缺少路径部分".to_string()),
+        None => return Err("[I18N:CUSTOM_MODEL_URL_NO_PATH]".to_string()),
     };
 
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
 
     let (source, repo, rev, file_path) = if host.contains("modelscope.cn") {
         // modelscope: /models/{org}/{repo}/file/view/{rev}/{file} 或 /models/{org}/{repo}/resolve/{rev}/{file}
-        parse_modelscope(&segments).ok_or("ModelScope URL 形态不受支持，请使用 /models/组织/仓库/file/view/... 形式")?
+        parse_modelscope(&segments).ok_or("[I18N:CUSTOM_MODEL_MODELSCOPE_UNSUPPORTED]")?
     } else if host.contains("huggingface.co") || host.contains("hf-mirror.com") {
         // huggingface: /{org}/{repo}/blob/{rev}/{file} 或 /{org}/{repo}/resolve/{rev}/{file}
-        parse_huggingface(&segments).ok_or("HuggingFace URL 形态不受支持，请使用 /组织/仓库/blob/... 或 /resolve/... 形式")?
+        parse_huggingface(&segments).ok_or("[I18N:CUSTOM_MODEL_HUGGINGFACE_UNSUPPORTED]")?
     } else {
-        return Err(format!("不支持的模型托管站点: {}", host));
+        return Err(format!("[I18N:CUSTOM_MODEL_HOST_UNSUPPORTED|host={}]", host));
     };
 
     let file_name = file_path
@@ -64,7 +64,7 @@ pub fn parse_model_url(raw: &str) -> Result<ParsedModelUrl, String> {
         .unwrap_or(&file_path)
         .to_string();
     if file_name.is_empty() {
-        return Err("URL 未指向具体模型文件".to_string());
+        return Err("[I18N:CUSTOM_MODEL_NO_FILE]".to_string());
     }
 
     Ok(ParsedModelUrl {

@@ -103,7 +103,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
     })
   }, [engineStatus, safeModels, activeModelKey, activeLanguageModelKey, activeEmbeddingModelKey])
 
-  const currentModelName = resolvedModelName || 'Qwen 3.5 0.8B (内置快速)'
+  const currentModelName = resolvedModelName || t('Qwen 3.5 0.8B (内置快速)')
 
   const rawStatus = engineStatus?.status || 'stopped'
   // 当前引擎：后端未上报（如从未下载任何引擎）时为空串，不硬编码兜底

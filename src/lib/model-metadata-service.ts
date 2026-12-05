@@ -1,5 +1,6 @@
 import { ModelItem } from '../api/types'
 import { SupportedLanguage } from './language'
+import { t } from '../languages'
 
 // 模型元数据唯一权威来源：engine build/extraResources/model（由根脚本 generate:dims 生成）
 // 不再从 src/assets/models 或 desktop extraResources 读取
@@ -166,7 +167,7 @@ export class ModelMetadataService {
     return {
       id,
       name: id.split('/').pop() || id,
-      description: '动态适配模型',
+      description: t('动态适配模型'),
       source: (source as any) || 'modelscope',
       quant: 'Q4_K_M',
       fileSize: 1500000000,

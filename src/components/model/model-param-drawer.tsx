@@ -588,9 +588,9 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {[
-                    { key: 'f16', label: 'f16 (无损/高显存)' },
-                    { key: 'q8_0', label: 'q8_0 (省50%显存•推荐)' },
-                    { key: 'q4_0', label: 'q4_0 (极致轻量)' }
+                    { key: 'f16', label: t('f16 (无损/高显存)') },
+                    { key: 'q8_0', label: t('q8_0 (省50%显存•推荐)') },
+                    { key: 'q4_0', label: t('q4_0 (极致轻量)') }
                   ].map(item => {
                     const isSelected = (params.cache_type_k || 'f16') === item.key
                     return (

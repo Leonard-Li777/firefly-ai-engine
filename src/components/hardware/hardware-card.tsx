@@ -42,7 +42,7 @@ export const HardwareCard: React.FC = () => {
       return active.toUpperCase()
     }
     if (best && best.toLowerCase() !== 'cpu') {
-      return `${best.toUpperCase()} (待命)`
+      return t('{backend} (待命)', { backend: best.toUpperCase() })
     }
     return active ? active.toUpperCase() : 'CPU'
   }

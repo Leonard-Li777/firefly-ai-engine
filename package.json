@@ -22,6 +22,7 @@
     "test": "node scripts/run.js vitest run",
     "test:watch": "node scripts/run.js vitest",
     "typecheck": "tsc --noEmit",
+    "audit:i18n": "node scripts/audit-i18n-t.cjs",
     "clear:user-data": "node scripts/clear-user-data.cjs",
     "clear:user-data:keep-models": "node scripts/clear-user-data.cjs --keep-models"
   },

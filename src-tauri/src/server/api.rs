@@ -1183,13 +1183,15 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
     };
 
     // 根据当前 CPU 指令集特征动态决策最适 CPU 编译变体 (AVX2 -> AVX -> SSE4.2/NoAVX)
-    let (cpu_id, cpu_name, cpu_backend, cpu_perf) = if status.hardware.has_avx2.unwrap_or(false) {
-        ("cpu", "CPU (AVX2)", "cpu", "无显卡方案，纯 CPU 保底（AVX2 深度优化）")
-    } else if status.hardware.has_avx.unwrap_or(false) {
-        ("cpu-avx", "CPU (AVX 兼容)", "cpu-avx", "无显卡方案，纯 CPU 保底（AVX 兼容模式）")
-    } else {
-        ("cpu-noavx", "CPU (SSE4.2 兜底)", "cpu-noavx", "无显卡方案，纯 CPU 保底（SSE4.2 极简兜底）")
-    };
+    // 展示文案由 UI 层通过 nameCode / performanceCode 经 t() 本地化，后端严禁硬编码中文
+    let (cpu_id, cpu_name, cpu_name_code, cpu_backend, cpu_perf_code) =
+        if status.hardware.has_avx2.unwrap_or(false) {
+            ("cpu", "CPU (AVX2)", "cpu", "cpu", "cpu_avx2")
+        } else if status.hardware.has_avx.unwrap_or(false) {
+            ("cpu-avx", "CPU (AVX)", "cpu-avx", "cpu-avx", "cpu_avx")
+        } else {
+            ("cpu-noavx", "CPU (SSE4.2)", "cpu-noavx", "cpu-noavx", "cpu_noavx")
+        };
 
     // 检查已安装 CPU 引擎是否与当前 CPU 指令集真正兼容，杜绝 0xC000001D 假就绪
     let has_compatible_cpu = installed.iter().any(|e| {
@@ -1224,9 +1226,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
             "name": "Apple Metal",
             "backend": "metal",
             "matchType": if metal_recommended { "best" } else { "compatible" },
-            "matchText": if metal_recommended { "最佳匹配" } else { "兼容模式" },
+            "matchCode": if metal_recommended { "best" } else { "compatible" },
+            "matchText": if metal_recommended { "best" } else { "compatible" },
             "isRecommended": metal_recommended,
-            "performance": "可发挥 GPU 100% 硬件性能（统一内存）",
+            "performanceCode": "metal_100",
+            "performance": "metal_100",
             "isCurrent": active_backend == "metal",
             "isInstalled": has_metal,
             "downloadSizeMb": metal_size,
@@ -1237,9 +1241,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
             "name": "CPU",
             "backend": "cpu",
             "matchType": if !metal_recommended { "best" } else { "fallback" },
-            "matchText": if !metal_recommended { "最佳匹配" } else { "保底" },
+            "matchCode": if !metal_recommended { "best" } else { "fallback" },
+            "matchText": if !metal_recommended { "best" } else { "fallback" },
             "isRecommended": !metal_recommended,
-            "performance": "无显卡方案，纯 CPU 保底",
+            "performanceCode": "cpu_fallback",
+            "performance": "cpu_fallback",
             "isCurrent": active_backend == "cpu",
             "isInstalled": has_cpu,
             "downloadSizeMb": cpu_size,
@@ -1266,9 +1272,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "CUDA 13.x",
                 "backend": "cuda134",
                 "matchType": if recommend_cuda13 { "best" } else { "compatible" },
-                "matchText": if recommend_cuda13 { "最新最佳" } else { "兼容模式" },
+                "matchCode": if recommend_cuda13 { "best_latest" } else { "compatible" },
+                "matchText": if recommend_cuda13 { "best_latest" } else { "compatible" },
                 "isRecommended": recommend_cuda13,
-                "performance": "可发挥显卡 100% 硬件性能（需最新驱动）",
+                "performanceCode": "cuda13_100",
+                "performance": "cuda13_100",
                 "isCurrent": active_backend == "cuda134",
                 "isInstalled": has_cuda13,
                 "downloadSizeMb": cuda13_size,
@@ -1281,9 +1289,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "CUDA 12.4",
                 "backend": "cuda",
                 "matchType": if cuda12_compliant { "best" } else { "compatible" },
-                "matchText": if cuda12_compliant { "正确适配" } else { "兼容模式" },
+                "matchCode": if cuda12_compliant { "compliant" } else { "compatible" },
+                "matchText": if cuda12_compliant { "compliant" } else { "compatible" },
                 "isRecommended": recommend_cuda12,
-                "performance": "可发挥显卡 95% 硬件性能",
+                "performanceCode": "cuda12_95",
+                "performance": "cuda12_95",
                 "isCurrent": active_backend == "cuda",
                 "isInstalled": has_cuda12,
                 "downloadSizeMb": cuda12_size,
@@ -1296,9 +1306,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "Vulkan",
                 "backend": "vulkan",
                 "matchType": if recommend_vulkan { "best" } else { "compatible" },
-                "matchText": if recommend_vulkan { "最佳匹配" } else { "兼容模式" },
+                "matchCode": if recommend_vulkan { "best" } else { "compatible" },
+                "matchText": if recommend_vulkan { "best" } else { "compatible" },
                 "isRecommended": recommend_vulkan,
-                "performance": "硬件兼容性较好，可发挥显卡 70% 硬件性能",
+                "performanceCode": "vulkan_70",
+                "performance": "vulkan_70",
                 "isCurrent": active_backend == "vulkan",
                 "isInstalled": has_vulkan,
                 "downloadSizeMb": vulkan_size,
@@ -1308,11 +1320,14 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
             list.push(json!({
                 "id": cpu_id,
                 "name": cpu_name,
+                "nameCode": cpu_name_code,
                 "backend": cpu_backend,
                 "matchType": "fallback",
-                "matchText": "保底",
+                "matchCode": "fallback",
+                "matchText": "fallback",
                 "isRecommended": false,
-                "performance": cpu_perf,
+                "performanceCode": cpu_perf_code,
+                "performance": cpu_perf_code,
                 "isCurrent": active_backend == cpu_backend || active_backend == "cpu",
                 "isInstalled": has_compatible_cpu,
                 "downloadSizeMb": cpu_size,
@@ -1328,9 +1343,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "ROCm / HIP",
                 "backend": "hip",
                 "matchType": if hip_recommended { "best" } else { "compatible" },
-                "matchText": if hip_recommended { "最佳匹配" } else { "兼容模式" },
+                "matchCode": if hip_recommended { "best" } else { "compatible" },
+                "matchText": if hip_recommended { "best" } else { "compatible" },
                 "isRecommended": hip_recommended,
-                "performance": "可发挥显卡 100% 硬件性能",
+                "performanceCode": "hip_100",
+                "performance": "hip_100",
                 "isCurrent": active_backend == "hip" || active_backend == "rocm",
                 "isInstalled": has_hip,
                 "downloadSizeMb": hip_size,
@@ -1342,9 +1359,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "Vulkan",
                 "backend": "vulkan",
                 "matchType": if !hip_recommended { "best" } else { "compatible" },
-                "matchText": if !hip_recommended { "最佳匹配" } else { "兼容模式" },
+                "matchCode": if !hip_recommended { "best" } else { "compatible" },
+                "matchText": if !hip_recommended { "best" } else { "compatible" },
                 "isRecommended": !hip_recommended,
-                "performance": "硬件兼容性较好，可发挥显卡 70% 硬件性能",
+                "performanceCode": "vulkan_70",
+                "performance": "vulkan_70",
                 "isCurrent": active_backend == "vulkan",
                 "isInstalled": has_vulkan,
                 "downloadSizeMb": vulkan_size,
@@ -1353,11 +1372,14 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
             list.push(json!({
                 "id": cpu_id,
                 "name": cpu_name,
+                "nameCode": cpu_name_code,
                 "backend": cpu_backend,
                 "matchType": "fallback",
-                "matchText": "保底",
+                "matchCode": "fallback",
+                "matchText": "fallback",
                 "isRecommended": false,
-                "performance": cpu_perf,
+                "performanceCode": cpu_perf_code,
+                "performance": cpu_perf_code,
                 "isCurrent": active_backend == cpu_backend || active_backend == "cpu",
                 "isInstalled": has_compatible_cpu,
                 "downloadSizeMb": cpu_size,
@@ -1373,9 +1395,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "Intel SYCL",
                 "backend": "sycl",
                 "matchType": if sycl_recommended { "best" } else { "compatible" },
-                "matchText": if sycl_recommended { "最佳匹配" } else { "兼容模式" },
+                "matchCode": if sycl_recommended { "best" } else { "compatible" },
+                "matchText": if sycl_recommended { "best" } else { "compatible" },
                 "isRecommended": sycl_recommended,
-                "performance": "可发挥显卡 80% 硬件性能",
+                "performanceCode": "sycl_80",
+                "performance": "sycl_80",
                 "isCurrent": active_backend == "sycl",
                 "isInstalled": has_sycl,
                 "downloadSizeMb": sycl_size,
@@ -1387,9 +1411,11 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
                 "name": "Vulkan",
                 "backend": "vulkan",
                 "matchType": if !sycl_recommended { "best" } else { "compatible" },
-                "matchText": if !sycl_recommended { "最佳匹配" } else { "兼容模式" },
+                "matchCode": if !sycl_recommended { "best" } else { "compatible" },
+                "matchText": if !sycl_recommended { "best" } else { "compatible" },
                 "isRecommended": !sycl_recommended,
-                "performance": "硬件兼容性较好，可发挥显卡 70% 硬件性能",
+                "performanceCode": "vulkan_70",
+                "performance": "vulkan_70",
                 "isCurrent": active_backend == "vulkan",
                 "isInstalled": has_vulkan,
                 "downloadSizeMb": vulkan_size,
@@ -1398,11 +1424,14 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
             list.push(json!({
                 "id": cpu_id,
                 "name": cpu_name,
+                "nameCode": cpu_name_code,
                 "backend": cpu_backend,
                 "matchType": "fallback",
-                "matchText": "保底",
+                "matchCode": "fallback",
+                "matchText": "fallback",
                 "isRecommended": false,
-                "performance": cpu_perf,
+                "performanceCode": cpu_perf_code,
+                "performance": cpu_perf_code,
                 "isCurrent": active_backend == cpu_backend || active_backend == "cpu",
                 "isInstalled": has_compatible_cpu,
                 "downloadSizeMb": cpu_size,
@@ -1417,12 +1446,15 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
 
             list.push(json!({
                 "id": "vulkan",
-                "name": "Vulkan (GPU通用)",
+                "name": "Vulkan",
+                "nameCode": "vulkan_generic",
                 "backend": "vulkan",
                 "matchType": if recommend_vulkan { "best" } else { "compatible" },
-                "matchText": if recommend_vulkan { "最佳匹配" } else { "兼容模式" },
+                "matchCode": if recommend_vulkan { "best" } else { "compatible" },
+                "matchText": if recommend_vulkan { "best" } else { "compatible" },
                 "isRecommended": recommend_vulkan,
-                "performance": "硬件兼容性较好，可发挥显卡 70% 硬件性能",
+                "performanceCode": "vulkan_70",
+                "performance": "vulkan_70",
                 "isCurrent": active_backend == "vulkan",
                 "isInstalled": has_vulkan,
                 "downloadSizeMb": vulkan_size,
@@ -1431,11 +1463,14 @@ async fn engine_list(State(state): State<AppState>) -> impl IntoResponse {
             list.push(json!({
                 "id": cpu_id,
                 "name": cpu_name,
+                "nameCode": cpu_name_code,
                 "backend": cpu_backend,
                 "matchType": if recommend_cpu { "best" } else { "fallback" },
-                "matchText": if recommend_cpu { "最佳匹配" } else { "保底" },
+                "matchCode": if recommend_cpu { "best" } else { "fallback" },
+                "matchText": if recommend_cpu { "best" } else { "fallback" },
                 "isRecommended": recommend_cpu,
-                "performance": cpu_perf,
+                "performanceCode": cpu_perf_code,
+                "performance": cpu_perf_code,
                 "isCurrent": active_backend == cpu_backend || active_backend == "cpu",
                 "isInstalled": has_compatible_cpu,
                 "downloadSizeMb": cpu_size,
@@ -1537,7 +1572,7 @@ async fn switch_engine(
             StatusCode::BAD_REQUEST,
             Json(json!({
                 "success": false,
-                "error": format!("未找到计算后端 {} 对应的已安装引擎，请先下载安装", payload.backend)
+                "error": format!("[I18N:ENGINE_BACKEND_NOT_INSTALLED|backend={}]", payload.backend)
             })),
         );
     }
@@ -1564,7 +1599,7 @@ async fn switch_engine(
         }
         // 启动新服务（start_service 内部会根据最新的 preferred_backend 选取新引擎启动）
         if let Err(e) = state.coordinator.start_service().await {
-            let err_msg = format!("切换引擎后启动服务失败: {}", e);
+            let err_msg = format!("[I18N:ENGINE_SWITCH_START_FAILED|detail={}]", e);
             error!("{}", err_msg);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1579,7 +1614,7 @@ async fn switch_engine(
             StatusCode::OK,
             Json(json!({
                 "success": true,
-                "message": format!("已成功切换并重启至 {} 引擎", payload.backend)
+                "message": format!("[I18N:ENGINE_SWITCHED_RESTARTED|backend={}]", payload.backend)
             })),
         )
     } else {
@@ -1590,7 +1625,7 @@ async fn switch_engine(
             StatusCode::OK,
             Json(json!({
                 "success": true,
-                "message": format!("首选引擎已切换为 {}，启动服务后生效", payload.backend)
+                "message": format!("[I18N:ENGINE_SWITCHED_PENDING|backend={}]", payload.backend)
             })),
         )
     };
@@ -1613,7 +1648,7 @@ async fn delete_engine(
             StatusCode::FORBIDDEN,
             Json(json!({
                 "success": false,
-                "error": "无法删除当前正在激活运行的引擎，请先切换至其他引擎"
+                "error": "[I18N:ENGINE_DELETE_ACTIVE_FORBIDDEN]"
             })),
         );
     }
@@ -1642,7 +1677,7 @@ async fn delete_engine(
             StatusCode::NOT_FOUND,
             Json(json!({
                 "success": false,
-                "error": format!("未找到计算后端 {} 对应的已安装引擎目录", backend)
+                "error": format!("[I18N:ENGINE_DIR_NOT_FOUND_FOR_BACKEND|backend={}]", backend)
             })),
         );
     };
@@ -1661,7 +1696,7 @@ async fn delete_engine(
     if !target_dir.exists() {
         return (
             StatusCode::NOT_FOUND,
-            Json(json!({ "success": false, "error": "目标引擎目录不存在" })),
+            Json(json!({ "success": false, "error": "[I18N:ENGINE_DIR_NOT_EXISTS]" })),
         );
     }
 
@@ -1670,7 +1705,7 @@ async fn delete_engine(
     if !dir_name.to_lowercase().starts_with("llama-") {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "success": false, "error": "拒绝删除非 llama 引擎目录" })),
+            Json(json!({ "success": false, "error": "[I18N:ENGINE_DELETE_NON_LLAMA_FORBIDDEN]" })),
         );
     }
 
@@ -1685,7 +1720,7 @@ async fn delete_engine(
             error!("删除引擎目录失败: {:?}", e);
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "error": format!("删除引擎目录失败: {}", e) })),
+                Json(json!({ "success": false, "error": format!("[I18N:ENGINE_DELETE_FAILED|detail={}]", e) })),
             )
         }
     }
@@ -1927,7 +1962,7 @@ fn reserve_or_reuse_engine_download_task(
         DownloadTask {
             task_id: task_id.clone(),
             model_id: engine_model_id,
-            source: "GitHub 官方 (连接中...)".to_string(),
+            source: "github_official_connecting".to_string(),
             status: DownloadStatus::Downloading,
             percent: 0.0,
             received_bytes: 0,
@@ -2290,22 +2325,22 @@ pub fn build_candidate_urls(version: &str, filename: &str) -> Vec<(&'static str,
     if is_compat_flavor {
         vec![
             (
-                "GitHub 专属兼容发布",
+                "github_compat",
                 format!("https://github.com/Leonard-Li777/firefly-ai-engine/releases/download/llama-compat-{}/{}", version, filename)
             ),
             (
-                "国内高速镜像 (EdgeOne R2)",
+                "r2_cn_mirror",
                 format!("https://download.iocn.cn/llama-cpp/{}/{}", version, filename)
             ),
         ]
     } else {
         vec![
             (
-                "GitHub 官方",
+                "github_official",
                 format!("https://github.com/ggml-org/llama.cpp/releases/download/{}/{}", version, filename)
             ),
             (
-                "国内高速镜像 (EdgeOne R2)",
+                "r2_cn_mirror",
                 format!("https://download.iocn.cn/llama-cpp/{}/{}", version, filename)
             ),
         ]
@@ -2500,7 +2535,7 @@ async fn download_single_stream(
         .await
     {
         Ok(f) => f,
-        Err(e) => return Err(format!("打开单流写入文件失败: {}", e)),
+        Err(e) => return Err(format!("open single-stream file failed: {}", e)),
     };
 
     let mut stream = resp.bytes_stream();
@@ -2513,7 +2548,7 @@ async fn download_single_stream(
             let lock = tasks.lock().await;
             if let Some(task) = lock.get(task_id) {
                 if task.status == DownloadStatus::Canceled {
-                    return Err("下载已取消".to_string());
+                    return Err("[I18N:DOWNLOAD_CANCELED]".to_string());
                 }
             }
         }
@@ -2521,7 +2556,7 @@ async fn download_single_stream(
         match chunk_result {
             Ok(bytes) => {
                 if let Err(e) = file.write_all(&bytes).await {
-                    return Err(format!("写入磁盘失败: {}", e));
+                    return Err(format!("write to disk failed: {}", e));
                 }
                 received += bytes.len() as u64;
 
@@ -2546,7 +2581,7 @@ async fn download_single_stream(
                 }
             }
             Err(e) => {
-                return Err(format!("单流传输中断: {}", e));
+                return Err(format!("single-stream transfer interrupted: {}", e));
             }
         }
     }
@@ -2616,7 +2651,7 @@ async fn download_concurrent_blocks(
         .write(true)
         .open(part_path)
         .await
-        .map_err(|e| format!("打开临时分块文件失败: {}", e))?;
+        .map_err(|e| format!("open temp block file failed: {}", e))?;
 
     if let Err(e) = file.set_len(total_bytes).await {
         warn!("[引擎下载] 预分配分块文件大小失败 (将按需写入扩展): {}", e);
@@ -2820,7 +2855,7 @@ async fn download_concurrent_blocks(
         let lock = tasks.lock().await;
         if let Some(task) = lock.get(task_id) {
             if task.status == DownloadStatus::Canceled {
-                return Err("下载已取消".to_string());
+                return Err("[I18N:DOWNLOAD_CANCELED]".to_string());
             }
         }
     }
@@ -2867,7 +2902,7 @@ async fn download_engine_with_resume_and_failover(
 
     let client = client_builder
         .build()
-        .map_err(|e| format!("构建 HTTP 客户端失败: {}", e))?;
+        .map_err(|e| format!("build HTTP client failed: {}", e))?;
 
     let mut attempt_logs = Vec::new();
 
@@ -2893,9 +2928,9 @@ async fn download_engine_with_resume_and_failover(
                 let mut lock = tasks.lock().await;
                 if let Some(task) = lock.get_mut(task_id) {
                     if task.status == DownloadStatus::Canceled {
-                        return Err("下载已取消".to_string());
+                        return Err("[I18N:DOWNLOAD_CANCELED]".to_string());
                     }
-                    task.source = format!("{} (连接中)", source_name);
+                    task.source = format!("{}_connecting", source_name);
                     task.current_file_name = Some(filename.clone());
                 }
             }
@@ -2908,7 +2943,7 @@ async fn download_engine_with_resume_and_failover(
             let probe_resp = match probe_req.send().await {
                 Ok(r) => r,
                 Err(e) => {
-                    let err_msg = format!("连接 {} 失败: {}", source_name, e);
+                    let err_msg = format!("connect {} failed: {}", source_name, e);
                     warn!("[引擎下载] {}，准备切换下一个源...", err_msg);
                     attempt_logs.push(format!("{}[{}: {}]", source_name, filename, err_msg));
                     continue;
@@ -2920,7 +2955,7 @@ async fn download_engine_with_resume_and_failover(
             let is_ok = probe_status == reqwest::StatusCode::OK;
 
             if !is_partial && !is_ok {
-                let err_msg = format!("数据源 {} 探测返回状态码: {}", source_name, probe_status);
+                let err_msg = format!("source {} probe returned status: {}", source_name, probe_status);
                 warn!("[引擎下载] {}，准备切换下一个源...", err_msg);
                 attempt_logs.push(format!("{}[{}: HTTP {}]", source_name, filename, probe_status.as_u16()));
                 continue;
@@ -2971,7 +3006,7 @@ async fn download_engine_with_resume_and_failover(
                     Ok(ok) => ok,
                     Err(e) => {
                         warn!("[引擎下载] 并发下载异常中断: {}，准备故障转移...", e);
-                        attempt_logs.push(format!("{}: 并发下载异常: {}", source_name, e));
+                        attempt_logs.push(format!("{}: concurrent download error: {}", source_name, e));
                         false
                     }
                 }
@@ -2983,7 +3018,7 @@ async fn download_engine_with_resume_and_failover(
                         Ok(ok) => ok,
                         Err(e) => {
                             warn!("[引擎下载] 单流下载失败: {}，准备切换下一个源...", e);
-                            attempt_logs.push(format!("{}: 单流异常: {}", source_name, e));
+                            attempt_logs.push(format!("{}: single-stream error: {}", source_name, e));
                             false
                         }
                     }
@@ -3003,13 +3038,13 @@ async fn download_engine_with_resume_and_failover(
                             match download_single_stream(s_resp, &part_path, total_bytes, true, existing_len, task_id, tasks).await {
                                 Ok(ok) => ok,
                                 Err(e) => {
-                                    attempt_logs.push(format!("{}: 单流续传失败: {}", source_name, e));
+                                    attempt_logs.push(format!("{}: single-stream resume failed: {}", source_name, e));
                                     false
                                 }
                             }
                         }
                         _ => {
-                            attempt_logs.push(format!("{}: 重新发起单流请求失败", source_name));
+                            attempt_logs.push(format!("{}: single-stream retry request failed", source_name));
                             false
                         }
                     }
@@ -3019,7 +3054,7 @@ async fn download_engine_with_resume_and_failover(
             if download_success {
                 // 下载完成，原子重命名为目标文件
                 if let Err(e) = tokio::fs::rename(&part_path, &dest_path).await {
-                    return Err(format!("重命名已完成文件失败: {}", e));
+                    return Err(format!("rename completed file failed: {}", e));
                 }
                 debug!("[引擎下载] 成功下载文件: {} (版本: {}, 来源: {})", filename, version, source_name);
                 return Ok((dest_path, version.clone(), filename.clone()));
@@ -3030,37 +3065,37 @@ async fn download_engine_with_resume_and_failover(
     }
 
     let detail = if attempt_logs.is_empty() {
-        "全部下载源均尝试失败".to_string()
+        "[I18N:DOWNLOAD_ALL_SOURCES_FAILED]".to_string()
     } else {
-        format!("尝试失败: {}", attempt_logs.join(" -> "))
+        format!("[I18N:DOWNLOAD_ATTEMPTS_FAILED|detail={}]", attempt_logs.join(" -> "))
     };
     Err(detail)
 }
 
 /// 执行 zip 解压缩部署到目标目录
 fn extract_engine_archive(archive_path: &std::path::Path, dest_dir: &std::path::Path) -> Result<(), String> {
-    let file = std::fs::File::open(archive_path).map_err(|e| format!("打开压缩包失败: {}", e))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析 ZIP 文件失败: {}", e))?;
+    let file = std::fs::File::open(archive_path).map_err(|e| format!("open archive failed: {}", e))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("parse ZIP archive failed: {}", e))?;
 
-    std::fs::create_dir_all(dest_dir).map_err(|e| format!("创建目标目录失败: {}", e))?;
+    std::fs::create_dir_all(dest_dir).map_err(|e| format!("create target dir failed: {}", e))?;
 
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| format!("读取压缩项失败: {}", e))?;
+        let mut file = archive.by_index(i).map_err(|e| format!("read archive entry failed: {}", e))?;
         let outpath = match file.enclosed_name() {
             Some(path) => dest_dir.join(path),
             None => continue,
         };
 
         if file.name().ends_with('/') {
-            std::fs::create_dir_all(&outpath).map_err(|e| format!("创建子目录失败: {}", e))?;
+            std::fs::create_dir_all(&outpath).map_err(|e| format!("create subdir failed: {}", e))?;
         } else {
             if let Some(p) = outpath.parent() {
                 if !p.exists() {
-                    std::fs::create_dir_all(p).map_err(|e| format!("创建父目录失败: {}", e))?;
+                    std::fs::create_dir_all(p).map_err(|e| format!("create parent dir failed: {}", e))?;
                 }
             }
-            let mut outfile = std::fs::File::create(&outpath).map_err(|e| format!("创建解压目标文件失败: {}", e))?;
-            std::io::copy(&mut file, &mut outfile).map_err(|e| format!("解压文件内容失败: {}", e))?;
+            let mut outfile = std::fs::File::create(&outpath).map_err(|e| format!("create extracted file failed: {}", e))?;
+            std::io::copy(&mut file, &mut outfile).map_err(|e| format!("extract file content failed: {}", e))?;
         }
 
         #[cfg(unix)]
@@ -3088,7 +3123,7 @@ async fn run_engine_download(
             let mut lock = tasks.lock().await;
             if let Some(task) = lock.get_mut(&task_id) {
                 task.status = DownloadStatus::Error;
-                task.error = Some(format!("当前系统暂不支持计算引擎后端: {}", backend));
+                task.error = Some(format!("[I18N:ENGINE_BACKEND_UNSUPPORTED|backend={}]", backend));
             }
             return;
         }
@@ -3154,7 +3189,7 @@ async fn run_engine_download(
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
             task.percent = 100.0;
-            task.current_file_name = Some("正在解压主引擎组件...".to_string());
+            task.current_file_name = Some("extracting_engine".to_string());
         }
     }
 
@@ -3164,7 +3199,7 @@ async fn run_engine_download(
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
             task.status = DownloadStatus::Error;
-            task.error = Some(format!("解压部署引擎失败: {}", e));
+            task.error = Some(format!("[I18N:ENGINE_EXTRACT_FAILED|detail={}]", e));
         }
         return;
     }
@@ -3179,7 +3214,7 @@ async fn run_engine_download(
             if let Some(task) = lock.get_mut(&task_id) {
                 task.percent = 0.0;
                 task.status = DownloadStatus::Downloading;
-                task.current_file_name = Some("正在下载 CUDA 运行时组件 (cudart)...".to_string());
+                task.current_file_name = Some("downloading_cudart".to_string());
             }
         }
 
@@ -3195,7 +3230,7 @@ async fn run_engine_download(
                     let mut lock = tasks.lock().await;
                     if let Some(task) = lock.get_mut(&task_id) {
                         task.percent = 100.0;
-                        task.current_file_name = Some("正在解压 CUDA 运行时组件...".to_string());
+                        task.current_file_name = Some("extracting_cudart".to_string());
                     }
                 }
                 if let Err(e) = extract_engine_archive(&cudart_path, &target_dest_dir) {
@@ -3219,7 +3254,7 @@ async fn run_engine_download(
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
             task.status = DownloadStatus::Error;
-            task.error = Some("引擎解压不完整，未找到可执行程序".to_string());
+            task.error = Some("[I18N:ENGINE_EXTRACT_INCOMPLETE]".to_string());
         }
         return;
     }
@@ -3416,7 +3451,7 @@ async fn run_model_download(
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
             task.status = DownloadStatus::Error;
-            task.error = Some(format!("创建模型目录失败: {}", e));
+            task.error = Some(format!("[I18N:DOWNLOAD_CREATE_MODEL_DIR_FAILED|detail={}]", e));
         }
         return;
     }
@@ -3424,16 +3459,15 @@ async fn run_model_download(
     // 硬性前置门禁：下载器缺失一律判定失败，严禁伪造进度欺骗用户。
     // （历史上此处在开发态用「模拟下载」兜底并标记 Completed，导致磁盘上实际没有任何模型却提示下载成功）
     if !downloader_path.exists() {
-        let detail = format!(
-            "未找到模型下载组件: {:?}（请重装引擎扩展或检查安装包完整性）",
+        error!(
+            "[模型下载] 未找到模型下载组件: {:?}（请重装引擎扩展或检查安装包完整性）",
             downloader_path
         );
-        error!("[模型下载] {}", detail);
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
             task.status = DownloadStatus::Error;
             task.percent = 0.0;
-            task.error = Some(format!("下载组件缺失，模型未能下载。详情：{}", detail));
+            task.error = Some(format!("[I18N:DOWNLOAD_COMPONENT_MISSING|detail={:?}]", downloader_path));
         }
         return;
     }
@@ -3540,7 +3574,7 @@ async fn run_model_download(
             let mut lock = tasks.lock().await;
             if let Some(task) = lock.get_mut(&task_id) {
                 task.status = DownloadStatus::Error;
-                task.error = Some(format!("启动下载工具失败: {}", e));
+                task.error = Some(format!("[I18N:DOWNLOAD_LAUNCH_TOOL_FAILED|detail={}]", e));
             }
             return;
         }
@@ -3750,8 +3784,8 @@ async fn run_model_download(
             }
             ModelDownloadVerdict::Failed => {
                 let exit_desc = match &exit_status {
-                    Ok(status) => format!("退出码 {:?}", status.code()),
-                    Err(e) => format!("等待进程失败: {}", e),
+                    Ok(status) => format!("exit={:?}", status.code()),
+                    Err(e) => format!("wait_err={}", e),
                 };
                 let stderr_summary = {
                     let lock = stderr_lines.lock().await;
@@ -3767,24 +3801,21 @@ async fn run_model_download(
                     &exit_status,
                     Ok(status) if status.code() == Some(-1073741819)
                 );
-                let reason = if !process_succeeded {
+                let detail_with_stderr = if stderr_summary.is_empty() {
+                    exit_desc
+                } else {
+                    format!("{}; {}", exit_desc, stderr_summary)
+                };
+                let detail = if !process_succeeded {
                     if is_access_violation {
-                        format!(
-                            "下载组件异常退出（{}），可能是系统运行环境版本过旧导致，请更新软件或安装最新版微软运行库后重试",
-                            exit_desc
-                        )
+                        format!("[I18N:DOWNLOAD_RUNTIME_OUTDATED|detail={}]", detail_with_stderr)
                     } else {
-                        format!("下载进程未正常结束（{}）", exit_desc)
+                        format!("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail={}]", detail_with_stderr)
                     }
                 } else if stream_error_reported {
-                    "下载器上报下载失败".to_string()
+                    "[I18N:DOWNLOAD_REPORTED_FAILURE]".to_string()
                 } else {
-                    "主模型文件未完整写入（未找到符合目标量化与命名的 GGUF 文件）".to_string()
-                };
-                let detail = if stderr_summary.is_empty() {
-                    reason
-                } else {
-                    format!("{}；{}", reason, stderr_summary)
+                    "[I18N:DOWNLOAD_MODEL_INCOMPLETE]".to_string()
                 };
                 task.status = DownloadStatus::Error;
                 task.error = Some(detail.clone());
@@ -3807,7 +3838,7 @@ async fn get_download_status(
     if let Some(task) = tasks.get(&task_id) {
         (StatusCode::OK, Json(serde_json::to_value(task).unwrap()))
     } else {
-        (StatusCode::NOT_FOUND, Json(json!({ "error": "任务不存在" })))
+        (StatusCode::NOT_FOUND, Json(json!({ "error": "[I18N:TASK_NOT_FOUND]" })))
     }
 }
 
@@ -4043,7 +4074,7 @@ async fn update_models_dir(
     if let Err(e) = std::fs::create_dir_all(&new_path) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "success": false, "error": format!("创建目录失败: {}", e) }))
+            Json(json!({ "success": false, "error": format!("[I18N:CREATE_DIR_FAILED|detail={}]", e) }))
         );
     }
 
@@ -4209,7 +4240,7 @@ fn robust_move_or_copy_file(src: &std::path::Path, dst: &std::path::Path) -> std
     } else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Other,
-            format!("文件复制后大小不匹配: {} != {}", src_size, dst_size),
+            format!("copied file size mismatch: {} != {}", src_size, dst_size),
         ));
     }
     Ok(())
@@ -4312,7 +4343,7 @@ async fn get_model_params(
             warn!("获取推荐参数时硬件探测失败: {}", e);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "error": format!("硬件探测失败: {}", e) })),
+                Json(json!({ "success": false, "error": format!("[I18N:HARDWARE_DETECT_FAILED|detail={}]", e) })),
             )
                 .into_response();
         }
@@ -4433,7 +4464,7 @@ async fn add_custom_model(
         Err(e) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "error": format!("创建网络客户端失败: {}", e) })),
+                Json(json!({ "success": false, "error": format!("[I18N:HTTP_CLIENT_CREATE_FAILED|detail={}]", e) })),
             );
         }
     };
@@ -4559,7 +4590,7 @@ async fn delete_model(
     let Some(model_dir) = model_file.parent().map(|p| p.to_path_buf()) else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "success": false, "error": "无法定位模型目录" })),
+            Json(json!({ "success": false, "error": "[I18N:MODEL_DIR_NOT_LOCATED]" })),
         );
     };
 
@@ -4575,7 +4606,7 @@ async fn delete_model(
         error!("拒绝删除模型目录 [{}]：越界或不含 GGUF 文件", model_dir.display());
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "success": false, "error": "目标目录不在模型存储目录内或不含模型文件，已拒绝删除" })),
+            Json(json!({ "success": false, "error": "[I18N:MODEL_DELETE_REJECTED]" })),
         );
     }
 
@@ -4651,7 +4682,7 @@ async fn remove_custom_model(
         warn!("移除自定义模型条目未命中: {}", payload.model_id);
         return (
             StatusCode::NOT_FOUND,
-            Json(json!({ "success": false, "error": "未找到对应的自定义模型条目" })),
+            Json(json!({ "success": false, "error": "[I18N:CUSTOM_MODEL_NOT_FOUND]" })),
         );
     }
     let data_dir = config.data_dir.clone();
@@ -4939,7 +4970,7 @@ async fn start_engine_service(
             StatusCode::BAD_REQUEST,
             Json(json!({
                 "success": false,
-                "error": "未检测到可用的嵌入向量模型，请先在模型管理中下载 WeMM 或 bge 模型"
+                "error": "[I18N:EMBEDDING_MODEL_NOT_FOUND]"
             })),
         );
     }
@@ -4955,7 +4986,7 @@ async fn start_engine_service(
 
     let res = if req.mode.as_deref() == Some("embedding") {
         match state.coordinator.ensure_embedding_worker(target_model).await {
-            Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "mode": "embedding", "message": "Embedding Worker 启动并就绪" }))),
+            Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "mode": "embedding", "message": "[I18N:EMBEDDING_WORKER_READY]" }))),
             Err(e) => {
                 if check_no_engine(&e) {
                     warn!("未安装或无兼容计算引擎，返回 422 引导客户端降级: {}", e);
@@ -4965,7 +4996,7 @@ async fn start_engine_service(
                             "success": false,
                             "code": "no_engine_installed",
                             "mode": "embedding",
-                            "error": "未检测到已安装或硬件兼容的计算引擎，请先在引擎管理中下载适配引擎包"
+                            "error": "[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"
                         })),
                     )
                 } else {
@@ -4976,7 +5007,7 @@ async fn start_engine_service(
         }
     } else {
         match state.coordinator.ensure_language_worker(target_model).await {
-            Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "mode": "language", "message": "Language Worker 启动并就绪" }))),
+            Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "mode": "language", "message": "[I18N:LANGUAGE_WORKER_READY]" }))),
             Err(e) => {
                 if check_no_engine(&e) {
                     warn!("未安装或无兼容计算引擎，返回 422 引导客户端降级: {}", e);
@@ -4986,7 +5017,7 @@ async fn start_engine_service(
                             "success": false,
                             "code": "no_engine_installed",
                             "mode": "language",
-                            "error": "未检测到已安装或硬件兼容的计算引擎，请先在引擎管理中下载适配引擎包"
+                            "error": "[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"
                         })),
                     )
                 } else {
@@ -5006,7 +5037,7 @@ async fn start_engine_service(
 async fn stop_engine_service(State(state): State<AppState>) -> impl IntoResponse {
     debug!("收到 stop_engine_service 请求");
     let res = match state.coordinator.stop_service().await {
-        Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "message": "服务已停止" }))),
+        Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "message": "[I18N:SERVICE_STOPPED]" }))),
         Err(e) => {
             error!("停止服务失败: {}", e);
             (
@@ -5205,17 +5236,17 @@ mod tests {
         // 1. 增补包 (cpu-avx / cpu-noavx / vulkan-compat)
         let compat_urls = build_candidate_urls("b11095", "llama-b11095-bin-win-cpu-avx-x64.zip");
         assert_eq!(compat_urls.len(), 2);
-        assert_eq!(compat_urls[0].0, "GitHub 专属兼容发布");
+        assert_eq!(compat_urls[0].0, "github_compat");
         assert!(compat_urls[0].1.contains("github.com/Leonard-Li777/firefly-ai-engine/releases/download/llama-compat-b11095"));
-        assert_eq!(compat_urls[1].0, "国内高速镜像 (EdgeOne R2)");
+        assert_eq!(compat_urls[1].0, "r2_cn_mirror");
         assert!(compat_urls[1].1.contains("download.iocn.cn/llama-cpp/b11095"));
 
         // 2. 官方包 (cuda / vulkan / cpu 等)
         let official_urls = build_candidate_urls("b11095", "llama-b11095-bin-win-cuda-12.4-x64.zip");
         assert_eq!(official_urls.len(), 2);
-        assert_eq!(official_urls[0].0, "GitHub 官方");
+        assert_eq!(official_urls[0].0, "github_official");
         assert!(official_urls[0].1.contains("github.com/ggml-org/llama.cpp/releases/download/b11095"));
-        assert_eq!(official_urls[1].0, "国内高速镜像 (EdgeOne R2)");
+        assert_eq!(official_urls[1].0, "r2_cn_mirror");
         assert!(official_urls[1].1.contains("download.iocn.cn/llama-cpp/b11095"));
     }
 

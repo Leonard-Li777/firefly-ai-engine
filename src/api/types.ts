@@ -47,6 +47,8 @@ export interface HardwareSpec {
 export interface DowngradeInfo {
   downgraded: boolean
   reason?: string
+  from_backend?: string
+  to_backend?: string
   message?: string
   driver_update_url?: string
 }
@@ -126,10 +128,13 @@ export interface EngineStatusResponse {
 export interface EngineItem {
   id: string
   name: string
+  nameCode?: string
   backend: EngineBackend
   matchType: 'best' | 'compatible' | 'fallback'
+  matchCode?: 'best_latest' | 'best' | 'compliant' | 'compatible' | 'fallback' | string
   matchText: string
   isRecommended?: boolean
+  performanceCode?: string
   performance: string
   isCurrent: boolean
   isInstalled: boolean

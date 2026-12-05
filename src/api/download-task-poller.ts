@@ -1,4 +1,6 @@
 import { DownloadProgressEvent } from './types'
+import { formatBackendMessage } from '../lib/backend-i18n'
+import { t } from '../languages'
 
 /**
  * 轮询终态：completed 正常结束，error/canceled 以异常结束
@@ -43,10 +45,10 @@ export class DownloadTaskPoller {
         return { kind: 'completed' }
       }
       if (status.status === 'error') {
-        return { kind: 'error', message: status.error || '下载失败' }
+        return { kind: 'error', message: formatBackendMessage(status.error) || t('下载失败') }
       }
       if (status.status === 'canceled') {
-        return { kind: 'canceled', message: '下载已取消' }
+        return { kind: 'canceled', message: t('下载已取消') }
       }
       await new Promise(res => setTimeout(res, this.intervalMs))
     }

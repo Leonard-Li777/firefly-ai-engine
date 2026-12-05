@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { t } from '../../languages'
 import { analyzeEngineError, EngineErrorAnalysis } from '../../lib/error-analyzer'
+import { formatBackendMessage } from '../../lib/backend-i18n'
 import { Button } from '../ui/button'
 
 export interface ErrorAnalysisSidebarProps {
@@ -30,22 +31,28 @@ export interface ErrorAnalysisSidebarProps {
   onRetry?: () => void
 }
 
-const SEVERITY_BADGE: Record<
-  EngineErrorAnalysis['severity'],
-  { label: string; className: string }
-> = {
-  low: { label: '低', className: 'bg-muted text-muted-foreground border-border' },
-  medium: {
-    label: '中',
-    className: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30'
-  },
-  high: {
-    label: '高',
-    className: 'bg-orange-500/10 text-orange-700 dark:text-orange-400 border-orange-500/30'
-  },
-  critical: {
-    label: '严重',
-    className: 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30'
+function getSeverityBadge(severity: EngineErrorAnalysis['severity']): {
+  label: string
+  className: string
+} {
+  switch (severity) {
+    case 'low':
+      return { label: t('低'), className: 'bg-muted text-muted-foreground border-border' }
+    case 'medium':
+      return {
+        label: t('中'),
+        className: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30'
+      }
+    case 'high':
+      return {
+        label: t('高'),
+        className: 'bg-orange-500/10 text-orange-700 dark:text-orange-400 border-orange-500/30'
+      }
+    case 'critical':
+      return {
+        label: t('严重'),
+        className: 'bg-red-500/10 text-red-700 dark:text-red-400 border-red-500/30'
+      }
   }
 }
 
@@ -58,7 +65,11 @@ export const ErrorAnalysisSidebar: React.FC<ErrorAnalysisSidebarProps> = ({
 }) => {
   const [showRaw, setShowRaw] = useState(false)
 
-  const analysis = useMemo(() => analyzeEngineError(rawError), [rawError])
+  const localizedRawError = useMemo(
+    () => (rawError ? formatBackendMessage(rawError) : rawError),
+    [rawError]
+  )
+  const analysis = useMemo(() => analyzeEngineError(localizedRawError), [localizedRawError])
 
   // 打开时默认收起原始详情，优先展示分析与建议
   useEffect(() => {
@@ -67,7 +78,7 @@ export const ErrorAnalysisSidebar: React.FC<ErrorAnalysisSidebarProps> = ({
 
   if (!isOpen || !analysis) return null
 
-  const badge = SEVERITY_BADGE[analysis.severity]
+  const badge = getSeverityBadge(analysis.severity)
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden select-none">

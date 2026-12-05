@@ -8,6 +8,12 @@ import { Label } from '../ui/label'
 import { useEngineStore } from '../../stores/engine-store'
 import { useEngineDownload } from '../../hooks/use-engine-download'
 import { formatSpeed } from '../../lib/utils'
+import {
+  formatDownloadSource,
+  formatEngineDisplayName,
+  formatEngineMatchText,
+  formatEnginePerformance
+} from '../../lib/backend-i18n'
 import { t } from '../../languages'
 
 export const EngineTable: React.FC = () => {
@@ -80,7 +86,7 @@ export const EngineTable: React.FC = () => {
           </p>
         </div>
         <Badge variant="outline" className="text-[11px] font-semibold h-6 self-start sm:self-auto shrink-0 border-border/60">
-          基准端口: {engineStatus?.port || 38400}
+          {t('基准端口: {port}', { port: engineStatus?.port || 38400 })}
         </Badge>
       </div>
 
@@ -145,7 +151,9 @@ export const EngineTable: React.FC = () => {
                         </div>
                         <div className="flex flex-col min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-foreground truncate">{item.name}</span>
+                            <span className="font-bold text-foreground truncate">
+                              {formatEngineDisplayName(item)}
+                            </span>
                             {isRecommended && (
                               <Badge
                                 variant="default"
@@ -175,7 +183,7 @@ export const EngineTable: React.FC = () => {
                         }
                         className="text-[10px] font-semibold"
                       >
-                        {item.matchText}
+                        {formatEngineMatchText(item)}
                       </Badge>
                     </td>
 
@@ -186,7 +194,7 @@ export const EngineTable: React.FC = () => {
 
                     {/* 性能利用说明 */}
                     <td className="p-3 text-xs text-left text-muted-foreground/90 font-medium leading-relaxed">
-                      {item.performance}
+                      {formatEnginePerformance(item)}
                     </td>
 
                     {/* 下载引擎列 (未安装下载 / 已安装版本更新 / 弱化删除) */}
@@ -197,14 +205,16 @@ export const EngineTable: React.FC = () => {
                             <Loader2 className="h-3 w-3 animate-spin shrink-0" />
                             <span>
                               {downloadState.status === 'extracting'
-                                ? '校验解压中...'
-                                : `下载中 ${downloadState.progress}%`}
+                                ? t('校验解压中...')
+                                : t('下载中 {progress}%', { progress: downloadState.progress })}
                             </span>
                           </div>
                           <Progress value={downloadState.progress} className="h-1.5 w-24" />
                           <div className="flex items-center justify-between w-full text-[10px] text-muted-foreground font-mono">
                             {downloadState.sourceName && (
-                              <span className="text-primary/80 font-sans">{downloadState.sourceName}</span>
+                              <span className="text-primary/80 font-sans">
+                                {formatDownloadSource(downloadState.sourceName)}
+                              </span>
                             )}
                             {downloadState.speedBps > 0 && (
                               <span>{formatSpeed(downloadState.speedBps)}</span>
@@ -270,7 +280,11 @@ export const EngineTable: React.FC = () => {
                               className="h-7.5 font-bold text-xs px-2.5 rounded-lg border-primary/40 text-primary hover:bg-primary/10 transition-all shrink-0 inline-flex items-center"
                               disabled={downloadState.isDownloading}
                               onClick={() => startDownload(item.backend)}
-                              title={item.latestVersion ? `最新版本: ${item.latestVersion}` : undefined}
+                              title={
+                                item.latestVersion
+                                  ? t('最新版本: {version}', { version: item.latestVersion })
+                                  : undefined
+                              }
                             >
                               <Download className="h-3 w-3 mr-1 shrink-0" />
                               {t('更新引擎')}

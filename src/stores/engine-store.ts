@@ -16,6 +16,7 @@ import { resolveToAbsolutePath } from '../lib/path-utils'
 import { matchEngineModel, mergeScannedWithRecommended } from '../lib/model-resolver'
 import { captureEvent } from '../lib/posthog'
 import { toast } from '../components/common/Toast'
+import { formatBackendMessage } from '../lib/backend-i18n'
 
 /**
  * 判断列表中的模型是否就是后端当前运行的模型。
@@ -680,14 +681,14 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
           }))
         }))
         await Promise.all([get().fetchEngineStatus(), get().fetchEngineList()])
-        toast.success(res.message || t('已成功切换引擎'))
+        toast.success(formatBackendMessage(res.message) || t('已成功切换引擎'))
         return true
       }
-      toast.error(res.error || res.message || t('切换引擎失败'))
+      toast.error(formatBackendMessage(res.error || res.message) || t('切换引擎失败'))
       return false
     } catch (e: any) {
       console.error('切换引擎失败:', e)
-      toast.error(e.message || t('切换引擎异常'))
+      toast.error(formatBackendMessage(e.message) || t('切换引擎异常'))
       return false
     } finally {
       set({ switchingBackend: null })
@@ -975,11 +976,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         await get().fetchLogs()
         return true
       }
-      set({ error: res.error || '启动服务失败' })
+      set({ error: formatBackendMessage(res.error) || t('启动服务失败') })
       return false
     } catch (e: any) {
       console.error('启动服务异常:', e)
-      set({ error: e.message || '启动服务异常' })
+      set({ error: formatBackendMessage(e.message) || t('启动服务异常') })
       return false
     } finally {
       set({ loading: false })
@@ -996,11 +997,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         await get().fetchLogs()
         return true
       }
-      set({ error: res.error || '停止服务失败' })
+      set({ error: formatBackendMessage(res.error) || t('停止服务失败') })
       return false
     } catch (e: any) {
       console.error('停止服务异常:', e)
-      set({ error: e.message || '停止服务异常' })
+      set({ error: formatBackendMessage(e.message) || t('停止服务异常') })
       return false
     } finally {
       set({ loading: false })

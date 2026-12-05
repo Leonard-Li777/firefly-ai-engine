@@ -722,7 +722,7 @@ impl EngineCoordinator {
         match handle.await {
             Ok(result) => result,
             // JoinHandle 出错仅可能是任务 panic / 被 abort；此处显式落库，避免状态机静默悬空
-            Err(join_err) => Err(anyhow::anyhow!("引擎启动任务异常终止: {}", join_err)),
+            Err(join_err) => Err(anyhow::anyhow!("[I18N:ENGINE_START_TASK_ABORTED|detail={}]", join_err)),
         }
     }
 
@@ -739,7 +739,7 @@ impl EngineCoordinator {
 
         // 1. 扫描与探测引擎
         let resources = self.hardware.detect(false).await
-            .map_err(|e| anyhow::anyhow!("硬件探测失败: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("[I18N:HARDWARE_DETECT_FAILED|detail={}]", e))?;
 
         let (models_dir, preferred_backend, active_lang_pref, custom_models) = {
             let config = self.config.lock().await;
@@ -762,7 +762,7 @@ impl EngineCoordinator {
             if let Some(matched_p) = crate::server::api::find_model_file(m, &models_dir, &all_ggufs) {
                 matched_p
             } else {
-                return Err(anyhow::anyhow!("未找到模型【{}】对应的物理文件，请确认是否已下载", m));
+                return Err(anyhow::anyhow!("[I18N:MODEL_FILE_NOT_FOUND_BY_ID|model={}]", m));
             }
         } else {
             // 没有指定激活模型时，从模型目录中挑选第一个已下载就绪的非 mmproj、非 wemm 的主语言模型
@@ -772,11 +772,11 @@ impl EngineCoordinator {
             })
             .or_else(|| all_ggufs.iter().find(|(_, name)| !name.to_lowercase().contains("mmproj")))
             .map(|(p, _)| p.clone())
-            .ok_or_else(|| anyhow::anyhow!("当前模型存储目录下未检测到任何 GGUF 模型文件，请先在模型管理中下载模型"))?
+            .ok_or_else(|| anyhow::anyhow!("[I18N:MODEL_NO_GGUF_IN_DIR]"))?
         };
 
         if !model_path.exists() {
-            return Err(anyhow::anyhow!("模型文件不存在: {}，请在模型管理中重新下载", model_path.display()));
+            return Err(anyhow::anyhow!("[I18N:MODEL_PATH_NOT_EXISTS|path={}]", model_path.display()));
         }
 
         let model_str = model_path.to_string_lossy().to_string();
@@ -1086,7 +1086,7 @@ impl EngineCoordinator {
         // 1. 寻找物理模型文件
         let model_path = if let Some(ref m) = target_model {
             crate::server::api::find_model_file(m, &models_dir, &all_ggufs)
-                .ok_or_else(|| anyhow::anyhow!("未找到向量模型【{}】对应的物理文件", m))?
+                .ok_or_else(|| anyhow::anyhow!("[I18N:EMBEDDING_MODEL_FILE_NOT_FOUND|model={}]", m))?
         } else {
             let active_emb = {
                 let config = self.config.lock().await;
@@ -1101,12 +1101,12 @@ impl EngineCoordinator {
                     !nl.contains("mmproj") && (nl.contains("wemm") || nl.contains("embedding") || nl.contains("bge"))
                 })
                 .map(|(p, _)| p.clone())
-                .ok_or_else(|| anyhow::anyhow!("未检测到可用的嵌入向量 (Embedding) 模型，请先下载 WeMM 或 bge 向量模型"))?
+                .ok_or_else(|| anyhow::anyhow!("[I18N:EMBEDDING_MODEL_NOT_FOUND]"))?
             }
         };
 
         if !model_path.exists() {
-            return Err(anyhow::anyhow!("向量模型文件不存在: {}", model_path.display()));
+            return Err(anyhow::anyhow!("[I18N:EMBEDDING_MODEL_PATH_NOT_EXISTS|path={}]", model_path.display()));
         }
 
         let model_str = model_path.to_string_lossy().to_string();
@@ -1118,7 +1118,7 @@ impl EngineCoordinator {
 
         // 2. 选择 CPU / 通用引擎二进制
         let resources = self.hardware.detect(false).await
-            .map_err(|e| anyhow::anyhow!("硬件探测失败: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("[I18N:HARDWARE_DETECT_FAILED|detail={}]", e))?;
         let selected_engine = match self.scheduler.select_engine(&resources, Some("cpu")).await {
             Ok(eng) => eng,
             Err(_) => self.scheduler.select_engine(&resources, None).await?,
@@ -1173,7 +1173,7 @@ impl EngineCoordinator {
                 let _ = self.embedding_guard.stop().await;
                 *self.running_embedding_model.lock().await = None;
                 self.proxy_state.unregister_worker(crate::server::proxy::Capability::Embedding).await;
-                Err(anyhow::anyhow!("Embedding Worker 启动失败: {}", err_msg))
+                Err(anyhow::anyhow!("[I18N:EMBEDDING_WORKER_START_FAILED|detail={}]", err_msg))
             }
         }
     }
@@ -1762,18 +1762,18 @@ pub fn resolve_model_name_by_path(
         }
     }
 
-    // 3. 核心模型语义兜底映射（严禁向用户直接透传冰冷的物理文件名）
+    // 3. 核心模型语义兜底映射（严禁向用户直接透传冰冷的物理文件名；兜底名保持中立不含硬编码中文后缀）
     if name_lower.contains("minicpm5") {
         if name_lower.contains("1b") {
-            return Some("MiniCPM5 1B（较好•越狱）".to_string());
+            return Some("MiniCPM5 1B".to_string());
         }
         if name_lower.contains("2b") {
-            return Some("MiniCPM5 2B（高质量•高速）".to_string());
+            return Some("MiniCPM5 2B".to_string());
         }
     }
     if name_lower.contains("qwen3.5") || name_lower.contains("qwen3_5") {
         if name_lower.contains("0.8b") || name_lower.contains("0_8b") {
-            return Some("Qwen 3.5 0.8B (中文更佳)".to_string());
+            return Some("Qwen 3.5 0.8B".to_string());
         }
     }
     None

@@ -27,14 +27,35 @@ permissions:
 
 jobs:
   # ─────────────────────────────────────────────────────────────
+  # Job 0: 国际化合规发版门禁 (TS AST + Rust UI 契约扫描)
+  # ─────────────────────────────────────────────────────────────
+  i18n-gate:
+    name: 国际化合规门禁 (TS AST + Rust UI 契约)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+
+      - name: 执行国际化合规发版门禁
+        shell: bash
+        run: |
+          npm --prefix /tmp/i18n-audit-deps install --no-save --no-audit --no-fund typescript@5.9.3
+          NODE_PATH=/tmp/i18n-audit-deps/node_modules node scripts/audit-i18n-t.cjs
+
+  # ─────────────────────────────────────────────────────────────
   # Job 1 & 2: macOS (Apple Silicon arm64 + Intel x64)
   # ─────────────────────────────────────────────────────────────
   build-macos:
     name: Build macOS (${{ matrix.name }})
+    needs: [i18n-gate]
     if: |
-      always() &&
-      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
-       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_macos == 'true' || github.event.inputs.platform_macos == true)))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_macos == 'true' || github.event.inputs.platform_macos == true))
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -119,10 +140,10 @@ jobs:
   # ─────────────────────────────────────────────────────────────
   build-windows:
     name: Build Windows (x64)
+    needs: [i18n-gate]
     if: |
-      always() &&
-      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
-       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_windows == 'true' || github.event.inputs.platform_windows == true)))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_windows == 'true' || github.event.inputs.platform_windows == true))
     runs-on: windows-latest
     steps:
       - name: Checkout Code
@@ -192,10 +213,10 @@ jobs:
   # ─────────────────────────────────────────────────────────────
   build-linux:
     name: Build Linux (${{ matrix.arch.name }} / ${{ matrix.bundle_type }})
+    needs: [i18n-gate]
     if: |
-      always() &&
-      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
-       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_linux == 'true' || github.event.inputs.platform_linux == true)))
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_linux == 'true' || github.event.inputs.platform_linux == true))
     runs-on: ${{ matrix.arch.runner }}
     container:
       # Debian 12 bookworm (glibc 2.36) + Node 24（pnpm 11.26.0 依赖 Node >= 22.13 的 node:sqlite）
@@ -281,7 +302,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────
   publish-engine:
     name: 聚合发布多平台构件至 firefly-resources 与 R2
-    needs: [build-macos, build-windows, build-linux]
+    needs: [i18n-gate, build-macos, build-windows, build-linux]
     if: |
       always() && !cancelled() &&
       !contains(needs.*.result, 'failure') &&

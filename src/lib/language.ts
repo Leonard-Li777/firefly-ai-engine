@@ -25,9 +25,9 @@ export interface LanguageInfo {
 }
 
 export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
-  { code: 'zh-CN', label: '简体中文', nativeName: '简体中文', dir: 'ltr' },
+  { code: 'zh-CN', label: '简体中文', nativeName: '简体中文', dir: 'ltr' }, // i18n-disable-line: 语言原生自称，不随界面语言翻译
   { code: 'en-US', label: 'English', nativeName: 'English', dir: 'ltr' },
-  { code: 'ja-JP', label: '日本語', nativeName: '日本語', dir: 'ltr' },
+  { code: 'ja-JP', label: '日本語', nativeName: '日本語', dir: 'ltr' }, // i18n-disable-line: 语言原生自称，不随界面语言翻译
   { code: 'ko-KR', label: '한국어', nativeName: '한국어', dir: 'ltr' },
   { code: 'fr-FR', label: 'Français', nativeName: 'Français', dir: 'ltr' },
   { code: 'de-DE', label: 'Deutsch', nativeName: 'Deutsch', dir: 'ltr' },

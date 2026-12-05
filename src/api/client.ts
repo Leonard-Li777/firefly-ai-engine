@@ -10,6 +10,12 @@ import {
   UiIntentConsumeResponse
 } from './types'
 import { DownloadTaskPoller } from './download-task-poller'
+import {
+  formatBackendMessage,
+  formatDownloadSource,
+  formatDownloadStage
+} from '../lib/backend-i18n'
+import { t } from '../languages'
 
 export interface IEngineApiClient {
   /**
@@ -244,7 +250,7 @@ export class HttpEngineApiClient implements IEngineApiClient {
   async getEngineList(): Promise<EngineItem[]> {
     await this.ensureReady()
     const data = await this.requestJson<EngineItem[]>('/api/engine/list')
-    if (!Array.isArray(data)) throw new Error('引擎列表响应格式异常')
+    if (!Array.isArray(data)) throw new Error(t('引擎列表响应格式异常'))
     return data
   }
 
@@ -282,20 +288,22 @@ export class HttpEngineApiClient implements IEngineApiClient {
     const outcome = await poller.pollUntilDone(taskId, status => ({
       taskId,
       modelId: `engine-${backend}`,
-      sourceName: status.source,
+      sourceName: formatDownloadSource(status.source),
       percent: status.percent || 0,
       receivedBytes: status.receivedBytes || 0,
       totalBytes: status.totalBytes || 0,
       speedBps: status.speedBps || 0,
       status: status.status,
-      currentFileName: status.currentFileName,
+      currentFileName: formatDownloadStage(status.currentFileName),
       fileIndex: status.fileIndex,
       totalFiles: status.totalFiles,
-      error: status.error
+      error: status.error ? formatBackendMessage(status.error) : undefined
     }), onProgress)
 
-    if (outcome.kind === 'error') throw new Error(outcome.message.replace('下载失败', '引擎下载失败'))
-    if (outcome.kind === 'canceled') throw new Error('引擎下载已取消')
+    if (outcome.kind === 'error') {
+      throw new Error(outcome.message === t('下载失败') ? t('引擎下载失败') : outcome.message)
+    }
+    if (outcome.kind === 'canceled') throw new Error(t('引擎下载已取消'))
 
     return { success: true }
   }
@@ -304,7 +312,7 @@ export class HttpEngineApiClient implements IEngineApiClient {
     await this.ensureReady()
     const url = source ? `/api/models?source=${source}` : '/api/models'
     const data = await this.requestJson<ModelItem[]>(url)
-    if (!Array.isArray(data)) throw new Error('模型列表响应格式异常')
+    if (!Array.isArray(data)) throw new Error(t('模型列表响应格式异常'))
     return data
   }
 
@@ -360,7 +368,7 @@ export class HttpEngineApiClient implements IEngineApiClient {
 
   async resumeModelDownload(_taskId: string): Promise<void> {
     // 明确契约：后端不支持断点恢复，恢复下载必须由 hook 重新发起 startModelDownload
-    throw new Error('resumeModelDownload 不受支持：请通过 startModelDownload 重新发起下载')
+    throw new Error(t('resumeModelDownload 不受支持：请通过 startModelDownload 重新发起下载'))
   }
 
   async cancelModelDownload(taskId: string): Promise<void> {
@@ -371,19 +379,20 @@ export class HttpEngineApiClient implements IEngineApiClient {
     await this.ensureReady()
     const raw = await this.requestJson<any[]>('/api/models/download/tasks')
     if (!Array.isArray(raw)) return []
-    return raw.map(t => ({
-      taskId: t.task_id || t.taskId,
-      modelId: t.model_id || t.modelId,
-      source: t.source,
-      percent: t.percent ?? 0,
-      receivedBytes: t.received_bytes ?? t.receivedBytes ?? 0,
-      totalBytes: t.total_bytes ?? t.totalBytes ?? 0,
-      speedBps: t.speed_bps ?? t.speedBps ?? 0,
-      status: (typeof t.status === 'string' ? t.status.toLowerCase() : 'pending') as any,
-      error: t.error,
-      currentFileName: t.current_file_name || t.currentFileName,
-      fileIndex: t.file_index ?? t.fileIndex,
-      totalFiles: t.total_files ?? t.totalFiles
+    return raw.map(item => ({
+      taskId: item.task_id || item.taskId,
+      modelId: item.model_id || item.modelId,
+      source: item.source,
+      sourceName: formatDownloadSource(item.source),
+      percent: item.percent ?? 0,
+      receivedBytes: item.received_bytes ?? item.receivedBytes ?? 0,
+      totalBytes: item.total_bytes ?? item.totalBytes ?? 0,
+      speedBps: item.speed_bps ?? item.speedBps ?? 0,
+      status: (typeof item.status === 'string' ? item.status.toLowerCase() : 'pending') as any,
+      error: item.error ? formatBackendMessage(item.error) : undefined,
+      currentFileName: formatDownloadStage(item.current_file_name || item.currentFileName),
+      fileIndex: item.file_index ?? item.fileIndex,
+      totalFiles: item.total_files ?? item.totalFiles
     }))
   }
 
@@ -399,7 +408,7 @@ export class HttpEngineApiClient implements IEngineApiClient {
   async rescanModels(): Promise<ModelItem[]> {
     await this.ensureReady()
     const data = await this.requestJson<ModelItem[]>('/api/models/rescan', { method: 'POST' })
-    if (!Array.isArray(data)) throw new Error('模型列表响应格式异常')
+    if (!Array.isArray(data)) throw new Error(t('模型列表响应格式异常'))
     return data
   }
 

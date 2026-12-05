@@ -299,7 +299,9 @@ impl ProcessGuard {
         // 抑制 llama-server 控制台窗口闪烁
         crate::win_proc::apply_no_window(&mut cmd);
 
-        let mut child = cmd.spawn().map_err(|e| anyhow!("启动 llama-server 失败: {}", e))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| anyhow!("[I18N:GUARD_SPAWN_FAILED|detail={}]", e))?;
 
         // 关联到 Windows Job Object (确保宿主进程终止/崩溃/热更新重载时，内核自动连带强杀 llama-server.exe)
         if let Some(pid) = child.id() {
@@ -464,7 +466,7 @@ impl ProcessGuard {
                                         DowngradeReason::CpuInstructionUnsupported,
                                         None,
                                     ).await;
-                                    let msg = "当前 CPU 缺少该引擎所需的高级指令集(如 AVX2/AVX)，进程触发非法指令异常(0xC000001D)，已标记并隔离".to_string();
+                                    let msg = "[I18N:GUARD_ILLEGAL_INSTRUCTION]".to_string();
                                     *err = Some(msg.clone());
                                     guard_arc
                                         .append_log(format!("[guard] {}", msg))
@@ -476,7 +478,10 @@ impl ProcessGuard {
                                     };
                                     let _ = tx_clone.send(ProcessEvent::FatalError(proc_err));
                                 } else if err.is_none() {
-                                    *err = Some(format!("进程异常退出: {:?}", exit_status));
+                                    *err = Some(format!(
+                                        "[I18N:GUARD_STARTUP_EXCEPTION|detail={:?}]",
+                                        exit_status
+                                    ));
                                 }
                             }
                             break;
@@ -557,19 +562,22 @@ impl ProcessGuard {
         *err = None;
     }
 
-    /// 生成用户友好的错误提示
+    /// 生成受控错误码（由 UI 层通过 t() 本地化展示，严禁后端硬编码中文）
     fn friendly_error_message(raw: &str) -> String {
         let lower = raw.to_lowercase();
         if lower.contains("cuda out of memory") || lower.contains("failed to allocate") {
-            "显存不足（OOM），已自动降级到低算力引擎".to_string()
+            "[I18N:GUARD_VRAM_OOM]".to_string()
         } else if lower.contains("cuda error") || lower.contains("driver version insufficient") {
-            "NVIDIA 驱动版本过低，建议更新驱动以启用 CUDA 加速".to_string()
+            "[I18N:GUARD_NVIDIA_DRIVER_LOW]".to_string()
         } else if lower.contains(".dll") || lower.contains("cannot find") {
-            "缺少必要的运行库文件（DLL），引擎无法启动".to_string()
+            "[I18N:GUARD_MISSING_DLL]".to_string()
         } else if lower.contains("vulkan allocation failed") {
-            "Vulkan 显存分配失败，已自动降级".to_string()
+            "[I18N:GUARD_VULKAN_OOM]".to_string()
         } else {
-            format!("引擎启动异常: {}", &raw[..raw.len().min(120)])
+            format!(
+                "[I18N:GUARD_STARTUP_EXCEPTION|detail={}]",
+                &raw[..raw.len().min(120)]
+            )
         }
     }
 
@@ -583,7 +591,7 @@ impl ProcessGuard {
             .connect_timeout(Duration::from_secs(2))
             .timeout(Duration::from_secs(3))
             .build()
-            .map_err(|e| anyhow!("构建健康检查客户端失败: {}", e))?;
+            .map_err(|e| anyhow!("[I18N:GUARD_HEALTH_CLIENT_FAILED|detail={}]", e))?;
         let health_url = format!("http://127.0.0.1:{}/health", port);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
@@ -591,7 +599,7 @@ impl ProcessGuard {
         loop {
             if std::time::Instant::now() > deadline {
                 return Err(anyhow!(
-                    "llama-server 启动超时（{}秒），端口 {} 不可达",
+                    "[I18N:GUARD_STARTUP_TIMEOUT|secs={}|port={}]",
                     timeout_secs, port
                 ));
             }
@@ -599,10 +607,7 @@ impl ProcessGuard {
             // 子进程若已退出（崩溃、缺 DLL、被外部 taskkill 等），继续空等只会白耗预算，
             // 立即失败以便上层尽快走错误落库 / 降级链路。
             if !self.is_running().await {
-                return Err(anyhow!(
-                    "llama-server 子进程已退出，端口 {} 无法就绪",
-                    port
-                ));
+                return Err(anyhow!("[I18N:GUARD_PROCESS_EXITED|port={}]", port));
             }
 
             // HTTP 健康探测：TCP 可达不代表模型已加载完成，
