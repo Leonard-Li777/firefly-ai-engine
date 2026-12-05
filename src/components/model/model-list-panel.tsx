@@ -107,7 +107,7 @@ export const INTELLIGENCE_CONFIG = getIntelligenceConfig
  * 描述、本地路径、状态与操作按钮各自独占整行子行，不参与网格。
  */
 const MODEL_GRID =
-  'grid grid-cols-[minmax(0,1fr)_72px_104px_52px_88px_72px_60px] items-center gap-x-3'
+  'grid grid-cols-[minmax(160px,1fr)_minmax(max(72px,calc(4*var(--i18n-short-ch))),auto)_minmax(max(104px,calc(6*var(--i18n-short-ch))),auto)_minmax(max(52px,calc(3*var(--i18n-short-ch))),auto)_minmax(max(88px,calc(5*var(--i18n-short-ch))),auto)_minmax(max(72px,calc(4*var(--i18n-short-ch))),auto)_minmax(max(60px,calc(4*var(--i18n-short-ch))),auto)] items-center gap-x-3'
 
 /** 表头行：各列标题（小号弱化文字，与数据主行共用网格模板） */
 const ModelColumnHeader: React.FC = () => {
@@ -115,13 +115,13 @@ const ModelColumnHeader: React.FC = () => {
     <div
       className={`${MODEL_GRID} border-b border-border/50 bg-muted/30 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground`}
     >
-      <span className="min-w-0 truncate">{t('模型名称')}</span>
-      <span>{t('智能程度')}</span>
-      <span>{t('能力')}</span>
-      <span>{t('参数量')}</span>
-      <span>{t('量化精度')}</span>
-      <span className="text-right">{t('模型大小')}</span>
-      <span className="text-right">{t('预估显存')}</span>
+      <span className="i18n-truncate">{t('模型名称')}</span>
+      <span className="i18n-truncate">{t('智能程度')}</span>
+      <span className="i18n-truncate">{t('能力')}</span>
+      <span className="i18n-truncate">{t('参数量')}</span>
+      <span className="i18n-truncate">{t('量化精度')}</span>
+      <span className="text-right i18n-truncate">{t('模型大小')}</span>
+      <span className="text-right i18n-truncate">{t('预估显存')}</span>
     </div>
   )
 }

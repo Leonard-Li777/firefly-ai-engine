@@ -777,17 +777,17 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
           )}
 
           {/* 抽屉底部操作栏 */}
-          <div className="p-5 border-t border-border/60 bg-muted/20 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+          <div className="p-5 border-t border-border/60 bg-muted/20 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
                 variant="outline"
                 onClick={handleResetRecommended}
                 disabled={isSaving || isRestarting}
                 title={t('根据当前检测到的 GPU 与 CPU 硬件自适应恢复最佳参数')}
-                className="h-8 text-xs font-bold text-primary border-primary/40 hover:bg-primary/10"
+                className="h-8 text-xs font-bold text-primary border-primary/40 hover:bg-primary/10 i18n-expand-fit"
               >
-                <Sparkles className="h-3.5 w-3.5 mr-1 text-primary" />
+                <Sparkles className="h-3.5 w-3.5 mr-1 text-primary shrink-0" />
                 {t('恢复智能推荐')}
               </Button>
               <Button
@@ -796,17 +796,17 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
                 onClick={handleResetConservative}
                 disabled={isSaving || isRestarting}
                 title={t('恢复系统保守基准配置，适合显存紧张或排查异常稳定性问题')}
-                className="h-8 text-xs font-bold text-muted-foreground hover:text-foreground"
+                className="h-8 text-xs font-bold text-muted-foreground hover:text-foreground i18n-expand-fit"
               >
-                <RotateCcw className="h-3 w-3 mr-1 text-muted-foreground" />
+                <RotateCcw className="h-3 w-3 mr-1 text-muted-foreground shrink-0" />
                 {t('恢复保守配置')}
               </Button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
               {savedSuccess && (
-                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 animate-in fade-in">
-                  <Check className="h-3.5 w-3.5" />
+                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 animate-in fade-in i18n-expand-fit">
+                  <Check className="h-3.5 w-3.5 shrink-0" />
                   {t('已保存并同步')}
                 </span>
               )}
@@ -815,7 +815,7 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
                 variant="ghost"
                 onClick={onClose}
                 disabled={isSaving || isRestarting}
-                className="h-8 text-xs"
+                className="h-8 text-xs i18n-expand-fit"
               >
                 {t('取消')}
               </Button>
@@ -825,7 +825,7 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
                 onClick={handleSave}
                 disabled={!isDirty || isSaving || isRestarting}
                 title={!isDirty ? t('当前参数与已保存配置一致，未作任何修改') : t('保存当前修改后的模型启动参数')}
-                className={`h-8 text-xs px-4 font-bold transition-all ${
+                className={`h-8 text-xs px-4 font-bold transition-all i18n-expand-fit ${
                   isDirty
                     ? 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-md ring-2 ring-primary/30 cursor-pointer'
                     : 'opacity-50 cursor-not-allowed bg-muted text-muted-foreground border border-border/40'

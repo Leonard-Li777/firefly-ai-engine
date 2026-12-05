@@ -1,0 +1,62 @@
+/* ============================================================
+ * 全局多语言布局适配工具类（同步自 desktop 规格书）
+ * 仅在 :root[data-lang-family] 存在时生效，不影响中文/英文/日韩默认布局。
+ * ============================================================ */
+
+/* --- 分类 A：按钮/一行短文案控件 —— 默认允许随内容自然变宽 --- */
+.i18n-expand-fit {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+:root[data-lang-family^="latin-expand"] .i18n-expand-fit {
+  width: auto;
+  min-width: fit-content;
+  padding-inline: 0.75em;
+}
+:root[data-lang-family="latin-expand-cyrillic"] .i18n-expand-fit {
+  padding-inline: 0.9em;
+}
+
+/* --- 分类 B：展示性长文本 —— 默认允许自然换行 --- */
+.i18n-wrap-text {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+:root[data-lang-family^="latin-expand"] .i18n-wrap-text {
+  max-width: 100%;
+}
+.i18n-wrap-text--flexible-height {
+  height: auto;
+  min-height: 0;
+}
+
+/* --- 分类 C：明确要求单行的场景 —— 省略号截断，而不是硬裁切 --- */
+.i18n-truncate {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* --- 德语等复合长词：段落级换行之外，单词级也要能断 --- */
+:root[data-lang-family^="latin-expand"] .i18n-wrap-text {
+  word-break: break-word;
+  hyphens: auto;
+}
+
+:root {
+  --i18n-short-ch: 1ch;
+  --i18n-mid-ch: 1ch;
+  --i18n-long-ch: 1ch;
+}
+:root[data-lang-family="latin-expand"] {
+  --i18n-short-ch: 2ch;
+  --i18n-mid-ch: 1.45ch;
+  --i18n-long-ch: 1.3ch;
+}
+:root[data-lang-family="latin-expand-cyrillic"] {
+  --i18n-short-ch: 2.3ch;
+  --i18n-mid-ch: 1.45ch;
+  --i18n-long-ch: 1.3ch;
+}

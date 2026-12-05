@@ -289,18 +289,18 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
 
       {/* 底部：显存预估与下载确认 */}
       <div className="mt-3 border-t border-border/50 pt-3">
-        <div className="flex items-center justify-between text-xs mb-2.5">
-          <div className="space-y-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2.5">
+          <div className="space-y-0.5 min-w-0">
             <div className="flex items-center gap-1">
-              <span className="text-muted-foreground">{t('合计下载')}:</span>
-              <span className="font-mono font-bold text-foreground">
+              <span className="text-muted-foreground i18n-expand-fit">{t('合计下载')}:</span>
+              <span className="font-mono font-bold text-foreground i18n-expand-fit">
                 {formatSizeFromGB(currentTotalSizeGB)}
               </span>
             </div>
-            <div className="flex items-center gap-1">
-              <span className="text-muted-foreground">{t('预估显存')}:</span>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-muted-foreground i18n-expand-fit">{t('预估显存')}:</span>
               <span
-                className={`font-mono font-bold ${
+                className={`font-mono font-bold i18n-expand-fit ${
                   isExceeded ? 'text-amber-500 flex items-center gap-0.5' : 'text-foreground'
                 }`}
               >
@@ -308,7 +308,7 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
                 ~{currentVramGB}GB
               </span>
               {isExceeded && (
-                <span className="text-[10px] text-amber-500/90 scale-95 origin-left">
+                <span className="text-[10px] text-amber-500/90 scale-95 origin-left i18n-expand-fit">
                   ({t('超出安全显存')})
                 </span>
               )}
@@ -318,7 +318,7 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
           <Button
             size="sm"
             onClick={handleConfirm}
-            className="px-3.5 text-xs font-bold shadow-sm"
+            className="px-3.5 text-xs font-bold shadow-sm i18n-expand-fit"
           >
             {t('按所选下载')} ({formatSizeFromGB(currentTotalSizeGB)})
           </Button>

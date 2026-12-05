@@ -401,7 +401,7 @@ export const App: React.FC = () => {
               {/* Tab 6: 第三方应用对接与 API 地址（最后） */}
               <TabsTrigger
                 value="api"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none i18n-expand-fit"
               >
                 <ExternalLink className="h-4 w-4 text-inherit" />
                 <span>{t('第三方对接')}</span>
