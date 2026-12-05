@@ -219,24 +219,25 @@ export const App: React.FC = () => {
       className="h-screen max-h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col font-sans transition-colors duration-200"
     >
       {/* 顶部常驻导航与状态条：纯固定 Flex 项，绝不随任何内容滚动 */}
-      <header className="shrink-0 z-50 border-b border-border/80 bg-background/95 backdrop-blur-md px-5 py-3 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3 shrink-0 min-w-0">
+      <header className="shrink-0 z-50 border-b border-border/80 bg-background/95 backdrop-blur-md px-5 py-3 flex flex-nowrap items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-3 flex-1 min-w-0 overflow-hidden">
           <img
             src="/icon.ico"
             alt={t('萤核AI引擎')}
             className="h-8.5 w-8.5 shrink-0 rounded-xl object-cover shadow-xs"
             draggable={false}
           />
-          <div className="flex flex-col min-w-0">
-            <div className="flex items-center gap-2 flex-nowrap">
-              <span className="text-2xl font-bold tracking-tight text-foreground whitespace-nowrap">
+          <div className="flex flex-col min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-nowrap min-w-0">
+              <span className="text-2xl font-bold tracking-tight text-foreground whitespace-nowrap shrink-0">
                 {t('萤核AI引擎')}
               </span>
               <Badge
                 variant="outline"
-                className="text-[10px] h-5 px-1.5 mt-2 ml-2 font-bold font-mono whitespace-nowrap shrink-0 rounded-md border-0 text-primary bg-primary/10"
+                title={t('独立高可用端侧 AI 推理引擎与模型管理平台')}
+                className="text-[10px] h-5 px-1.5 mt-2 ml-2 font-bold font-mono min-w-0 max-w-full overflow-hidden rounded-md border-0 text-primary bg-primary/10"
               >
-                {t('独立高可用端侧 AI 推理引擎与模型管理平台')}
+                <span className="truncate">{t('独立高可用端侧 AI 推理引擎与模型管理平台')}</span>
               </Badge>
               {isMock && (
                 <Badge
@@ -251,7 +252,7 @@ export const App: React.FC = () => {
         </div>
 
         {/* 顶部右侧快捷状态与设置 */}
-        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-end shrink-0">
+        <div className="flex items-center gap-2 flex-nowrap justify-end shrink-0">
           {/* 服务状态指示：根据真实状态区分展示（就绪/处理中/启动中/启动失败/未启动） */}
           {(() => {
             const st = engineStatusValue
@@ -289,7 +290,7 @@ export const App: React.FC = () => {
                     : t('启动中...')
             return (
               <div
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold shrink-0 ${chipCls}`}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold whitespace-nowrap shrink-0 ${chipCls}`}
                 title={engineStatusLastError || undefined}
               >
                 <span

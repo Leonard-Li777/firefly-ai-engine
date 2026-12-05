@@ -521,7 +521,7 @@ export default  {
     "1664": "Falha na detecção de hardware: {detail}",
     "1665": "Falha ao criar cliente de rede: {detail}",
     "1666": "Todas as tentativas de baixar fontes falharam.",
-    "1667": "尝试失败: {detail}",
+    "1667": "Falha na tentativa: {detail}",
     "1668": "Falha ao criar o diretório do modelo: {detail}",
     "1669": "O componente de download está ausente e o download do modelo falhou. Detalhes: {detail}",
     "1670": "Falha ao iniciar a ferramenta de download: {detail}",
