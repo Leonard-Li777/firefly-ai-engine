@@ -107,7 +107,7 @@ export const INTELLIGENCE_CONFIG = getIntelligenceConfig
  * 描述、本地路径、状态与操作按钮各自独占整行子行，不参与网格。
  */
 const MODEL_GRID =
-  'grid grid-cols-[minmax(140px,1fr)_84px_108px_68px_96px_80px_76px] items-center gap-x-3'
+  'grid grid-cols-[minmax(140px,1fr)_minmax(max(84px,calc(4*var(--i18n-short-ch))),auto)_minmax(max(108px,calc(6*var(--i18n-short-ch))),auto)_minmax(max(68px,calc(3*var(--i18n-short-ch))),auto)_minmax(max(96px,calc(5*var(--i18n-short-ch))),auto)_minmax(max(80px,calc(4*var(--i18n-short-ch))),auto)_minmax(max(76px,calc(4*var(--i18n-short-ch))),auto)] items-center gap-x-3'
 
 /** 表头行：各列标题（小号弱化文字，与数据主行共用网格模板） */
 const ModelColumnHeader: React.FC = () => {
@@ -115,25 +115,25 @@ const ModelColumnHeader: React.FC = () => {
     <div
       className={`${MODEL_GRID} border-b border-border/50 bg-muted/30 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground overflow-hidden`}
     >
-      <span className="min-w-0 truncate block" title={t('模型名称')}>
+      <span className="i18n-truncate block" title={t('模型名称')}>
         {t('模型名称')}
       </span>
-      <span className="min-w-0 truncate block" title={t('智能程度')}>
+      <span className="i18n-truncate block" title={t('智能程度')}>
         {t('智能程度')}
       </span>
-      <span className="min-w-0 truncate block" title={t('能力')}>
+      <span className="i18n-truncate block" title={t('能力')}>
         {t('能力')}
       </span>
-      <span className="min-w-0 truncate block" title={t('参数量')}>
+      <span className="i18n-truncate block" title={t('参数量')}>
         {t('参数量')}
       </span>
-      <span className="min-w-0 truncate block" title={t('量化精度')}>
+      <span className="i18n-truncate block" title={t('量化精度')}>
         {t('量化精度')}
       </span>
-      <span className="min-w-0 truncate block text-right" title={t('模型大小')}>
+      <span className="i18n-truncate block text-right" title={t('模型大小')}>
         {t('模型大小')}
       </span>
-      <span className="min-w-0 truncate block text-right" title={t('预估显存')}>
+      <span className="i18n-truncate block text-right" title={t('预估显存')}>
         {t('预估显存')}
       </span>
     </div>

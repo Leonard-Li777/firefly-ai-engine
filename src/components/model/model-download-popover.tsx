@@ -324,7 +324,7 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
             <div className="flex items-center gap-1 whitespace-nowrap">
               <span className="text-muted-foreground">{t('预估显存')}:</span>
               <span
-                className={`font-mono font-bold ${
+                className={`font-mono font-bold i18n-expand-fit ${
                   isExceeded ? 'text-amber-500 flex items-center gap-0.5' : 'text-foreground'
                 }`}
               >
@@ -332,7 +332,7 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
                 ~{currentVramGB}GB
               </span>
               {isExceeded && (
-                <span className="text-[10px] text-amber-500/90 scale-95 origin-left">
+                <span className="text-[10px] text-amber-500/90 scale-95 origin-left i18n-expand-fit">
                   ({t('超出安全显存')})
                 </span>
               )}
