@@ -2286,6 +2286,7 @@
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(6889-6899)",
       "src/components/errors/error-analysis-sidebar.tsx(7077-7087)",
+      "src/components/errors/error-analysis-sidebar.tsx(7254-7264)",
       "src/lib/error-analyzer.ts(8281-8291)",
       "src/lib/error-analyzer.ts(8589-8599)",
       "src/lib/error-analyzer.ts(8600-8610)"
@@ -2803,6 +2804,7 @@
     "$files": [
       "src/stores/engine-store.ts(10178-10190)",
       "src/stores/engine-store.ts(11337-11349)",
+      "src/stores/engine-store.ts(11396-11408)",
       "src/stores/engine-store.ts(5780-5792)",
       "src/stores/engine-store.ts(6038-6050)",
       "src/stores/engine-store.ts(6160-6172)",
@@ -2842,7 +2844,9 @@
       "src/stores/engine-store.ts(10267-10280)",
       "src/stores/engine-store.ts(12338-12351)",
       "src/stores/engine-store.ts(12752-12765)",
+      "src/stores/engine-store.ts(12811-12824)",
       "src/stores/engine-store.ts(16247-16260)",
+      "src/stores/engine-store.ts(16306-16319)",
       "src/stores/engine-store.ts(9969-9982)"
     ],
     "$id": 461,
@@ -2874,7 +2878,8 @@
       "src/stores/engine-store.ts(10142-10153)",
       "src/stores/engine-store.ts(10345-10356)",
       "src/stores/engine-store.ts(12413-12424)",
-      "src/stores/engine-store.ts(12827-12838)"
+      "src/stores/engine-store.ts(12827-12838)",
+      "src/stores/engine-store.ts(12886-12897)"
     ],
     "$id": 462,
     "$reviewed": {
@@ -2900,13 +2905,16 @@
     "fr-FR": "Échec du téléchargement du moteur",
     "ko-KR": "엔진 다운로드 실패",
     "$files": [
+      "src/api/client.ts(8102-8112)",
       "src/hooks/use-engine-download.ts(2517-2527)",
       "src/stores/engine-store.ts(10128-10138)",
       "src/stores/engine-store.ts(10229-10239)",
       "src/stores/engine-store.ts(10432-10442)",
       "src/stores/engine-store.ts(12497-12507)",
       "src/stores/engine-store.ts(13210-13220)",
-      "src/stores/engine-store.ts(17128-17138)"
+      "src/stores/engine-store.ts(13269-13279)",
+      "src/stores/engine-store.ts(17128-17138)",
+      "src/stores/engine-store.ts(17187-17197)"
     ],
     "$id": 463,
     "$reviewed": {
@@ -3088,7 +3096,8 @@
       "src/stores/engine-store.ts(18586-18597)",
       "src/stores/engine-store.ts(19129-19140)",
       "src/stores/engine-store.ts(20955-20966)",
-      "src/stores/engine-store.ts(23212-23223)"
+      "src/stores/engine-store.ts(23212-23223)",
+      "src/stores/engine-store.ts(23293-23304)"
     ],
     "$id": 521,
     "$reviewed": {
@@ -3125,7 +3134,8 @@
       "src/stores/engine-store.ts(18674-18684)",
       "src/stores/engine-store.ts(19220-19230)",
       "src/stores/engine-store.ts(21043-21053)",
-      "src/stores/engine-store.ts(23300-23310)"
+      "src/stores/engine-store.ts(23300-23310)",
+      "src/stores/engine-store.ts(23403-23413)"
     ],
     "$id": 522,
     "$reviewed": {
@@ -3162,7 +3172,8 @@
       "src/stores/engine-store.ts(18794-18804)",
       "src/stores/engine-store.ts(19344-19354)",
       "src/stores/engine-store.ts(21163-21173)",
-      "src/stores/engine-store.ts(23420-23430)"
+      "src/stores/engine-store.ts(23420-23430)",
+      "src/stores/engine-store.ts(23545-23555)"
     ],
     "$id": 523,
     "$reviewed": {
@@ -3209,7 +3220,8 @@
       "src/stores/engine-store.ts(22647-22657)",
       "src/stores/engine-store.ts(23213-23223)",
       "src/stores/engine-store.ts(24906-24916)",
-      "src/stores/engine-store.ts(27163-27173)"
+      "src/stores/engine-store.ts(27163-27173)",
+      "src/stores/engine-store.ts(27288-27298)"
     ],
     "$id": 524,
     "$reviewed": {
@@ -3247,7 +3259,8 @@
       "src/stores/engine-store.ts(23811-23821)",
       "src/stores/engine-store.ts(24443-24453)",
       "src/stores/engine-store.ts(26102-26112)",
-      "src/stores/engine-store.ts(28359-28369)"
+      "src/stores/engine-store.ts(28359-28369)",
+      "src/stores/engine-store.ts(28484-28494)"
     ],
     "$id": 525,
     "$reviewed": {
@@ -3285,7 +3298,8 @@
       "src/stores/engine-store.ts(24929-24939)",
       "src/stores/engine-store.ts(25627-25637)",
       "src/stores/engine-store.ts(27252-27262)",
-      "src/stores/engine-store.ts(29509-29519)"
+      "src/stores/engine-store.ts(29509-29519)",
+      "src/stores/engine-store.ts(29634-29644)"
     ],
     "$id": 526,
     "$reviewed": {
@@ -3341,6 +3355,8 @@
     "fr-FR": "Échec du téléchargement",
     "ko-KR": "다운로드 실패",
     "$files": [
+      "src/api/client.ts(8090-8098)",
+      "src/api/download-task-poller.ts(1444-1452)",
       "src/components/model/custom-model-add-card.tsx(8339-8347)",
       "src/components/model/custom-model-add-card.tsx(8360-8368)",
       "src/components/model/custom-model-add-card.tsx(8471-8479)",
@@ -4266,6 +4282,7 @@
     "$files": [
       "src/components/common/Footer.tsx(2881-2903)",
       "src/components/common/Footer.tsx(3798-3820)",
+      "src/components/common/Footer.tsx(3801-3823)",
       "src/components/common/Footer.tsx(3922-3944)"
     ],
     "$id": 600,
@@ -4294,6 +4311,7 @@
     "$files": [
       "src/components/common/Footer.tsx(3127-3149)",
       "src/components/common/Footer.tsx(4061-4083)",
+      "src/components/common/Footer.tsx(4064-4086)",
       "src/components/common/Footer.tsx(4194-4216)"
     ],
     "$id": 601,
@@ -4322,6 +4340,7 @@
     "$files": [
       "src/components/common/Footer.tsx(3342-3361)",
       "src/components/common/Footer.tsx(4269-4288)",
+      "src/components/common/Footer.tsx(4272-4291)",
       "src/components/common/Footer.tsx(4409-4428)"
     ],
     "$id": 602,
@@ -4350,6 +4369,7 @@
     "$files": [
       "src/components/common/Footer.tsx(3593-3611)",
       "src/components/common/Footer.tsx(4512-4530)",
+      "src/components/common/Footer.tsx(4515-4533)",
       "src/components/common/Footer.tsx(4660-4678)"
     ],
     "$id": 603,
@@ -4378,6 +4398,7 @@
     "$files": [
       "src/components/common/Footer.tsx(3793-3812)",
       "src/components/common/Footer.tsx(4705-4724)",
+      "src/components/common/Footer.tsx(4708-4727)",
       "src/components/common/Footer.tsx(4860-4879)"
     ],
     "$id": 604,
@@ -4406,6 +4427,7 @@
     "$files": [
       "src/components/common/Footer.tsx(3996-4016)",
       "src/components/common/Footer.tsx(4901-4921)",
+      "src/components/common/Footer.tsx(4904-4924)",
       "src/components/common/Footer.tsx(5063-5083)"
     ],
     "$id": 605,
@@ -4434,6 +4456,7 @@
     "$files": [
       "src/components/common/Footer.tsx(6906-6923)",
       "src/components/common/Footer.tsx(7745-7762)",
+      "src/components/common/Footer.tsx(7748-7765)",
       "src/components/common/Footer.tsx(7973-7990)"
     ],
     "$id": 606,
@@ -4462,6 +4485,7 @@
     "$files": [
       "src/components/common/Footer.tsx(7118-7126)",
       "src/components/common/Footer.tsx(7953-7961)",
+      "src/components/common/Footer.tsx(7956-7964)",
       "src/components/common/Footer.tsx(8185-8193)"
     ],
     "$id": 607,
@@ -4490,6 +4514,7 @@
     "$files": [
       "src/components/common/Footer.tsx(7130-7143)",
       "src/components/common/Footer.tsx(7965-7978)",
+      "src/components/common/Footer.tsx(7968-7981)",
       "src/components/common/Footer.tsx(8197-8210)"
     ],
     "$id": 608,
@@ -4519,8 +4544,10 @@
       "src/components/common/Footer.tsx(7632-7668)",
       "src/components/common/Footer.tsx(7933-7969)",
       "src/components/common/Footer.tsx(8456-8492)",
+      "src/components/common/Footer.tsx(8459-8495)",
       "src/components/common/Footer.tsx(8699-8735)",
       "src/components/common/Footer.tsx(8750-8786)",
+      "src/components/common/Footer.tsx(8753-8789)",
       "src/components/common/Footer.tsx(9000-9036)"
     ],
     "$id": 609,
@@ -4549,6 +4576,7 @@
     "$files": [
       "src/components/common/Footer.tsx(8653-8686)",
       "src/components/common/Footer.tsx(9456-9489)",
+      "src/components/common/Footer.tsx(9459-9492)",
       "src/components/common/Footer.tsx(9720-9753)"
     ],
     "$id": 610,
@@ -4577,6 +4605,7 @@
     "$files": [
       "src/components/common/Footer.tsx(8854-8885)",
       "src/components/common/Footer.tsx(9653-9684)",
+      "src/components/common/Footer.tsx(9656-9687)",
       "src/components/common/Footer.tsx(9921-9952)"
     ],
     "$id": 611,
@@ -4604,6 +4633,7 @@
     "ko-KR": "모델 사고 모드를 조정하려면 클릭하여 엔진 구성 페이지로 이동하세요.",
     "$files": [
       "src/components/common/Footer.tsx(10240-10262)",
+      "src/components/common/Footer.tsx(10243-10265)",
       "src/components/common/Footer.tsx(10524-10546)",
       "src/components/common/Footer.tsx(9457-9479)"
     ],
@@ -4632,6 +4662,7 @@
     "ko-KR": "사고",
     "$files": [
       "src/components/common/Footer.tsx(10415-10421)",
+      "src/components/common/Footer.tsx(10418-10424)",
       "src/components/common/Footer.tsx(10702-10708)",
       "src/components/common/Footer.tsx(9635-9641)"
     ],
@@ -4688,7 +4719,8 @@
     "$files": [
       "src/components/engine/engine-table.tsx(2396-2408)",
       "src/components/engine/engine-table.tsx(2447-2459)",
-      "src/components/engine/engine-table.tsx(3206-3218)"
+      "src/components/engine/engine-table.tsx(3206-3218)",
+      "src/components/engine/engine-table.tsx(3349-3361)"
     ],
     "$id": 615,
     "$reviewed": {
@@ -4716,7 +4748,8 @@
     "$files": [
       "src/components/engine/engine-table.tsx(2542-2567)",
       "src/components/engine/engine-table.tsx(2596-2621)",
-      "src/components/engine/engine-table.tsx(3352-3377)"
+      "src/components/engine/engine-table.tsx(3352-3377)",
+      "src/components/engine/engine-table.tsx(3495-3520)"
     ],
     "$id": 616,
     "$reviewed": {
@@ -4744,7 +4777,8 @@
     "$files": [
       "src/components/engine/engine-table.tsx(3282-3291)",
       "src/components/engine/engine-table.tsx(3350-3359)",
-      "src/components/engine/engine-table.tsx(4092-4101)"
+      "src/components/engine/engine-table.tsx(4092-4101)",
+      "src/components/engine/engine-table.tsx(4258-4267)"
     ],
     "$id": 617,
     "$reviewed": {
@@ -4773,7 +4807,8 @@
       "src/components/engine/engine-table.tsx(3440-3448)",
       "src/components/engine/engine-table.tsx(3511-3519)",
       "src/components/engine/engine-table.tsx(3668-3676)",
-      "src/components/engine/engine-table.tsx(4250-4258)"
+      "src/components/engine/engine-table.tsx(4250-4258)",
+      "src/components/engine/engine-table.tsx(4416-4424)"
     ],
     "$id": 619,
     "$reviewed": {
@@ -4802,7 +4837,8 @@
       "src/components/engine/engine-table.tsx(3597-3605)",
       "src/components/engine/engine-table.tsx(3671-3679)",
       "src/components/engine/engine-table.tsx(3828-3836)",
-      "src/components/engine/engine-table.tsx(4407-4415)"
+      "src/components/engine/engine-table.tsx(4407-4415)",
+      "src/components/engine/engine-table.tsx(4573-4581)"
     ],
     "$id": 620,
     "$reviewed": {
@@ -4831,7 +4867,8 @@
       "src/components/engine/engine-table.tsx(3744-3752)",
       "src/components/engine/engine-table.tsx(3821-3829)",
       "src/components/engine/engine-table.tsx(3978-3986)",
-      "src/components/engine/engine-table.tsx(4554-4562)"
+      "src/components/engine/engine-table.tsx(4554-4562)",
+      "src/components/engine/engine-table.tsx(4720-4728)"
     ],
     "$id": 621,
     "$reviewed": {
@@ -4861,10 +4898,12 @@
       "src/components/engine/engine-table.tsx(11118-11126)",
       "src/components/engine/engine-table.tsx(11355-11363)",
       "src/components/engine/engine-table.tsx(11716-11724)",
+      "src/components/engine/engine-table.tsx(12103-12111)",
       "src/components/engine/engine-table.tsx(3900-3908)",
       "src/components/engine/engine-table.tsx(3980-3988)",
       "src/components/engine/engine-table.tsx(4137-4145)",
-      "src/components/engine/engine-table.tsx(4710-4718)"
+      "src/components/engine/engine-table.tsx(4710-4718)",
+      "src/components/engine/engine-table.tsx(4876-4884)"
     ],
     "$id": 622,
     "$reviewed": {
@@ -4894,10 +4933,12 @@
       "src/components/engine/engine-table.tsx(14185-14193)",
       "src/components/engine/engine-table.tsx(14422-14430)",
       "src/components/engine/engine-table.tsx(14730-14738)",
+      "src/components/engine/engine-table.tsx(15273-15281)",
       "src/components/engine/engine-table.tsx(4061-4069)",
       "src/components/engine/engine-table.tsx(4144-4152)",
       "src/components/engine/engine-table.tsx(4301-4309)",
-      "src/components/engine/engine-table.tsx(4871-4879)"
+      "src/components/engine/engine-table.tsx(4871-4879)",
+      "src/components/engine/engine-table.tsx(5037-5045)"
     ],
     "$id": 623,
     "$reviewed": {
@@ -4926,7 +4967,8 @@
       "src/components/engine/engine-table.tsx(4414-4432)",
       "src/components/engine/engine-table.tsx(4506-4524)",
       "src/components/engine/engine-table.tsx(4663-4681)",
-      "src/components/engine/engine-table.tsx(5224-5242)"
+      "src/components/engine/engine-table.tsx(5224-5242)",
+      "src/components/engine/engine-table.tsx(5390-5408)"
     ],
     "$id": 624,
     "$reviewed": {
@@ -4957,6 +4999,7 @@
       "src/components/engine/engine-table.tsx(6698-6704)",
       "src/components/engine/engine-table.tsx(7098-7104)",
       "src/components/engine/engine-table.tsx(7378-7384)",
+      "src/components/engine/engine-table.tsx(7624-7630)",
       "src/components/model/model-list-panel.tsx(11778-11784)",
       "src/components/model/model-list-panel.tsx(11853-11859)",
       "src/components/model/model-list-panel.tsx(12021-12027)",
@@ -5000,7 +5043,8 @@
       "src/components/engine/engine-table.tsx(10248-10258)",
       "src/components/engine/engine-table.tsx(10449-10459)",
       "src/components/engine/engine-table.tsx(10686-10696)",
-      "src/components/engine/engine-table.tsx(11058-11068)"
+      "src/components/engine/engine-table.tsx(11058-11068)",
+      "src/components/engine/engine-table.tsx(11445-11455)"
     ],
     "$id": 625,
     "$reviewed": {
@@ -5029,7 +5073,8 @@
       "src/components/engine/engine-table.tsx(11634-11650)",
       "src/components/engine/engine-table.tsx(11858-11874)",
       "src/components/engine/engine-table.tsx(12095-12111)",
-      "src/components/engine/engine-table.tsx(12444-12460)"
+      "src/components/engine/engine-table.tsx(12444-12460)",
+      "src/components/engine/engine-table.tsx(12831-12847)"
     ],
     "$id": 626,
     "$reviewed": {
@@ -5058,7 +5103,8 @@
       "src/components/engine/engine-table.tsx(11757-11789)",
       "src/components/engine/engine-table.tsx(11983-12015)",
       "src/components/engine/engine-table.tsx(12220-12252)",
-      "src/components/engine/engine-table.tsx(12567-12599)"
+      "src/components/engine/engine-table.tsx(12567-12599)",
+      "src/components/engine/engine-table.tsx(12954-12986)"
     ],
     "$id": 627,
     "$reviewed": {
@@ -5087,7 +5133,8 @@
       "src/components/engine/engine-table.tsx(13212-13220)",
       "src/components/engine/engine-table.tsx(13463-13471)",
       "src/components/engine/engine-table.tsx(13700-13708)",
-      "src/components/engine/engine-table.tsx(14022-14030)"
+      "src/components/engine/engine-table.tsx(14022-14030)",
+      "src/components/engine/engine-table.tsx(14565-14573)"
     ],
     "$id": 628,
     "$reviewed": {
@@ -5117,6 +5164,7 @@
       "src/components/engine/engine-table.tsx(14881-14891)",
       "src/components/engine/engine-table.tsx(15118-15128)",
       "src/components/engine/engine-table.tsx(15413-15423)",
+      "src/components/engine/engine-table.tsx(15956-15966)",
       "src/components/model/model-list-panel.tsx(24702-24712)",
       "src/components/model/model-list-panel.tsx(24777-24787)",
       "src/components/model/model-list-panel.tsx(24945-24955)",
@@ -5158,7 +5206,8 @@
       "src/components/engine/engine-table.tsx(14708-14716)",
       "src/components/engine/engine-table.tsx(14989-14997)",
       "src/components/engine/engine-table.tsx(15226-15234)",
-      "src/components/engine/engine-table.tsx(15518-15526)"
+      "src/components/engine/engine-table.tsx(15518-15526)",
+      "src/components/engine/engine-table.tsx(16061-16069)"
     ],
     "$id": 630,
     "$reviewed": {
@@ -5187,7 +5236,8 @@
       "src/components/engine/engine-table.tsx(14902-14909)",
       "src/components/engine/engine-table.tsx(15187-15194)",
       "src/components/engine/engine-table.tsx(15424-15431)",
-      "src/components/engine/engine-table.tsx(15712-15719)"
+      "src/components/engine/engine-table.tsx(15712-15719)",
+      "src/components/engine/engine-table.tsx(16255-16262)"
     ],
     "$id": 631,
     "$reviewed": {
@@ -5370,6 +5420,7 @@
       "src/components/model/model-param-drawer.tsx(28454-28472)",
       "src/components/model/model-param-drawer.tsx(32139-32157)",
       "src/components/model/model-param-drawer.tsx(33155-33173)",
+      "src/components/model/model-param-drawer.tsx(33164-33182)",
       "src/components/model/model-param-drawer.tsx(33901-33919)"
     ],
     "$id": 803,
@@ -5404,6 +5455,7 @@
       "src/components/model/model-param-drawer.tsx(28576-28607)",
       "src/components/model/model-param-drawer.tsx(32259-32290)",
       "src/components/model/model-param-drawer.tsx(33275-33306)",
+      "src/components/model/model-param-drawer.tsx(33284-33315)",
       "src/components/model/model-param-drawer.tsx(34023-34054)"
     ],
     "$id": 804,
@@ -5438,6 +5490,7 @@
       "src/components/model/model-param-drawer.tsx(29174-29185)",
       "src/components/model/model-param-drawer.tsx(32846-32857)",
       "src/components/model/model-param-drawer.tsx(33862-33873)",
+      "src/components/model/model-param-drawer.tsx(33871-33882)",
       "src/components/model/model-param-drawer.tsx(34621-34632)"
     ],
     "$id": 805,
@@ -5472,6 +5525,7 @@
       "src/components/model/model-param-drawer.tsx(29189-29199)",
       "src/components/model/model-param-drawer.tsx(32861-32871)",
       "src/components/model/model-param-drawer.tsx(33877-33887)",
+      "src/components/model/model-param-drawer.tsx(33886-33896)",
       "src/components/model/model-param-drawer.tsx(34636-34646)"
     ],
     "$id": 806,
@@ -5506,6 +5560,7 @@
       "src/components/model/model-param-drawer.tsx(29611-29619)",
       "src/components/model/model-param-drawer.tsx(33272-33280)",
       "src/components/model/model-param-drawer.tsx(34288-34296)",
+      "src/components/model/model-param-drawer.tsx(34297-34305)",
       "src/components/model/model-param-drawer.tsx(35058-35066)"
     ],
     "$id": 807,
@@ -5738,7 +5793,8 @@
       "src/components/dashboard/dashboard-view.tsx(5833-5843)",
       "src/components/dashboard/dashboard-view.tsx(6587-6597)",
       "src/components/dashboard/dashboard-view.tsx(6758-6768)",
-      "src/components/dashboard/dashboard-view.tsx(6791-6801)"
+      "src/components/dashboard/dashboard-view.tsx(6791-6801)",
+      "src/stores/engine-store.ts(32613-32623)"
     ],
     "$id": 560,
     "$reviewed": {
@@ -6435,7 +6491,8 @@
       "src/components/dashboard/dashboard-view.tsx(19641-19651)",
       "src/components/dashboard/dashboard-view.tsx(19902-19912)",
       "src/components/errors/error-analysis-sidebar.tsx(7206-7216)",
-      "src/components/errors/error-analysis-sidebar.tsx(7404-7414)"
+      "src/components/errors/error-analysis-sidebar.tsx(7404-7414)",
+      "src/components/errors/error-analysis-sidebar.tsx(7571-7581)"
     ],
     "$id": 643,
     "$reviewed": {
@@ -7336,7 +7393,8 @@
     "ko-KR": "오류 분석 및 해결 방법 제안",
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(2718-2731)",
-      "src/components/errors/error-analysis-sidebar.tsx(2807-2820)"
+      "src/components/errors/error-analysis-sidebar.tsx(2807-2820)",
+      "src/components/errors/error-analysis-sidebar.tsx(3083-3096)"
     ],
     "$id": 637,
     "$reviewed": {
@@ -7363,7 +7421,8 @@
     "ko-KR": "일반 사용자를 위한 엔진 오류 해석",
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(2862-2879)",
-      "src/components/errors/error-analysis-sidebar.tsx(2954-2971)"
+      "src/components/errors/error-analysis-sidebar.tsx(2954-2971)",
+      "src/components/errors/error-analysis-sidebar.tsx(3227-3244)"
     ],
     "$id": 638,
     "$reviewed": {
@@ -7391,6 +7450,7 @@
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(3200-3206)",
       "src/components/errors/error-analysis-sidebar.tsx(3300-3306)",
+      "src/components/errors/error-analysis-sidebar.tsx(3565-3571)",
       "src/components/model/model-download-popover.tsx(6819-6825)",
       "src/components/model/model-download-popover.tsx(7036-7042)"
     ],
@@ -7419,7 +7479,8 @@
     "ko-KR": "심각도 수준",
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(3534-3542)",
-      "src/components/errors/error-analysis-sidebar.tsx(3644-3652)"
+      "src/components/errors/error-analysis-sidebar.tsx(3644-3652)",
+      "src/components/errors/error-analysis-sidebar.tsx(3899-3907)"
     ],
     "$id": 640,
     "$reviewed": {
@@ -7446,7 +7507,8 @@
     "ko-KR": "권장 해결 방안",
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(4795-4805)",
-      "src/components/errors/error-analysis-sidebar.tsx(4932-4942)"
+      "src/components/errors/error-analysis-sidebar.tsx(4932-4942)",
+      "src/components/errors/error-analysis-sidebar.tsx(5160-5170)"
     ],
     "$id": 641,
     "$reviewed": {
@@ -7473,7 +7535,8 @@
     "ko-KR": "원래 오류 세부정보",
     "$files": [
       "src/components/errors/error-analysis-sidebar.tsx(5841-5851)",
-      "src/components/errors/error-analysis-sidebar.tsx(6002-6012)"
+      "src/components/errors/error-analysis-sidebar.tsx(6002-6012)",
+      "src/components/errors/error-analysis-sidebar.tsx(6206-6216)"
     ],
     "$id": 642,
     "$reviewed": {
@@ -7500,7 +7563,9 @@
     "ko-KR": "현재 호환 모드를 사용하면 그래픽 카드의 AI 컴퓨팅 성능의 70%를 사용할 수 있습니다. 완전한 성능을 얻으려면 그래픽 카드 드라이버를 업그레이드해야 합니다.",
     "$files": [
       "src/components/hardware/hardware-card.tsx(2332-2377)",
-      "src/components/hardware/hardware-card.tsx(2389-2434)"
+      "src/components/hardware/hardware-card.tsx(2356-2401)",
+      "src/components/hardware/hardware-card.tsx(2389-2434)",
+      "src/lib/backend-i18n.ts(3841-3886)"
     ],
     "$id": 644,
     "$reviewed": {
@@ -7527,6 +7592,7 @@
     "ko-KR": "그래픽 카드 드라이버 업그레이드",
     "$files": [
       "src/components/hardware/hardware-card.tsx(2777-2787)",
+      "src/components/hardware/hardware-card.tsx(2801-2811)",
       "src/components/hardware/hardware-card.tsx(2845-2855)"
     ],
     "$id": 645,
@@ -7554,6 +7620,7 @@
     "ko-KR": "드라이버를 업그레이드하고 다시 테스트했습니다.",
     "$files": [
       "src/components/hardware/hardware-card.tsx(3207-3222)",
+      "src/components/hardware/hardware-card.tsx(3231-3246)",
       "src/components/hardware/hardware-card.tsx(3285-3300)"
     ],
     "$id": 646,
@@ -7581,6 +7648,7 @@
     "ko-KR": "그래픽 카드 모델",
     "$files": [
       "src/components/hardware/hardware-card.tsx(4055-4063)",
+      "src/components/hardware/hardware-card.tsx(4079-4087)",
       "src/components/hardware/hardware-card.tsx(4148-4156)"
     ],
     "$id": 647,
@@ -7608,6 +7676,7 @@
     "ko-KR": "감지 중...",
     "$files": [
       "src/components/hardware/hardware-card.tsx(4233-4243)",
+      "src/components/hardware/hardware-card.tsx(4257-4267)",
       "src/components/hardware/hardware-card.tsx(4330-4340)"
     ],
     "$id": 648,
@@ -7635,6 +7704,7 @@
     "ko-KR": "범용 가속 장비",
     "$files": [
       "src/components/hardware/hardware-card.tsx(4291-4301)",
+      "src/components/hardware/hardware-card.tsx(4315-4325)",
       "src/components/hardware/hardware-card.tsx(4390-4400)"
     ],
     "$id": 649,
@@ -7662,6 +7732,7 @@
     "ko-KR": "통합 그래픽 카드(코어 그래픽)",
     "$files": [
       "src/components/hardware/hardware-card.tsx(4539-4552)",
+      "src/components/hardware/hardware-card.tsx(4563-4576)",
       "src/components/hardware/hardware-card.tsx(4642-4655)"
     ],
     "$id": 650,
@@ -7689,6 +7760,7 @@
     "ko-KR": "개별 그래픽 카드(dGPU)",
     "$files": [
       "src/components/hardware/hardware-card.tsx(4556-4571)",
+      "src/components/hardware/hardware-card.tsx(4580-4595)",
       "src/components/hardware/hardware-card.tsx(4659-4674)"
     ],
     "$id": 651,
@@ -7716,6 +7788,7 @@
     "ko-KR": "사용 가능한 비디오 메모리",
     "$files": [
       "src/components/hardware/hardware-card.tsx(5471-5479)",
+      "src/components/hardware/hardware-card.tsx(5495-5503)",
       "src/components/hardware/hardware-card.tsx(5592-5600)"
     ],
     "$id": 652,
@@ -7743,6 +7816,7 @@
     "ko-KR": "({used}MB 사용됨)",
     "$files": [
       "src/components/hardware/hardware-card.tsx(5965-5983)",
+      "src/components/hardware/hardware-card.tsx(5989-6007)",
       "src/components/hardware/hardware-card.tsx(6094-6112)"
     ],
     "$id": 653,
@@ -7770,6 +7844,7 @@
     "ko-KR": "현재 활성 백엔드",
     "$files": [
       "src/components/hardware/hardware-card.tsx(6202-6212)",
+      "src/components/hardware/hardware-card.tsx(6226-6236)",
       "src/components/hardware/hardware-card.tsx(6336-6346)"
     ],
     "$id": 654,
@@ -7797,6 +7872,7 @@
     "ko-KR": "시스템 물리적 메모리",
     "$files": [
       "src/components/hardware/hardware-card.tsx(6985-6995)",
+      "src/components/hardware/hardware-card.tsx(7009-7019)",
       "src/components/hardware/hardware-card.tsx(7131-7141)"
     ],
     "$id": 655,
@@ -7824,6 +7900,7 @@
     "ko-KR": "{cores} 코어/{threads} 스레드",
     "$files": [
       "src/components/hardware/hardware-card.tsx(7121-7149)",
+      "src/components/hardware/hardware-card.tsx(7145-7173)",
       "src/components/hardware/hardware-card.tsx(7270-7298)"
     ],
     "$id": 656,
@@ -7851,6 +7928,7 @@
     "ko-KR": "CPU 적응형",
     "$files": [
       "src/components/hardware/hardware-card.tsx(7223-7234)",
+      "src/components/hardware/hardware-card.tsx(7247-7258)",
       "src/components/hardware/hardware-card.tsx(7372-7383)"
     ],
     "$id": 657,
@@ -7878,6 +7956,7 @@
     "ko-KR": "플랫폼",
     "$files": [
       "src/components/hardware/hardware-card.tsx(7363-7369)",
+      "src/components/hardware/hardware-card.tsx(7387-7393)",
       "src/components/hardware/hardware-card.tsx(7515-7521)"
     ],
     "$id": 658,
@@ -8406,6 +8485,7 @@
       "src/components/model/model-param-drawer.tsx(31564-31570)",
       "src/components/model/model-param-drawer.tsx(35176-35182)",
       "src/components/model/model-param-drawer.tsx(36192-36198)",
+      "src/components/model/model-param-drawer.tsx(36201-36207)",
       "src/components/model/model-param-drawer.tsx(37011-37017)"
     ],
     "$id": 697,
@@ -12937,6 +13017,7 @@
       "src/components/model/model-param-drawer.tsx(22317-22349)",
       "src/components/model/model-param-drawer.tsx(26130-26162)",
       "src/components/model/model-param-drawer.tsx(27146-27178)",
+      "src/components/model/model-param-drawer.tsx(27155-27187)",
       "src/components/model/model-param-drawer.tsx(27764-27796)"
     ],
     "$id": 791,
@@ -12968,6 +13049,7 @@
       "src/components/model/model-param-drawer.tsx(22694-22704)",
       "src/components/model/model-param-drawer.tsx(26499-26509)",
       "src/components/model/model-param-drawer.tsx(27515-27525)",
+      "src/components/model/model-param-drawer.tsx(27524-27534)",
       "src/components/model/model-param-drawer.tsx(28141-28151)"
     ],
     "$id": 792,
@@ -12999,6 +13081,7 @@
       "src/components/model/model-param-drawer.tsx(23309-23348)",
       "src/components/model/model-param-drawer.tsx(27101-27140)",
       "src/components/model/model-param-drawer.tsx(28117-28156)",
+      "src/components/model/model-param-drawer.tsx(28126-28165)",
       "src/components/model/model-param-drawer.tsx(28756-28795)"
     ],
     "$id": 793,
@@ -13030,6 +13113,7 @@
       "src/components/model/model-param-drawer.tsx(23754-23789)",
       "src/components/model/model-param-drawer.tsx(27536-27571)",
       "src/components/model/model-param-drawer.tsx(28552-28587)",
+      "src/components/model/model-param-drawer.tsx(28561-28596)",
       "src/components/model/model-param-drawer.tsx(29201-29236)"
     ],
     "$id": 794,
@@ -13061,6 +13145,7 @@
       "src/components/model/model-param-drawer.tsx(24144-24152)",
       "src/components/model/model-param-drawer.tsx(27918-27926)",
       "src/components/model/model-param-drawer.tsx(28934-28942)",
+      "src/components/model/model-param-drawer.tsx(28943-28951)",
       "src/components/model/model-param-drawer.tsx(29591-29599)"
     ],
     "$id": 795,
@@ -13092,6 +13177,7 @@
       "src/components/model/model-param-drawer.tsx(24783-24815)",
       "src/components/model/model-param-drawer.tsx(28544-28576)",
       "src/components/model/model-param-drawer.tsx(29560-29592)",
+      "src/components/model/model-param-drawer.tsx(29569-29601)",
       "src/components/model/model-param-drawer.tsx(30230-30262)"
     ],
     "$id": 796,
@@ -13123,6 +13209,7 @@
       "src/components/model/model-param-drawer.tsx(25163-25176)",
       "src/components/model/model-param-drawer.tsx(28916-28929)",
       "src/components/model/model-param-drawer.tsx(29932-29945)",
+      "src/components/model/model-param-drawer.tsx(29941-29954)",
       "src/components/model/model-param-drawer.tsx(30610-30623)"
     ],
     "$id": 797,
@@ -13154,6 +13241,7 @@
       "src/components/model/model-param-drawer.tsx(25814-25845)",
       "src/components/model/model-param-drawer.tsx(29554-29585)",
       "src/components/model/model-param-drawer.tsx(30570-30601)",
+      "src/components/model/model-param-drawer.tsx(30579-30610)",
       "src/components/model/model-param-drawer.tsx(31261-31292)"
     ],
     "$id": 798,
@@ -13185,6 +13273,7 @@
       "src/components/model/model-param-drawer.tsx(26194-26206)",
       "src/components/model/model-param-drawer.tsx(29926-29938)",
       "src/components/model/model-param-drawer.tsx(30942-30954)",
+      "src/components/model/model-param-drawer.tsx(30951-30963)",
       "src/components/model/model-param-drawer.tsx(31641-31653)"
     ],
     "$id": 799,
@@ -13216,6 +13305,7 @@
       "src/components/model/model-param-drawer.tsx(26800-26826)",
       "src/components/model/model-param-drawer.tsx(30519-30545)",
       "src/components/model/model-param-drawer.tsx(31535-31561)",
+      "src/components/model/model-param-drawer.tsx(31544-31570)",
       "src/components/model/model-param-drawer.tsx(32247-32273)"
     ],
     "$id": 800,
@@ -13247,6 +13337,7 @@
       "src/components/model/model-param-drawer.tsx(27186-27196)",
       "src/components/model/model-param-drawer.tsx(30897-30907)",
       "src/components/model/model-param-drawer.tsx(31913-31923)",
+      "src/components/model/model-param-drawer.tsx(31922-31932)",
       "src/components/model/model-param-drawer.tsx(32633-32643)"
     ],
     "$id": 801,
@@ -13278,6 +13369,7 @@
       "src/components/model/model-param-drawer.tsx(27869-27895)",
       "src/components/model/model-param-drawer.tsx(31567-31593)",
       "src/components/model/model-param-drawer.tsx(32583-32609)",
+      "src/components/model/model-param-drawer.tsx(32592-32618)",
       "src/components/model/model-param-drawer.tsx(33316-33342)"
     ],
     "$id": 802,
@@ -13308,6 +13400,7 @@
       "src/components/model/model-param-drawer.tsx(30166-30200)",
       "src/components/model/model-param-drawer.tsx(33811-33845)",
       "src/components/model/model-param-drawer.tsx(34827-34861)",
+      "src/components/model/model-param-drawer.tsx(34836-34870)",
       "src/components/model/model-param-drawer.tsx(35613-35647)"
     ],
     "$id": 1298,
@@ -13338,6 +13431,7 @@
       "src/components/model/model-param-drawer.tsx(30412-30422)",
       "src/components/model/model-param-drawer.tsx(34053-34063)",
       "src/components/model/model-param-drawer.tsx(35069-35079)",
+      "src/components/model/model-param-drawer.tsx(35078-35088)",
       "src/components/model/model-param-drawer.tsx(35859-35869)"
     ],
     "$id": 1299,
@@ -13367,6 +13461,7 @@
       "src/components/model/model-param-drawer.tsx(30661-30692)",
       "src/components/model/model-param-drawer.tsx(34295-34326)",
       "src/components/model/model-param-drawer.tsx(35311-35342)",
+      "src/components/model/model-param-drawer.tsx(35320-35351)",
       "src/components/model/model-param-drawer.tsx(36108-36139)"
     ],
     "$id": 1313,
@@ -13396,6 +13491,7 @@
       "src/components/model/model-param-drawer.tsx(30903-30913)",
       "src/components/model/model-param-drawer.tsx(34533-34543)",
       "src/components/model/model-param-drawer.tsx(35549-35559)",
+      "src/components/model/model-param-drawer.tsx(35558-35568)",
       "src/components/model/model-param-drawer.tsx(36350-36360)"
     ],
     "$id": 1314,
@@ -13427,6 +13523,7 @@
       "src/components/model/model-param-drawer.tsx(31261-31271)",
       "src/components/model/model-param-drawer.tsx(34883-34893)",
       "src/components/model/model-param-drawer.tsx(35899-35909)",
+      "src/components/model/model-param-drawer.tsx(35908-35918)",
       "src/components/model/model-param-drawer.tsx(36708-36718)"
     ],
     "$id": 809,
@@ -13456,6 +13553,7 @@
       "src/components/model/model-param-drawer.tsx(31847-31870)",
       "src/components/model/model-param-drawer.tsx(35452-35475)",
       "src/components/model/model-param-drawer.tsx(36468-36491)",
+      "src/components/model/model-param-drawer.tsx(36477-36500)",
       "src/components/model/model-param-drawer.tsx(37294-37317)"
     ],
     "$id": 1315,
@@ -13485,6 +13583,7 @@
       "src/components/model/model-param-drawer.tsx(31874-31892)",
       "src/components/model/model-param-drawer.tsx(35479-35497)",
       "src/components/model/model-param-drawer.tsx(36495-36513)",
+      "src/components/model/model-param-drawer.tsx(36504-36522)",
       "src/components/model/model-param-drawer.tsx(37321-37339)"
     ],
     "$id": 1316,
@@ -13516,6 +13615,7 @@
       "src/components/model/model-param-drawer.tsx(32301-32311)",
       "src/components/model/model-param-drawer.tsx(35899-35909)",
       "src/components/model/model-param-drawer.tsx(36915-36925)",
+      "src/components/model/model-param-drawer.tsx(36924-36934)",
       "src/components/model/model-param-drawer.tsx(37748-37758)"
     ],
     "$id": 810,
@@ -13547,6 +13647,7 @@
       "src/components/model/model-param-drawer.tsx(32315-32323)",
       "src/components/model/model-param-drawer.tsx(35913-35921)",
       "src/components/model/model-param-drawer.tsx(36929-36937)",
+      "src/components/model/model-param-drawer.tsx(36938-36946)",
       "src/components/model/model-param-drawer.tsx(37762-37770)"
     ],
     "$id": 811,
@@ -14878,7 +14979,9 @@
       "src/stores/engine-store.ts(5923-5949)",
       "src/stores/engine-store.ts(6654-6680)",
       "src/stores/engine-store.ts(7082-7108)",
-      "src/stores/engine-store.ts(7813-7839)"
+      "src/stores/engine-store.ts(7141-7167)",
+      "src/stores/engine-store.ts(7813-7839)",
+      "src/stores/engine-store.ts(7872-7898)"
     ],
     "$id": 1472
   },
@@ -14896,7 +14999,9 @@
       "src/stores/engine-store.ts(5963-5990)",
       "src/stores/engine-store.ts(6694-6721)",
       "src/stores/engine-store.ts(7122-7149)",
-      "src/stores/engine-store.ts(7853-7880)"
+      "src/stores/engine-store.ts(7181-7208)",
+      "src/stores/engine-store.ts(7853-7880)",
+      "src/stores/engine-store.ts(7912-7939)"
     ],
     "$id": 1473
   },
@@ -14910,7 +15015,11 @@
     "de-DE": "Die Berechnungs-Engine wurde noch nicht installiert. Bitte laden Sie auf dieser Seite die Engine herunter, die sich an Ihr Gerät anpasst, bevor Sie es starten.",
     "fr-FR": "Le moteur de calcul n'a pas encore été installé. Veuillez télécharger le moteur qui s'adapte à votre appareil sur cette page avant de le démarrer.",
     "ko-KR": "계산 엔진이 아직 설치되지 않았습니다. 시작하기 전에 이 페이지에서 귀하의 장치에 맞는 엔진을 다운로드하십시오.",
-    "$files": ["src/stores/engine-store.ts(7103-7135)", "src/stores/engine-store.ts(8262-8294)"],
+    "$files": [
+      "src/stores/engine-store.ts(7103-7135)",
+      "src/stores/engine-store.ts(8262-8294)",
+      "src/stores/engine-store.ts(8321-8353)"
+    ],
     "$id": 1474
   },
   "模型已下载完成，点击下方「激活并启动」即可开始使用": {
@@ -14970,7 +15079,9 @@
     "ko-KR": "엔진 다운로드에 실패했습니다. 네트워크 연결을 확인한 후 다시 시도해 주세요.",
     "$files": [
       "src/stores/engine-store.ts(13303-13324)",
-      "src/stores/engine-store.ts(17244-17265)"
+      "src/stores/engine-store.ts(13362-13383)",
+      "src/stores/engine-store.ts(17244-17265)",
+      "src/stores/engine-store.ts(17303-17324)"
     ],
     "$id": 1478
   },
@@ -14986,5 +15097,1543 @@
     "ko-KR": "엔진이 시작되면 모델 다운로드와 관계없이 가장 적합한 계산 엔진 패키지를 자동으로 일치시키고 다운로드합니다. \"모델\" 및 \"엔진\" 탭에서 해당 다운로드 진행 상황을 확인할 수 있습니다.",
     "$files": ["src/components/model/model-bubble-guide.tsx(3032-3092)"],
     "$id": 1479
+  },
+  "引擎列表响应格式异常": {
+    "en-US": "Engine list response format abnormal",
+    "es-ES": "Formato de respuesta de lista de motores anormal",
+    "ar-EG": "تنسيق استجابة قائمة المحرك غير طبيعي",
+    "pt-PT": "Formato de resposta da lista de mecanismos anormal",
+    "ru-RU": "Неправильный формат ответа списка механизмов",
+    "ja-JP": "エンジンリスト応答フォーマット異常",
+    "de-DE": "Das Antwortformat der Engine-Liste ist abnormal",
+    "fr-FR": "Format de réponse de la liste des moteurs anormal",
+    "ko-KR": "엔진 목록 응답 형식이 비정상적입니다.",
+    "$files": ["src/api/client.ts(6243-6257)"],
+    "$id": 1608
+  },
+  "引擎下载已取消": {
+    "en-US": "Engine download canceled",
+    "es-ES": "Descarga del motor cancelada",
+    "ar-EG": "تم إلغاء تنزيل المحرك",
+    "pt-PT": "Download do mecanismo cancelado",
+    "ru-RU": "Загрузка движка отменена",
+    "ja-JP": "エンジンのダウンロードがキャンセルされました",
+    "de-DE": "Engine-Download abgebrochen",
+    "fr-FR": "Téléchargement du moteur annulé",
+    "ko-KR": "엔진 다운로드가 취소되었습니다.",
+    "$files": ["src/api/client.ts(8192-8203)"],
+    "$id": 1609
+  },
+  "模型列表响应格式异常": {
+    "en-US": "Model list response format exception",
+    "es-ES": "Excepción de formato de respuesta de lista de modelos",
+    "ar-EG": "استثناء تنسيق استجابة القائمة النموذجية",
+    "pt-PT": "Exceção de formato de resposta da lista de modelos",
+    "ru-RU": "Исключение формата ответа списка моделей",
+    "ja-JP": "モデルリスト応答フォーマットの例外",
+    "de-DE": "Ausnahme beim Antwortformat der Modellliste",
+    "fr-FR": "Exception concernant le format de réponse de la liste de modèles",
+    "ko-KR": "모델 목록 응답 형식 예외",
+    "$files": ["src/api/client.ts(12263-12277)", "src/api/client.ts(8506-8520)"],
+    "$id": 1610
+  },
+  "resumeModelDownload 不受支持：请通过 startModelDownload 重新发起下载": {
+    "en-US": "ResumeModelDownload is not supported: please reinitiate the download through startModelDownload",
+    "es-ES": "ResumeModelDownload no es compatible: reinicie la descarga a través de startModelDownload",
+    "ar-EG": "استئنافModelDownload غير مدعوم: يرجى إعادة بدء التنزيل من خلال startModelDownload",
+    "pt-PT": "ResumeModelDownload não é compatível: reinicie o download por meio de startModelDownload",
+    "ru-RU": "резюмеModelDownload не поддерживается: повторите загрузку через startModelDownload.",
+    "ja-JP": "resumeModelDownload はサポートされていません。startModelDownload からダウンロードを再開してください。",
+    "de-DE": "„resumeModelDownload“ wird nicht unterstützt: Bitte starten Sie den Download erneut über startModelDownload",
+    "fr-FR": "Curriculum vitaeModelDownload n'est pas pris en charge : veuillez relancer le téléchargement via startModelDownload",
+    "ko-KR": "resumeModelDownload는 지원되지 않습니다. startModelDownload를 통해 다운로드를 다시 시작하십시오.",
+    "$files": ["src/api/client.ts(10489-10547)"],
+    "$id": 1611
+  },
+  "下载已取消": {
+    "en-US": "Download canceled",
+    "es-ES": "Descarga cancelada",
+    "ar-EG": "تم إلغاء التنزيل",
+    "pt-PT": "Download cancelado",
+    "ru-RU": "Загрузка отменена",
+    "ja-JP": "ダウンロードがキャンセルされました",
+    "de-DE": "Download abgebrochen",
+    "fr-FR": "Téléchargement annulé",
+    "ko-KR": "다운로드가 취소되었습니다.",
+    "$files": ["src/api/download-task-poller.ts(1550-1559)", "src/lib/backend-i18n.ts(8027-8036)"],
+    "$id": 1612
+  },
+  "CPU (AVX 兼容)": {
+    "en-US": "CPU (AVX compatible)",
+    "es-ES": "CPU (compatible con AVX)",
+    "ar-EG": "وحدة المعالجة المركزية (متوافقة مع AVX)",
+    "pt-PT": "CPU (compatível com AVX)",
+    "ru-RU": "ЦП (совместимый с AVX)",
+    "ja-JP": "CPU（AVX互換）",
+    "de-DE": "CPU (AVX-kompatibel)",
+    "fr-FR": "Processeur (compatible AVX)",
+    "ko-KR": "CPU(AVX 호환)",
+    "$files": ["src/lib/backend-i18n.ts(637-653)"],
+    "$id": 1613
+  },
+  "CPU (SSE4.2 兜底)": {
+    "en-US": "CPU (SSE4.2 cover)",
+    "es-ES": "CPU (cubierta SSE4.2)",
+    "ar-EG": "وحدة المعالجة المركزية (غطاء SSE4.2)",
+    "pt-PT": "CPU (tampa SSE4.2)",
+    "ru-RU": "ЦП (крышка SSE4.2)",
+    "ja-JP": "CPU（SSE4.2カバー）",
+    "de-DE": "CPU (SSE4.2-Abdeckung)",
+    "fr-FR": "Processeur (couvercle SSE4.2)",
+    "ko-KR": "CPU(SSE4.2 커버)",
+    "$files": ["src/lib/backend-i18n.ts(690-709)"],
+    "$id": 1614
+  },
+  "Vulkan (GPU通用)": {
+    "en-US": "Vulkan (GPU general)",
+    "es-ES": "Vulkan (GPU general)",
+    "ar-EG": "فولكان (وحدة معالجة الرسومات العامة)",
+    "pt-PT": "Vulkan (GPU geral)",
+    "ru-RU": "Вулкан (генерал ГПУ)",
+    "ja-JP": "Vulkan (GPU全般)",
+    "de-DE": "Vulkan (GPU allgemein)",
+    "fr-FR": "Vulkan (GPU général)",
+    "ko-KR": "Vulkan(GPU 일반)",
+    "$files": ["src/lib/backend-i18n.ts(751-769)"],
+    "$id": 1615
+  },
+  "最新最佳": {
+    "en-US": "Latest and best",
+    "es-ES": "Lo último y lo mejor",
+    "ar-EG": "الأحدث والأفضل",
+    "pt-PT": "Mais recente e melhor",
+    "ru-RU": "Последние и лучшие",
+    "ja-JP": "最新かつ最高の",
+    "de-DE": "Neueste und Beste",
+    "fr-FR": "Dernier et meilleur",
+    "ko-KR": "최신 및 최고",
+    "$files": ["src/lib/backend-i18n.ts(1021-1029)"],
+    "$id": 1616
+  },
+  "最佳匹配": {
+    "en-US": "Best match",
+    "es-ES": "Mejor partido",
+    "ar-EG": "أفضل مباراة",
+    "pt-PT": "Melhor combinação",
+    "ru-RU": "лучший матч",
+    "ja-JP": "ベストマッチ",
+    "de-DE": "Beste Übereinstimmung",
+    "fr-FR": "Meilleur match",
+    "ko-KR": "가장 잘 어울리는",
+    "$files": ["src/lib/backend-i18n.ts(1061-1069)", "src/lib/backend-i18n.ts(1320-1328)"],
+    "$id": 1617
+  },
+  "正确适配": {
+    "en-US": "Correct fit",
+    "es-ES": "Ajuste correcto",
+    "ar-EG": "تناسب الصحيح",
+    "pt-PT": "Ajuste correto",
+    "ru-RU": "Правильная посадка",
+    "ja-JP": "正しいフィット感",
+    "de-DE": "Richtige Passform",
+    "fr-FR": "Ajustement correct",
+    "ko-KR": "올바른 핏",
+    "$files": ["src/lib/backend-i18n.ts(1106-1114)"],
+    "$id": 1618
+  },
+  "兼容模式": {
+    "en-US": "Compatibility mode",
+    "es-ES": "Modo de compatibilidad",
+    "ar-EG": "وضع التوافق",
+    "pt-PT": "Modo de compatibilidade",
+    "ru-RU": "Режим совместимости",
+    "ja-JP": "互換モード",
+    "de-DE": "Kompatibilitätsmodus",
+    "fr-FR": "Mode de compatibilité",
+    "ko-KR": "호환성 모드",
+    "$files": ["src/lib/backend-i18n.ts(1152-1160)", "src/lib/backend-i18n.ts(1366-1374)"],
+    "$id": 1619,
+    "$reviewed": {
+      "ar-EG": "6c7e9113",
+      "de-DE": "05b5cdfe",
+      "en-US": "d8347536",
+      "es-ES": "ab4d479b",
+      "fr-FR": "e3d4aea0",
+      "ko-KR": "203483e1",
+      "pt-PT": "9c937ba5",
+      "ru-RU": "6d61c124"
+    }
+  },
+  "保底": {
+    "en-US": "Guaranteed",
+    "es-ES": "Garantizado",
+    "ar-EG": "مضمون",
+    "pt-PT": "Garantido",
+    "ru-RU": "Гарантировано",
+    "ja-JP": "保証されています",
+    "de-DE": "Garantiert",
+    "fr-FR": "Garanti",
+    "ko-KR": "보장",
+    "$files": ["src/lib/backend-i18n.ts(1196-1202)", "src/lib/backend-i18n.ts(1410-1416)"],
+    "$id": 1620
+  },
+  "可发挥 GPU 100% 硬件性能（统一内存）": {
+    "en-US": "Unlocks 100% of GPU hardware performance (unified memory)",
+    "es-ES": "Logre un rendimiento del hardware GPU del 100 % (memoria unificada)",
+    "ar-EG": "تحقيق أداء أجهزة GPU بنسبة 100% (ذاكرة موحدة)",
+    "pt-PT": "Desbloqueia 100% do desempenho do hardware GPU (memória unificada)",
+    "ru-RU": "Достижение 100% производительности оборудования графического процессора (унифицированная память)",
+    "ja-JP": "GPU ハードウェア パフォーマンスを 100% 解放します (ユニファイド メモリ)",
+    "de-DE": "Schaltet 100 % der GPU-Hardwareleistung frei (Unified Memory)",
+    "fr-FR": "Débloque 100 % des performances matérielles du GPU (mémoire unifiée)",
+    "ko-KR": "GPU 하드웨어 성능 100% 잠금 해제(통합 메모리)",
+    "$files": ["src/lib/backend-i18n.ts(1679-1706)"],
+    "$id": 1621
+  },
+  "可发挥显卡 100% 硬件性能（需最新驱动）": {
+    "en-US": "Can exert 100% hardware performance of graphics card (requires the latest driver)",
+    "es-ES": "Puede ejercer el 100% del rendimiento del hardware de la tarjeta gráfica (requiere el controlador más reciente)",
+    "ar-EG": "يمكن أن يحقق أداء الأجهزة بنسبة 100% لبطاقة الرسومات (يتطلب أحدث برنامج تشغيل)",
+    "pt-PT": "Pode exercer 100% de desempenho de hardware da placa gráfica (requer o driver mais recente)",
+    "ru-RU": "Может обеспечить 100% аппаратную производительность видеокарты (требуется последняя версия драйвера)",
+    "ja-JP": "グラフィックスカードのハードウェア性能を100％発揮可能（最新ドライバーが必要）",
+    "de-DE": "Kann 100 % Hardwareleistung der Grafikkarte nutzen (erfordert den neuesten Treiber)",
+    "fr-FR": "Peut exercer 100 % des performances matérielles de la carte graphique (nécessite le dernier pilote)",
+    "ko-KR": "그래픽 카드의 하드웨어 성능을 100% 발휘할 수 있습니다. (최신 드라이버 필요)",
+    "$files": ["src/lib/backend-i18n.ts(1744-1770)"],
+    "$id": 1622
+  },
+  "可发挥显卡 95% 硬件性能": {
+    "en-US": "Can take advantage of 95% of the hardware performance of the graphics card",
+    "es-ES": "Puede aprovechar el 95% del rendimiento del hardware de la tarjeta gráfica",
+    "ar-EG": "يمكن الاستفادة من 95% من أداء أجهزة بطاقة الرسومات",
+    "pt-PT": "Pode aproveitar 95% do desempenho do hardware da placa gráfica",
+    "ru-RU": "Может использовать 95% аппаратной производительности видеокарты.",
+    "ja-JP": "グラフィックス カードのハードウェア パフォーマンスの 95% を活用できます。",
+    "de-DE": "Kann 95 % der Hardwareleistung der Grafikkarte nutzen",
+    "fr-FR": "Peut profiter de 95% des performances matérielles de la carte graphique",
+    "ko-KR": "그래픽 카드의 하드웨어 성능을 95% 활용할 수 있습니다.",
+    "$files": ["src/lib/backend-i18n.ts(1807-1825)"],
+    "$id": 1623
+  },
+  "硬件兼容性较好，可发挥显卡 70% 硬件性能": {
+    "en-US": "Good hardware compatibility, 70% of the hardware performance of the graphics card can be exerted",
+    "es-ES": "Buena compatibilidad de hardware, se puede ejercer el 70% del rendimiento del hardware de la tarjeta gráfica.",
+    "ar-EG": "توافق جيد مع الأجهزة، حيث يمكن الاستفادة من 70% من أداء الأجهزة الخاصة ببطاقة الرسومات",
+    "pt-PT": "Boa compatibilidade de hardware, 70% do desempenho de hardware da placa gráfica pode ser exercido",
+    "ru-RU": "Хорошая аппаратная совместимость, можно использовать 70% аппаратной производительности видеокарты.",
+    "ja-JP": "ハードウェア互換性が高く、グラフィックスカードのハードウェア性能を70％発揮可能",
+    "de-DE": "Gute Hardwarekompatibilität, 70 % der Hardwareleistung der Grafikkarte können genutzt werden",
+    "fr-FR": "Bonne compatibilité matérielle, 70% des performances matérielles de la carte graphique peuvent être exercées",
+    "ko-KR": "하드웨어 호환성이 좋아 그래픽카드 하드웨어 성능의 70% 발휘 가능",
+    "$files": ["src/lib/backend-i18n.ts(1862-1888)"],
+    "$id": 1624
+  },
+  "可发挥显卡 100% 硬件性能": {
+    "en-US": "Get 100% of the hardware performance of your graphics card",
+    "es-ES": "Consigue el 100% del rendimiento hardware de tu tarjeta gráfica",
+    "ar-EG": "احصل على 100% من أداء الأجهزة لبطاقة الرسومات الخاصة بك",
+    "pt-PT": "Obtenha 100% do desempenho de hardware da sua placa gráfica",
+    "ru-RU": "Получите 100 % производительность оборудования вашей видеокарты",
+    "ja-JP": "グラフィックス カードのハードウェア パフォーマンスを 100% 活用します",
+    "de-DE": "Holen Sie sich 100 % der Hardwareleistung Ihrer Grafikkarte",
+    "fr-FR": "Obtenez 100% des performances matérielles de votre carte graphique",
+    "ko-KR": "그래픽 카드의 하드웨어 성능을 100% 활용하세요",
+    "$files": ["src/lib/backend-i18n.ts(1923-1942)"],
+    "$id": 1625
+  },
+  "可发挥显卡 80% 硬件性能": {
+    "en-US": "Can take advantage of 80% of the hardware performance of the graphics card",
+    "es-ES": "Puede aprovechar el 80% del rendimiento del hardware de la tarjeta gráfica",
+    "ar-EG": "يمكن الاستفادة من 80% من أداء أجهزة بطاقة الرسومات",
+    "pt-PT": "Pode aproveitar 80% do desempenho do hardware da placa gráfica",
+    "ru-RU": "Может использовать 80% аппаратной производительности видеокарты.",
+    "ja-JP": "グラフィックス カードのハードウェア パフォーマンスの 80% を活用できます。",
+    "de-DE": "Kann 80 % der Hardwareleistung der Grafikkarte nutzen",
+    "fr-FR": "Peut profiter de 80% des performances matérielles de la carte graphique",
+    "ko-KR": "그래픽 카드 하드웨어 성능의 80% 활용 가능",
+    "$files": ["src/lib/backend-i18n.ts(1977-1995)"],
+    "$id": 1626
+  },
+  "无显卡方案，纯 CPU 保底（AVX2 深度优化）": {
+    "en-US": "No graphics card solution, pure CPU guarantee (AVX2 in-depth optimization)",
+    "es-ES": "Sin solución de tarjeta gráfica, garantía pura de CPU (optimización en profundidad AVX2)",
+    "ar-EG": "لا يوجد حل لبطاقة الرسومات، ضمان وحدة المعالجة المركزية (CPU) خالص (تحسين AVX2 المتعمق)",
+    "pt-PT": "Nenhuma solução de placa gráfica, garantia pura de CPU (otimização profunda do AVX2)",
+    "ru-RU": "Нет решения для видеокарты, гарантия чистого процессора (глубокая оптимизация AVX2)",
+    "ja-JP": "グラフィックス カード ソリューションなし、純粋な CPU 保証 (AVX2 の詳細な最適化)",
+    "de-DE": "Keine Grafikkartenlösung, reine CPU-Garantie (AVX2 tiefgreifende Optimierung)",
+    "fr-FR": "Pas de solution de carte graphique, garantie CPU pure (optimisation en profondeur AVX2)",
+    "ko-KR": "그래픽 카드 솔루션 없음, 순수 CPU 보장(AVX2 심층 최적화)",
+    "$files": ["src/lib/backend-i18n.ts(2031-2060)"],
+    "$id": 1627
+  },
+  "无显卡方案，纯 CPU 保底（AVX 兼容模式）": {
+    "en-US": "No graphics card solution, pure CPU guarantee (AVX compatible mode)",
+    "es-ES": "Sin solución de tarjeta gráfica, garantía pura de CPU (modo compatible con AVX)",
+    "ar-EG": "لا يوجد حل لبطاقة الرسومات، ضمان وحدة المعالجة المركزية (CPU) خالص (وضع متوافق مع AVX)",
+    "pt-PT": "Nenhuma solução de placa gráfica, garantia pura de CPU (modo compatível com AVX)",
+    "ru-RU": "Нет решения для видеокарты, гарантия только на процессор (режим совместимости с AVX)",
+    "ja-JP": "グラフィックス カード ソリューションなし、純粋な CPU 保証 (AVX 互換モード)",
+    "de-DE": "Keine Grafikkartenlösung, reine CPU-Garantie (AVX-kompatibler Modus)",
+    "fr-FR": "Pas de solution de carte graphique, garantie CPU pure (mode compatible AVX)",
+    "ko-KR": "그래픽 카드 솔루션 없음, 순수 CPU 보장(AVX 호환 모드)",
+    "$files": ["src/lib/backend-i18n.ts(2095-2123)"],
+    "$id": 1628
+  },
+  "无显卡方案，纯 CPU 保底（SSE4.2 极简兜底）": {
+    "en-US": "No graphics card solution, pure CPU guarantee (SSE4.2 minimalist guarantee)",
+    "es-ES": "Sin solución de tarjeta gráfica, garantía pura de CPU (garantía minimalista SSE4.2)",
+    "ar-EG": "لا يوجد حل لبطاقة الرسومات، مع ضمان وحدة المعالجة المركزية (CPU) (ضمان الحد الأدنى SSE4.2)",
+    "pt-PT": "Nenhuma solução de placa gráfica, garantia pura de CPU (garantia minimalista SSE4.2)",
+    "ru-RU": "Никакого решения для видеокарты, чистая гарантия ЦП (минималистская гарантия SSE4.2)",
+    "ja-JP": "グラフィックス カード ソリューションなし、純粋な CPU 保証 (SSE4.2 ミニマリスト保証)",
+    "de-DE": "Keine Grafikkartenlösung, reine CPU-Garantie (SSE4.2-Minimalgarantie)",
+    "fr-FR": "Pas de solution de carte graphique, garantie CPU pure (garantie minimaliste SSE4.2)",
+    "ko-KR": "그래픽 카드 솔루션 없음, 순수 CPU 보장(SSE4.2 최소 보장)",
+    "$files": ["src/lib/backend-i18n.ts(2160-2191)"],
+    "$id": 1629
+  },
+  "无显卡方案，纯 CPU 保底": {
+    "en-US": "No graphics card solution, pure CPU guarantee",
+    "es-ES": "Sin solución de tarjeta gráfica, garantía pura de CPU",
+    "ar-EG": "لا يوجد حل لبطاقة الرسومات، ضمان وحدة المعالجة المركزية النقي",
+    "pt-PT": "Nenhuma solução de placa gráfica, pura garantia de CPU",
+    "ru-RU": "Никакого решения для видеокарты, гарантия чистого процессора",
+    "ja-JP": "グラフィックス カード ソリューションは不要、純粋な CPU 保証",
+    "de-DE": "Keine Grafikkartenlösung, reine CPU-Garantie",
+    "fr-FR": "Pas de solution de carte graphique, garantie CPU pure",
+    "ko-KR": "그래픽 카드 솔루션 없음, 순수 CPU 보장",
+    "$files": ["src/lib/backend-i18n.ts(2231-2249)"],
+    "$id": 1630
+  },
+  "GitHub 官方": {
+    "en-US": "GitHub official",
+    "es-ES": "Oficial de GitHub",
+    "ar-EG": "مسؤول جيثب",
+    "pt-PT": "Oficial do GitHub",
+    "ru-RU": "Официальный сайт GitHub",
+    "ja-JP": "GitHub公式",
+    "de-DE": "GitHub-Beamter",
+    "fr-FR": "Officiel GitHub",
+    "ko-KR": "GitHub 공식",
+    "$files": ["src/lib/backend-i18n.ts(2511-2524)"],
+    "$id": 1631
+  },
+  "GitHub 官方 (连接中...)": {
+    "en-US": "GitHub Official (Connecting...)",
+    "es-ES": "Oficial de GitHub (Conectando...)",
+    "ar-EG": "مسؤول جيثب (جارٍ الاتصال...)",
+    "pt-PT": "Oficial do GitHub (Conectando...)",
+    "ru-RU": "Официальный GitHub (подключение...)",
+    "ja-JP": "GitHub 公式 (接続中...)",
+    "de-DE": "GitHub Official (Verbinden...)",
+    "fr-FR": "GitHub officiel (Connexion...)",
+    "ko-KR": "GitHub 공식(연결 중...)",
+    "$files": ["src/lib/backend-i18n.ts(2578-2600)"],
+    "$id": 1632
+  },
+  "GitHub 专属兼容发布": {
+    "en-US": "GitHub exclusive compatible releases",
+    "es-ES": "Lanzamientos compatibles exclusivos de GitHub",
+    "ar-EG": "إصدارات GitHub الحصرية المتوافقة",
+    "pt-PT": "Versões compatíveis exclusivas do GitHub",
+    "ru-RU": "Эксклюзивные совместимые выпуски GitHub",
+    "ja-JP": "GitHub 限定互換リリース",
+    "de-DE": "Exklusive kompatible GitHub-Versionen",
+    "fr-FR": "Versions compatibles exclusives avec GitHub",
+    "ko-KR": "GitHub 독점 호환 릴리스",
+    "$files": ["src/lib/backend-i18n.ts(2641-2658)"],
+    "$id": 1633
+  },
+  "GitHub 专属兼容发布 (连接中)": {
+    "en-US": "GitHub exclusive compatible release (connecting)",
+    "es-ES": "Versión compatible exclusiva de GitHub (conexión)",
+    "ar-EG": "إصدار متوافق حصريًا مع GitHub (متصل)",
+    "pt-PT": "Versão compatível exclusiva do GitHub (conectando)",
+    "ru-RU": "Эксклюзивная совместимая версия GitHub (подключается)",
+    "ja-JP": "GitHub専用互換リリース（接続中）",
+    "de-DE": "Exklusive kompatible GitHub-Version (verbindend)",
+    "fr-FR": "Version compatible exclusive GitHub (connexion)",
+    "ko-KR": "GitHub 독점 호환 릴리스(연결 중)",
+    "$files": ["src/lib/backend-i18n.ts(2710-2733)"],
+    "$id": 1634
+  },
+  "国内高速镜像 (EdgeOne R2)": {
+    "en-US": "Domestic high-speed mirroring (EdgeOne R2)",
+    "es-ES": "Duplicación doméstica de alta velocidad (EdgeOne R2)",
+    "ar-EG": "النسخ المتطابق المحلي عالي السرعة (EdgeOne R2)",
+    "pt-PT": "Espelhamento doméstico de alta velocidade (EdgeOne R2)",
+    "ru-RU": "Домашнее высокоскоростное зеркалирование (EdgeOne R2)",
+    "ja-JP": "国内高速ミラーリング（EdgeOne R2）",
+    "de-DE": "Inländische Hochgeschwindigkeitsspiegelung (EdgeOne R2)",
+    "fr-FR": "Mise en miroir domestique à grande vitesse (EdgeOne R2)",
+    "ko-KR": "국내 고속 미러링(EdgeOne R2)",
+    "$files": ["src/lib/backend-i18n.ts(2773-2796)"],
+    "$id": 1635
+  },
+  "国内高速镜像 (EdgeOne R2) (连接中)": {
+    "en-US": "Domestic high-speed mirroring (EdgeOne R2) (Connecting)",
+    "es-ES": "Duplicación doméstica de alta velocidad (EdgeOne R2) (Conectando)",
+    "ar-EG": "النسخ المتطابق المحلي عالي السرعة (EdgeOne R2) (متصل)",
+    "pt-PT": "Espelhamento doméstico de alta velocidade (EdgeOne R2) (Conectando)",
+    "ru-RU": "Домашнее высокоскоростное зеркалирование (EdgeOne R2) (Подключение)",
+    "ja-JP": "国内高速ミラーリング（EdgeOne R2）（接続中）",
+    "de-DE": "Inländische Hochgeschwindigkeitsspiegelung (EdgeOne R2) (Verbinden)",
+    "fr-FR": "Mise en miroir domestique à grande vitesse (EdgeOne R2) (Connexion)",
+    "ko-KR": "국내 고속 미러링(EdgeOne R2)(연결중)",
+    "$files": ["src/lib/backend-i18n.ts(2847-2876)"],
+    "$id": 1636
+  },
+  "正在解压主引擎组件...": {
+    "en-US": "Unpacking main engine components...",
+    "es-ES": "Desembalaje de componentes principales del motor...",
+    "ar-EG": "تفريغ مكونات المحرك الرئيسية...",
+    "pt-PT": "Desempacotando os principais componentes do motor...",
+    "ru-RU": "Распаковка основных компонентов двигателя...",
+    "ja-JP": "エンジンの主要コンポーネントを開梱中...",
+    "de-DE": "Hauptkomponenten des Motors auspacken...",
+    "fr-FR": "Déballage des principaux composants du moteur...",
+    "ko-KR": "주요 엔진 부품 포장 풀기...",
+    "$files": ["src/lib/backend-i18n.ts(3201-3217)"],
+    "$id": 1637
+  },
+  "正在下载 CUDA 运行时组件 (cudart)...": {
+    "en-US": "Downloading CUDA runtime component (cudart)...",
+    "es-ES": "Descargando el componente de tiempo de ejecución CUDA (cudart)...",
+    "ar-EG": "جارٍ تنزيل مكون وقت تشغيل CUDA (cudart)...",
+    "pt-PT": "Baixando o componente de tempo de execução CUDA (cudart)...",
+    "ru-RU": "Загрузка компонента среды выполнения CUDA (cudart)...",
+    "ja-JP": "CUDA ランタイム コンポーネント (cudart) をダウンロードしています...",
+    "de-DE": "CUDA-Laufzeitkomponente (cudart) wird heruntergeladen...",
+    "fr-FR": "Téléchargement du composant d'exécution CUDA (cudart)...",
+    "ko-KR": "CUDA 런타임 구성요소(cudart) 다운로드 중...",
+    "$files": ["src/lib/backend-i18n.ts(3263-3294)"],
+    "$id": 1638
+  },
+  "正在解压 CUDA 运行时组件...": {
+    "en-US": "Unpacking CUDA runtime components...",
+    "es-ES": "Descomprimiendo los componentes del tiempo de ejecución de CUDA...",
+    "ar-EG": "يتم الآن تفريغ مكونات وقت تشغيل CUDA...",
+    "pt-PT": "Descompactando componentes de tempo de execução CUDA...",
+    "ru-RU": "Распаковка компонентов среды выполнения CUDA...",
+    "ja-JP": "CUDA ランタイム コンポーネントを解凍しています...",
+    "de-DE": "CUDA-Laufzeitkomponenten werden entpackt...",
+    "fr-FR": "Déballage des composants d'exécution CUDA...",
+    "ko-KR": "CUDA 런타임 구성요소 압축 해제 중...",
+    "$files": ["src/lib/backend-i18n.ts(3339-3361)"],
+    "$id": 1639
+  },
+  "NVIDIA 显卡驱动版本过低，已自动降级至 {to} 引擎运行。建议前往官网更新驱动以启用最高性能 {from} 加速。": {
+    "en-US": "The NVIDIA graphics card driver version is too old and has been automatically downgraded to {to} engine operation. It is recommended to go to the official website to update the driver to enable the highest performance {from} acceleration.",
+    "es-ES": "La versión del controlador de la tarjeta gráfica NVIDIA es demasiado antigua y se ha degradado automáticamente al funcionamiento del motor {to}. Se recomienda ir al sitio web oficial para actualizar el controlador y permitir la aceleración {from} de mayor rendimiento.",
+    "ar-EG": "إصدار برنامج تشغيل بطاقة الرسومات NVIDIA قديم جدًا وقد تم تخفيضه تلقائيًا إلى تشغيل المحرك {to}. يوصى بالانتقال إلى الموقع الرسمي لتحديث برنامج التشغيل لتمكين تسريع {from} بأعلى أداء.",
+    "pt-PT": "A versão do driver da placa gráfica NVIDIA é muito antiga e foi automaticamente rebaixada para operação do mecanismo {to}. É recomendável acessar o site oficial para atualizar o driver e ativar a aceleração {from} de maior desempenho.",
+    "ru-RU": "Версия драйвера видеокарты NVIDIA слишком старая, и ее версия была автоматически понижена до уровня {to}. Рекомендуется зайти на официальный сайт и обновить драйвер, чтобы обеспечить максимальную производительность {from} ускорения.",
+    "ja-JP": "NVIDIA グラフィック カード ドライバのバージョンが古すぎるため、{to} エンジン動作に自動的にダウングレードされました。最高のパフォーマンスの {from} アクセラレーションを可能にするために、公式ウェブサイトにアクセスしてドライバーを更新することをお勧めします。",
+    "de-DE": "Die Version des NVIDIA-Grafikkartentreibers ist zu alt und wurde automatisch auf den {to}-Engine-Betrieb heruntergestuft. Es wird empfohlen, die offizielle Website aufzurufen, um den Treiber zu aktualisieren und die höchste Leistungsbeschleunigung zu ermöglichen.",
+    "fr-FR": "La version du pilote de la carte graphique NVIDIA est trop ancienne et a été automatiquement rétrogradée vers le fonctionnement du moteur {to}. Il est recommandé d'aller sur le site officiel pour mettre à jour le pilote afin d'activer l'accélération {from} la plus performante.",
+    "ko-KR": "NVIDIA 그래픽 카드 드라이버 버전이 너무 오래되어 {to} 엔진 작동으로 자동으로 다운그레이드되었습니다. 최고 성능의 {from} 가속을 활성화하려면 공식 웹사이트로 이동하여 드라이버를 업데이트하는 것이 좋습니다.",
+    "$files": ["src/lib/backend-i18n.ts(10737-10811)", "src/lib/backend-i18n.ts(3714-3792)"],
+    "$id": 1640
+  },
+  "显存不足（OOM），已自动从 {from} 降级至 {to} 引擎运行。如需更高性能，请减少其他 GPU 占用进程。": {
+    "en-US": "Out of video memory (OOM), automatically downgraded from {from} to {to} engine running. For higher performance, reduce other GPU-intensive processes.",
+    "es-ES": "Sin memoria de video (OOM), bajada automáticamente de {from} a {to} motor en ejecución. Para obtener un mayor rendimiento, reduzca otros procesos intensivos en GPU.",
+    "ar-EG": "نفدت ذاكرة الفيديو (OOM)، وتم خفض مستوى تشغيل المحرك تلقائيًا من {from} إلى {to}. للحصول على أداء أعلى، قم بتقليل العمليات الأخرى التي تتطلب استخدامًا مكثفًا لوحدة معالجة الرسومات.",
+    "pt-PT": "Sem memória de vídeo (OOM), downgrade automático de {from} para motor {to} em execução. Para maior desempenho, reduza outros processos que usam muita GPU.",
+    "ru-RU": "Недостаточно видеопамяти (OOM), автоматически понижение видеопамяти с {from} до {to} при работающем двигателе. Для повышения производительности сократите другие процессы, интенсивно использующие графический процессор.",
+    "ja-JP": "ビデオ メモリ（OOM）が不足しているため、実行中のエンジンが {from} から {to} に自動的にダウングレードされました。パフォーマンスを向上させるには、GPU を大量に使用する他のプロセスを減らします。",
+    "de-DE": "Nicht genügend Videospeicher (OOM), automatisches Downgrade von {from} auf {to}, Engine läuft. Reduzieren Sie für eine höhere Leistung andere GPU-intensive Prozesse.",
+    "fr-FR": "Mémoire vidéo insuffisante (MOO), automatiquement rétrogradée de {from} à {to} moteur en marche. Pour des performances supérieures, réduisez les autres processus gourmands en GPU.",
+    "ko-KR": "비디오 메모리 부족(OOM), {from}에서 실행 중인 {to} 엔진으로 자동 다운그레이드되었습니다. 성능을 높이려면 GPU를 많이 사용하는 다른 프로세스를 줄이세요.",
+    "$files": ["src/lib/backend-i18n.ts(10921-10992)", "src/lib/backend-i18n.ts(3917-3979)"],
+    "$id": 1641
+  },
+  "缺少 {from} 必要的运行库（DLL/SO），已自动降级至 {to} 引擎。请重新安装对应引擎包。": {
+    "en-US": "The necessary runtime library (DLL/SO) for {from} is missing and has been automatically downgraded to the {to} engine. Please reinstall the corresponding engine package.",
+    "es-ES": "Falta la biblioteca de tiempo de ejecución necesaria (DLL/SO) para {from} y se ha degradado automáticamente al motor {to}. Vuelva a instalar el paquete del motor correspondiente.",
+    "ar-EG": "مكتبة وقت التشغيل الضرورية (DLL/SO) لـ {from} مفقودة وتم إرجاعها تلقائيًا إلى المحرك {to}. الرجاء إعادة تثبيت حزمة المحرك المقابلة.",
+    "pt-PT": "A biblioteca de tempo de execução (DLL/SO) necessária para {from} está faltando e o downgrade foi feito automaticamente para o mecanismo {to}. Reinstale o pacote de mecanismo correspondente.",
+    "ru-RU": "Необходимая библиотека времени выполнения (DLL/SO) для {from} отсутствует, и ее версия была автоматически понижена до уровня {to}. Пожалуйста, переустановите соответствующий пакет двигателя.",
+    "ja-JP": "{from} に必要なランタイム ライブラリ（DLL/SO）が見つからないため、自動的に {to} エンジンにダウングレードされました。対応するエンジン パッケージを再インストールしてください。",
+    "de-DE": "Die erforderliche Laufzeitbibliothek (DLL/SO) für {from} fehlt und wurde automatisch auf die {to}-Engine heruntergestuft. Bitte installieren Sie das entsprechende Engine-Paket neu.",
+    "fr-FR": "La bibliothèque d'exécution nécessaire (DLL/SO) pour {from} est manquante et a été automatiquement rétrogradée vers le moteur {to}. Veuillez réinstaller le package moteur correspondant.",
+    "ko-KR": "{from}에 필요한 런타임 라이브러리(DLL/SO)가 누락되어 자동으로 {to} 엔진으로 다운그레이드되었습니다. 해당 엔진 패키지를 다시 설치하십시오.",
+    "$files": ["src/lib/backend-i18n.ts(11106-11161)", "src/lib/backend-i18n.ts(4054-4109)"],
+    "$id": 1642
+  },
+  "当前 CPU 缺少该引擎所需的高级指令集（如 AVX2），已自动从 {from} 降级至兼容性更好的 {to} 引擎运行。": {
+    "en-US": "The current CPU lacks the high-level instruction set required by this engine (such as AVX2) and has been automatically downgraded from {from} to run on the more compatible {to} engine.",
+    "es-ES": "La CPU actual carece del conjunto de instrucciones de alto nivel que requiere este motor (como AVX2) y se ha degradado automáticamente de {from} para ejecutarse en el motor {to} más compatible.",
+    "ar-EG": "تفتقر وحدة المعالجة المركزية الحالية إلى مجموعة التعليمات عالية المستوى التي يتطلبها هذا المحرك (مثل AVX2) وتم إرجاعها تلقائيًا إلى إصدار سابق من {from} لتعمل على محرك {to} الأكثر توافقًا.",
+    "pt-PT": "A CPU atual não possui o conjunto de instruções de alto nível exigido por esse mecanismo (como AVX2) e foi automaticamente rebaixado do {from} para ser executado no mecanismo {to} mais compatível.",
+    "ru-RU": "В текущем процессоре отсутствует набор инструкций высокого уровня, необходимый для этого механизма (например, AVX2), и его версия была автоматически понижена с {from} для работы на более совместимом механизме {to}.",
+    "ja-JP": "現在の CPU には、このエンジン（AVX2 など）に必要な高レベルの命令セットが欠けており、より互換性の高い {from} エンジンで実行するために、{to} から自動的にダウングレードされています。",
+    "de-DE": "Der aktuellen CPU fehlt der für diese Engine erforderliche High-Level-Befehlssatz (z. B. AVX2) und sie wurde automatisch von {from} heruntergestuft, um auf der kompatibleren {to}-Engine ausgeführt zu werden.",
+    "fr-FR": "Le processeur actuel ne dispose pas du jeu d'instructions de haut niveau requis par ce moteur (tel que AVX2) et a été automatiquement rétrogradé de {from} pour fonctionner sur le moteur {to} plus compatible.",
+    "ko-KR": "현재 CPU에는 이 엔진(예: AVX2)에 필요한 상위 수준 명령 세트가 부족하며 더 호환되는 {from} 엔진에서 실행되도록 {to}에서 자동으로 다운그레이드되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(11286-11360)", "src/lib/backend-i18n.ts(4192-4257)"],
+    "$id": 1643
+  },
+  "引擎启动异常，已自动从 {from} 降级至 {to} 引擎运行。": {
+    "en-US": "The engine started abnormally and has been automatically downgraded from {from} to {to} engine running.",
+    "es-ES": "El motor arrancó de manera anormal y se redujo automáticamente de {from} a {to} motor en funcionamiento.",
+    "ar-EG": "بدأ تشغيل المحرك بشكل غير طبيعي وتم تخفيض مستوى تشغيل المحرك تلقائيًا من {from} إلى {to}.",
+    "pt-PT": "O mecanismo iniciou de forma anormal e foi automaticamente rebaixado de {from} para {to} motor em funcionamento.",
+    "ru-RU": "Двигатель запустился ненормально, и его режим был автоматически понижен с {from} до {to} работающего двигателя.",
+    "ja-JP": "エンジンが異常に起動したため、{from} エンジンから実行中の {to} エンジンに自動的にダウングレードされました。",
+    "de-DE": "Der Motor startete nicht normal und wurde automatisch von {from} auf {to} Motorbetrieb herabgestuft.",
+    "fr-FR": "Le moteur a démarré anormalement et a été automatiquement rétrogradé de {from} à {to} moteur en marche.",
+    "ko-KR": "엔진이 비정상적으로 시작되었으며 {from}에서 실행 중인 {to} 엔진으로 자동으로 다운그레이드되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(11470-11507)", "src/lib/backend-i18n.ts(4335-4372)"],
+    "$id": 1644
+  },
+  "未找到计算后端 {backend} 对应的已安装引擎，请先下载安装": {
+    "en-US": "The installed engine corresponding to the computing backend {backend} was not found. Please download and install it first.",
+    "es-ES": "No se encontró el motor instalado correspondiente al backend informático {backend}. Descárguelo e instálelo primero.",
+    "ar-EG": "لم يتم العثور على المحرك المثبت المتوافق مع الواجهة الخلفية للحوسبة {backend}. يرجى تنزيله وتثبيته أولاً.",
+    "pt-PT": "O mecanismo instalado correspondente ao back-end de computação {backend} não foi encontrado. Faça o download e instale-o primeiro.",
+    "ru-RU": "Установленный механизм, соответствующий вычислительному серверу {backend}, не найден. Пожалуйста, сначала загрузите и установите его.",
+    "ja-JP": "コンピューティング バックエンド {backend} に対応するインストール済みエンジンが見つかりませんでした。まずダウンロードしてインストールしてください。",
+    "de-DE": "Die installierte Engine, die dem Computer-Backend {backend} entspricht, wurde nicht gefunden. Bitte laden Sie es zuerst herunter und installieren Sie es.",
+    "fr-FR": "Le moteur installé correspondant au backend informatique {backend} n'a pas été trouvé. Veuillez d'abord le télécharger et l'installer.",
+    "ko-KR": "컴퓨팅 백엔드 {backend}에 해당하는 설치된 엔진을 찾을 수 없습니다. 먼저 다운로드하여 설치해 주세요.",
+    "$files": ["src/lib/backend-i18n.ts(6011-6048)"],
+    "$id": 1645
+  },
+  "切换引擎后启动服务失败: {detail}": {
+    "en-US": "Failed to start service after switching engines: {detail}",
+    "es-ES": "No se pudo iniciar el servicio después de cambiar de motor: {detail}",
+    "ar-EG": "فشل بدء الخدمة بعد تبديل المحركات: {detail}",
+    "pt-PT": "Falha ao iniciar o serviço após trocar de mecanismo: {detail}",
+    "ru-RU": "Не удалось запустить службу после переключения механизмов: {detail}",
+    "ja-JP": "エンジンを切り替えた後にサービスを開始できませんでした: {detail}",
+    "de-DE": "Der Dienst konnte nach dem Engine-Wechsel nicht gestartet werden: {detail}",
+    "fr-FR": "Échec du démarrage du service après le changement de moteur : {detail}",
+    "ko-KR": "엔진 전환 후 서비스 시작 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(6151-6176)"],
+    "$id": 1646
+  },
+  "已成功切换并重启至 {backend} 引擎": {
+    "en-US": "Successfully switched and restarted to {backend} engine",
+    "es-ES": "Se cambió y reinició exitosamente en el motor {backend}",
+    "ar-EG": "تم التبديل وإعادة التشغيل بنجاح إلى المحرك {backend}.",
+    "pt-PT": "Alterado e reiniciado com sucesso no mecanismo {backend}",
+    "ru-RU": "Успешно переключено и перезапущено на {backend} движке",
+    "ja-JP": "{backend} エンジンに正常に切り替えて再起動しました",
+    "de-DE": "Erfolgreicher Wechsel und Neustart zur {backend}-Engine",
+    "fr-FR": "Basculement et redémarrage réussis vers le moteur {backend}",
+    "ko-KR": "성공적으로 전환하고 {backend} 엔진으로 다시 시작했습니다.",
+    "$files": ["src/lib/backend-i18n.ts(6262-6288)"],
+    "$id": 1647
+  },
+  "首选引擎已切换为 {backend}，启动服务后生效": {
+    "en-US": "The preferred engine has been switched to {backend}, which will take effect after starting the service",
+    "es-ES": "El motor preferido se ha cambiado a {backend}, lo que entrará en vigor después de iniciar el servicio.",
+    "ar-EG": "تم تحويل المحرك المفضل إلى {backend}، والذي سيصبح ساري المفعول بعد بدء الخدمة",
+    "pt-PT": "O mecanismo preferencial foi alterado para {backend}, que entrará em vigor após iniciar o serviço",
+    "ru-RU": "Предпочтительный механизм изменен на {backend}, что вступит в силу после запуска службы.",
+    "ja-JP": "優先エンジンが {backend} に切り替えられました。これはサービスの開始後に有効になります。",
+    "de-DE": "Die bevorzugte Engine wurde auf {backend} umgestellt, was nach dem Starten des Dienstes wirksam wird",
+    "fr-FR": "Le moteur préféré a été basculé sur {backend}, ce qui prendra effet après le démarrage du service",
+    "ko-KR": "기본 엔진이 {backend}로 전환되었으며, 이는 서비스 시작 후에 적용됩니다.",
+    "$files": ["src/lib/backend-i18n.ts(6374-6404)"],
+    "$id": 1648
+  },
+  "无法删除当前正在激活运行的引擎，请先切换至其他引擎": {
+    "en-US": "The currently active engine cannot be deleted. Please switch to another engine first.",
+    "es-ES": "El motor actualmente activo no se puede eliminar. Primero cambie a otro motor.",
+    "ar-EG": "لا يمكن حذف المحرك النشط حاليًا. يرجى التبديل إلى محرك آخر أولاً.",
+    "pt-PT": "O mecanismo atualmente ativo não pode ser excluído. Por favor, mude para outro motor primeiro.",
+    "ru-RU": "Текущий активный движок не может быть удален. Пожалуйста, сначала переключитесь на другой двигатель.",
+    "ja-JP": "現在アクティブなエンジンは削除できません。まず別のエンジンに切り替えてください。",
+    "de-DE": "Die aktuell aktive Engine kann nicht gelöscht werden. Bitte wechseln Sie zunächst zu einem anderen Motor.",
+    "fr-FR": "Le moteur actuellement actif ne peut pas être supprimé. Veuillez d'abord passer à un autre moteur.",
+    "ko-KR": "현재 활성 엔진은 삭제할 수 없습니다. 먼저 다른 엔진으로 전환해 주세요.",
+    "$files": ["src/lib/backend-i18n.ts(6497-6526)"],
+    "$id": 1649
+  },
+  "未找到计算后端 {backend} 对应的已安装引擎目录": {
+    "en-US": "The installed engine directory corresponding to the calculation backend {backend} was not found",
+    "es-ES": "No se encontró el directorio del motor instalado correspondiente al backend de cálculo {backend}",
+    "ar-EG": "لم يتم العثور على دليل المحرك المثبت المطابق للواجهة الخلفية للحساب {backend}.",
+    "pt-PT": "O diretório do mecanismo instalado correspondente ao back-end de cálculo {backend} não foi encontrado",
+    "ru-RU": "Каталог установленного механизма, соответствующий серверу вычислений {backend}, не найден.",
+    "ja-JP": "計算バックエンド {backend} に対応するインストールされたエンジン ディレクトリが見つかりませんでした",
+    "de-DE": "Das installierte Engine-Verzeichnis, das dem Berechnungs-Backend {backend} entspricht, wurde nicht gefunden",
+    "fr-FR": "Le répertoire du moteur installé correspondant au backend de calcul {backend} n'a pas été trouvé",
+    "ko-KR": "계산 백엔드 {backend}에 해당하는 설치된 엔진 디렉터리를 찾을 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(6586-6618)"],
+    "$id": 1650
+  },
+  "目标引擎目录不存在": {
+    "en-US": "Target engine directory does not exist",
+    "es-ES": "El directorio del motor de destino no existe",
+    "ar-EG": "دليل المحرك الهدف غير موجود",
+    "pt-PT": "O diretório do mecanismo de destino não existe",
+    "ru-RU": "Целевой каталог движка не существует",
+    "ja-JP": "ターゲット エンジン ディレクトリが存在しません",
+    "de-DE": "Ziel-Engine-Verzeichnis existiert nicht",
+    "fr-FR": "Le répertoire du moteur cible n'existe pas",
+    "ko-KR": "대상 엔진 디렉터리가 존재하지 않습니다.",
+    "$files": ["src/lib/backend-i18n.ts(6702-6715)"],
+    "$id": 1651
+  },
+  "拒绝删除非 llama 引擎目录": {
+    "en-US": "Refuse to delete non-llama engine directories",
+    "es-ES": "Negarse a eliminar directorios que no sean del motor Llama",
+    "ar-EG": "رفض حذف أدلة المحرك غير اللاما",
+    "pt-PT": "Recuse-se a excluir diretórios de mecanismos que não sejam de lhama",
+    "ru-RU": "Отказаться от удаления каталогов, не принадлежащих движку llama.",
+    "ja-JP": "Lama エンジン以外のディレクトリの削除を拒否する",
+    "de-DE": "Verweigern Sie das Löschen von Nicht-Lama-Engine-Verzeichnissen",
+    "fr-FR": "Refuser de supprimer les répertoires de moteurs non-lama",
+    "ko-KR": "라마가 아닌 엔진 디렉터리 삭제 거부",
+    "$files": ["src/lib/backend-i18n.ts(6776-6796)"],
+    "$id": 1652
+  },
+  "删除引擎目录失败: {detail}": {
+    "en-US": "Failed to delete engine directory: {detail}",
+    "es-ES": "No se pudo eliminar el directorio del motor: {detail}",
+    "ar-EG": "فشل حذف دليل المحرك: {detail}",
+    "pt-PT": "Falha ao excluir o diretório do mecanismo: {detail}",
+    "ru-RU": "Не удалось удалить каталог движка: {detail}",
+    "ja-JP": "エンジン ディレクトリの削除に失敗しました: {detail}",
+    "de-DE": "Engine-Verzeichnis konnte nicht gelöscht werden: {detail}",
+    "fr-FR": "Échec de la suppression du répertoire du moteur : {detail}",
+    "ko-KR": "엔진 디렉터리 삭제 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(6844-6866)"],
+    "$id": 1653
+  },
+  "当前系统暂不支持计算引擎后端: {backend}": {
+    "en-US": "The current system does not support the calculation engine backend: {backend}",
+    "es-ES": "El sistema actual no admite el motor de cálculo: {backend}",
+    "ar-EG": "النظام الحالي لا يدعم الواجهة الخلفية لمحرك الحساب: {backend}",
+    "pt-PT": "O sistema atual não oferece suporte ao back-end do mecanismo de cálculo: {backend}",
+    "ru-RU": "Текущая система не поддерживает серверную часть механизма вычислений: {backend}",
+    "ja-JP": "現在のシステムは計算エンジン バックエンドをサポートしていません: {backend}",
+    "de-DE": "Das aktuelle System unterstützt das Berechnungs-Engine-Backend nicht: {backend}",
+    "fr-FR": "Le système actuel ne prend pas en charge le backend du moteur de calcul : {backend}",
+    "ko-KR": "현재 시스템은 계산 엔진 백엔드를 지원하지 않습니다: {backend}",
+    "$files": ["src/lib/backend-i18n.ts(6953-6982)"],
+    "$id": 1654
+  },
+  "解压部署引擎失败: {detail}": {
+    "en-US": "Failed to decompress deployment engine: {detail}",
+    "es-ES": "No se pudo descomprimir el motor de implementación: {detail}",
+    "ar-EG": "فشل فك ضغط محرك النشر: {detail}",
+    "pt-PT": "Falha ao descompactar mecanismo de implantação: {detail}",
+    "ru-RU": "Не удалось распаковать механизм развертывания: {detail}",
+    "ja-JP": "デプロイメント エンジンの解凍に失敗しました: {detail}",
+    "de-DE": "Dekomprimierung der Bereitstellungs-Engine fehlgeschlagen: {detail}",
+    "fr-FR": "Échec de la décompression du moteur de déploiement : {detail}",
+    "ko-KR": "배포 엔진의 압축을 풀지 못했습니다: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(7066-7088)"],
+    "$id": 1655
+  },
+  "引擎解压不完整，未找到可执行程序": {
+    "en-US": "The engine decompression is incomplete and no executable program was found.",
+    "es-ES": "La descompresión del motor está incompleta y no se encontró ningún programa ejecutable.",
+    "ar-EG": "عملية إلغاء ضغط المحرك غير كاملة ولم يتم العثور على أي برنامج قابل للتنفيذ.",
+    "pt-PT": "A descompactação do mecanismo está incompleta e nenhum programa executável foi encontrado.",
+    "ru-RU": "Декомпрессия двигателя неполная, исполняемая программа не найдена.",
+    "ja-JP": "エンジンの解凍が不完全で、実行可能プログラムが見つかりませんでした。",
+    "de-DE": "Die Dekomprimierung der Engine ist unvollständig und es wurde kein ausführbares Programm gefunden.",
+    "fr-FR": "La décompression du moteur est incomplète et aucun programme exécutable n'a été trouvé.",
+    "ko-KR": "엔진 압축 해제가 불완전하고 실행 가능한 프로그램을 찾을 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(7174-7194)"],
+    "$id": 1656
+  },
+  "未检测到已安装或硬件兼容的计算引擎，请先在引擎管理中下载适配引擎包": {
+    "en-US": "No installed or hardware-compatible computing engine was detected. Please download the adaptation engine package in the engine management first.",
+    "es-ES": "No se detectó ningún motor informático instalado o compatible con el hardware. Descargue primero el paquete del motor de adaptación en la gestión del motor.",
+    "ar-EG": "لم يتم اكتشاف أي محرك حوسبة مثبت أو متوافق مع الأجهزة. يرجى تنزيل حزمة محرك التكيف في إدارة المحرك أولاً.",
+    "pt-PT": "Nenhum mecanismo de computação instalado ou compatível com hardware foi detectado. Baixe primeiro o pacote do mecanismo de adaptação no gerenciamento do motor.",
+    "ru-RU": "Установленный или аппаратно-совместимый вычислительный механизм не обнаружен. Пожалуйста, сначала загрузите пакет механизма адаптации в разделе управления двигателем.",
+    "ja-JP": "インストールされているコンピューティング エンジンまたはハードウェア互換性のあるコンピューティング エンジンが検出されませんでした。まずエンジン管理でアダプテーション エンジン パッケージをダウンロードしてください。",
+    "de-DE": "Es wurde keine installierte oder hardwarekompatible Computer-Engine erkannt. Bitte laden Sie zunächst das Adaptionsmotorenpaket im Motormanagement herunter.",
+    "fr-FR": "Aucun moteur informatique installé ou compatible avec le matériel n'a été détecté. Veuillez d'abord télécharger le package d'adaptation du moteur dans la gestion moteur.",
+    "ko-KR": "설치된 컴퓨팅 엔진이나 하드웨어 호환 컴퓨팅 엔진이 감지되지 않았습니다. 먼저 엔진 관리에서 적응 엔진 패키지를 다운로드하세요.",
+    "$files": ["src/lib/backend-i18n.ts(7258-7295)"],
+    "$id": 1657
+  },
+  "未检测到可用的嵌入向量模型，请先在模型管理中下载 WeMM 或 bge 模型": {
+    "en-US": "No available embedding vector model was detected, please download the WeMM or bge model in model management first",
+    "es-ES": "No se detectó ningún modelo de vector de incrustación disponible. Descargue primero el modelo WeMM o bge en la gestión de modelos.",
+    "ar-EG": "لم يتم اكتشاف أي نموذج ناقل للتضمين متاح، يرجى تنزيل نموذج WeMM أو bge في إدارة النموذج أولاً",
+    "pt-PT": "Nenhum modelo de vetor de incorporação disponível foi detectado. Baixe primeiro o modelo WeMM ou bge no gerenciamento de modelo",
+    "ru-RU": "Доступная векторная модель внедрения не обнаружена. Сначала загрузите модель WeMM или bge в управлении моделями.",
+    "ja-JP": "利用可能な埋め込みベクトル モデルが検出されませんでした。最初にモデル管理で WeMM または bge モデルをダウンロードしてください。",
+    "de-DE": "Es wurde kein verfügbares Einbettungsvektormodell erkannt. Bitte laden Sie zuerst das WeMM- oder BGE-Modell in der Modellverwaltung herunter",
+    "fr-FR": "Aucun modèle vectoriel d'intégration disponible n'a été détecté, veuillez d'abord télécharger le modèle WeMM ou bge dans la gestion des modèles",
+    "ko-KR": "사용 가능한 임베딩 벡터 모델이 감지되지 않았습니다. 먼저 모델 관리에서 WeMM 또는 bge 모델을 다운로드하세요.",
+    "$files": ["src/lib/backend-i18n.ts(7348-7390)"],
+    "$id": 1658
+  },
+  "Embedding Worker 启动并就绪": {
+    "en-US": "Embedding Worker started and ready",
+    "es-ES": "Trabajador de incrustación iniciado y listo",
+    "ar-EG": "بدأ عامل التضمين وهو جاهز",
+    "pt-PT": "Incorporação do Worker iniciada e pronta",
+    "ru-RU": "Встраивание Worker запущено и готово",
+    "ja-JP": "埋め込みワーカーが開始され準備完了",
+    "de-DE": "Embedding Worker gestartet und bereit",
+    "fr-FR": "Embedding Worker démarré et prêt",
+    "ko-KR": "작업자 삽입이 시작되어 준비되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(7440-7466)"],
+    "$id": 1659
+  },
+  "Language Worker 启动并就绪": {
+    "en-US": "Language Worker started and ready",
+    "es-ES": "Trabajador lingüístico iniciado y listo",
+    "ar-EG": "بدأ عامل اللغة وجاهز",
+    "pt-PT": "Language Worker iniciado e pronto",
+    "ru-RU": "Language Worker запущен и готов",
+    "ja-JP": "Language Worker が開始され準備完了",
+    "de-DE": "Language Worker gestartet und bereit",
+    "fr-FR": "Language Worker démarré et prêt",
+    "ko-KR": "언어 작업자가 시작되어 준비되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(7515-7540)"],
+    "$id": 1660
+  },
+  "服务已停止": {
+    "en-US": "Service has stopped",
+    "es-ES": "El servicio se ha detenido",
+    "ar-EG": "توقفت الخدمة",
+    "pt-PT": "O serviço parou",
+    "ru-RU": "Служба остановлена",
+    "ja-JP": "サービスが停止されました",
+    "de-DE": "Der Dienst wurde gestoppt",
+    "fr-FR": "Le service s'est arrêté",
+    "ko-KR": "서비스가 중지되었습니다",
+    "$files": ["src/lib/backend-i18n.ts(7583-7592)"],
+    "$id": 1661
+  },
+  "任务不存在": {
+    "en-US": "Task does not exist",
+    "es-ES": "La tarea no existe",
+    "ar-EG": "المهمة غير موجودة",
+    "pt-PT": "A tarefa não existe",
+    "ru-RU": "Задача не существует",
+    "ja-JP": "タスクが存在しません",
+    "de-DE": "Aufgabe existiert nicht",
+    "fr-FR": "La tâche n'existe pas",
+    "ko-KR": "작업이 존재하지 않습니다.",
+    "$files": ["src/lib/backend-i18n.ts(7634-7643)"],
+    "$id": 1662
+  },
+  "创建目录失败: {detail}": {
+    "en-US": "Failed to create directory: {detail}",
+    "es-ES": "No se pudo crear el directorio: {detail}",
+    "ar-EG": "فشل إنشاء الدليل: {detail}",
+    "pt-PT": "Falha ao criar diretório: {detail}",
+    "ru-RU": "Не удалось создать каталог: {detail}",
+    "ja-JP": "ディレクトリの作成に失敗しました: {detail}",
+    "de-DE": "Verzeichnis konnte nicht erstellt werden: {detail}",
+    "fr-FR": "Échec de la création du répertoire : {detail}",
+    "ko-KR": "디렉터리 생성 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(7688-7708)"],
+    "$id": 1663
+  },
+  "硬件探测失败: {detail}": {
+    "en-US": "Hardware detection failed: {detail}",
+    "es-ES": "Error en la detección de hardware: {detail}",
+    "ar-EG": "فشل الكشف عن الأجهزة: {detail}",
+    "pt-PT": "Falha na detecção de hardware: {detail}",
+    "ru-RU": "Не удалось обнаружить оборудование: {detail}",
+    "ja-JP": "ハードウェアの検出に失敗しました: {detail}",
+    "de-DE": "Hardware-Erkennung fehlgeschlagen: {detail}",
+    "fr-FR": "Échec de la détection du matériel : {detail}",
+    "ko-KR": "하드웨어 감지 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(7791-7811)"],
+    "$id": 1664
+  },
+  "创建网络客户端失败: {detail}": {
+    "en-US": "Failed to create network client: {detail}",
+    "es-ES": "No se pudo crear el cliente de red: {detail}",
+    "ar-EG": "فشل إنشاء عميل الشبكة: {detail}",
+    "pt-PT": "Falha ao criar cliente de rede: {detail}",
+    "ru-RU": "Не удалось создать сетевой клиент: {detail}",
+    "ja-JP": "ネットワーク クライアントの作成に失敗しました: {detail}",
+    "de-DE": "Netzwerk-Client konnte nicht erstellt werden: {detail}",
+    "fr-FR": "Échec de la création du client réseau : {detail}",
+    "ko-KR": "네트워크 클라이언트 생성 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(7897-7920)"],
+    "$id": 1665
+  },
+  "全部下载源均尝试失败": {
+    "en-US": "All attempts to download sources failed.",
+    "es-ES": "Todos los intentos de descargar fuentes fallaron.",
+    "ar-EG": "فشلت كافة المحاولات لتنزيل المصادر.",
+    "pt-PT": "Todas as tentativas de baixar fontes falharam.",
+    "ru-RU": "Все попытки скачать исходники не увенчались успехом.",
+    "ja-JP": "ソースをダウンロードしようとする試みはすべて失敗しました。",
+    "de-DE": "Alle Versuche, Quellen herunterzuladen, schlugen fehl.",
+    "fr-FR": "Toutes les tentatives de téléchargement des sources ont échoué.",
+    "ko-KR": "소스를 다운로드하려는 모든 시도가 실패했습니다.",
+    "$files": ["src/lib/backend-i18n.ts(8091-8105)"],
+    "$id": 1666
+  },
+  "尝试失败: {detail}": {
+    "en-US": "Attempt failed: {detail}",
+    "es-ES": "Intento fallido: {detail}",
+    "ar-EG": "فشلت المحاولة: {detail}",
+    "pt-PT": "尝试失败: {detail}",
+    "ru-RU": "Попытка не удалась: {detail}",
+    "ja-JP": "失敗しました: {detail}",
+    "de-DE": "Versuch fehlgeschlagen: {detail}",
+    "fr-FR": "La tentative a échoué : {detail}",
+    "ko-KR": "시도 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(8157-8175)"],
+    "$id": 1667
+  },
+  "创建模型目录失败: {detail}": {
+    "en-US": "Failed to create model directory: {detail}",
+    "es-ES": "No se pudo crear el directorio del modelo: {detail}",
+    "ar-EG": "فشل إنشاء دليل النموذج: {detail}",
+    "pt-PT": "Falha ao criar o diretório do modelo: {detail}",
+    "ru-RU": "Не удалось создать каталог модели: {detail}",
+    "ja-JP": "モデル ディレクトリの作成に失敗しました: {detail}",
+    "de-DE": "Modellverzeichnis konnte nicht erstellt werden: {detail}",
+    "fr-FR": "Échec de la création du répertoire du modèle : {detail}",
+    "ko-KR": "모델 디렉터리 생성 실패: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(8268-8290)"],
+    "$id": 1668
+  },
+  "下载组件缺失，模型未能下载。详情：{detail}": {
+    "en-US": "The download component is missing and the model failed to download. Details: {detail}",
+    "es-ES": "Falta el componente de descarga y no se pudo descargar el modelo. Detalles: {detail}",
+    "ar-EG": "مكون التنزيل مفقود وفشل تنزيل النموذج. تفاصيل: {detail}",
+    "pt-PT": "O componente de download está ausente e o download do modelo falhou. Detalhes: {detail}",
+    "ru-RU": "Компонент загрузки отсутствует, и модель не удалось загрузить. Подробности: {detail}",
+    "ja-JP": "ダウンロード コンポーネントが見つからないため、モデルのダウンロードに失敗しました。詳細： {detail}",
+    "de-DE": "Die Download-Komponente fehlt und das Modell konnte nicht heruntergeladen werden. Details: {detail}",
+    "fr-FR": "Le composant de téléchargement est manquant et le téléchargement du modèle a échoué. Détails: {detail}",
+    "ko-KR": "다운로드 구성 요소가 누락되어 모델을 다운로드하지 못했습니다. 세부정보: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(8377-8406)"],
+    "$id": 1669
+  },
+  "启动下载工具失败: {detail}": {
+    "en-US": "Failed to start download tool: {detail}",
+    "es-ES": "No se pudo iniciar la herramienta de descarga: {detail}",
+    "ar-EG": "فشل بدء تشغيل أداة التنزيل: {detail}",
+    "pt-PT": "Falha ao iniciar a ferramenta de download: {detail}",
+    "ru-RU": "Не удалось запустить инструмент загрузки: {detail}",
+    "ja-JP": "ダウンロード ツールの開始に失敗しました: {detail}",
+    "de-DE": "Download-Tool konnte nicht gestartet werden: {detail}",
+    "fr-FR": "Échec du démarrage de l'outil de téléchargement : {detail}",
+    "ko-KR": "다운로드 도구를 시작하지 못했습니다: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(8494-8516)"],
+    "$id": 1670
+  },
+  "下载组件异常退出（{detail}），可能是系统运行环境版本过旧导致，请更新软件或安装最新版微软运行库后重试": {
+    "en-US": "The download component exited abnormally ({detail}), which may be caused by an outdated version of the system operating environment. Please update the software or install the latest version of the Microsoft runtime library and try again.",
+    "es-ES": "El componente de descarga se cerró de forma anormal ({detail}), lo que puede deberse a una versión desactualizada del entorno operativo del sistema. Actualice el software o instale la última versión de la biblioteca de tiempo de ejecución de Microsoft e inténtelo nuevamente.",
+    "ar-EG": "تم خروج مكون التنزيل بشكل غير طبيعي ({detail})، والذي قد يكون بسبب إصدار قديم من بيئة تشغيل النظام. يرجى تحديث البرنامج أو تثبيت أحدث إصدار من مكتبة وقت تشغيل Microsoft والمحاولة مرة أخرى.",
+    "pt-PT": "O componente de download foi encerrado de forma anormal ({detail}), o que pode ser causado por uma versão desatualizada do ambiente operacional do sistema. Atualize o software ou instale a versão mais recente da biblioteca de tempo de execução da Microsoft e tente novamente.",
+    "ru-RU": "Компонент загрузки завершился аварийно ({detail}), что может быть вызвано устаревшей версией операционной среды системы. Обновите программное обеспечение или установите последнюю версию библиотеки времени выполнения Microsoft и повторите попытку.",
+    "ja-JP": "ダウンロード コンポーネントが異常終了しました ({detail})。システム オペレーティング環境のバージョンが古いことが原因である可能性があります。ソフトウェアを更新するか、最新バージョンの Microsoft ランタイム ライブラリをインストールして、もう一度試してください。",
+    "de-DE": "Die Download-Komponente wurde abnormal beendet ({detail}), was möglicherweise an einer veralteten Version der Systembetriebsumgebung liegt. Bitte aktualisieren Sie die Software oder installieren Sie die neueste Version der Microsoft-Laufzeitbibliothek und versuchen Sie es erneut.",
+    "fr-FR": "Le composant de téléchargement s'est terminé anormalement ({detail}), ce qui peut être dû à une version obsolète de l'environnement d'exploitation du système. Veuillez mettre à jour le logiciel ou installer la dernière version de la bibliothèque d'exécution Microsoft et réessayer.",
+    "ko-KR": "다운로드 구성 요소가 비정상적으로 종료되었습니다({detail}). 이는 오래된 버전의 시스템 운영 환경으로 인해 발생할 수 있습니다. 소프트웨어를 업데이트하거나 최신 버전의 Microsoft 런타임 라이브러리를 설치하고 다시 시도하십시오.",
+    "$files": ["src/lib/backend-i18n.ts(8602-8669)"],
+    "$id": 1671
+  },
+  "下载进程未正常结束（{detail}）": {
+    "en-US": "The download process did not end normally ({detail})",
+    "es-ES": "El proceso de descarga no finalizó normalmente ({detail})",
+    "ar-EG": "لم تنتهي عملية التنزيل بشكل طبيعي ({detail})",
+    "pt-PT": "O processo de download não terminou normalmente ({detail})",
+    "ru-RU": "Процесс загрузки не завершился нормально ({detail})",
+    "ja-JP": "ダウンロード プロセスが正常に終了しませんでした ({detail})",
+    "de-DE": "Der Downloadvorgang wurde nicht normal beendet ({detail})",
+    "fr-FR": "Le processus de téléchargement ne s'est pas terminé normalement ({detail})",
+    "ko-KR": "다운로드 프로세스가 정상적으로 종료되지 않았습니다({detail}).",
+    "$files": ["src/lib/backend-i18n.ts(8775-8798)"],
+    "$id": 1672
+  },
+  "下载器上报下载失败": {
+    "en-US": "The downloader reports download failure",
+    "es-ES": "El programa de descarga informa un error en la descarga",
+    "ar-EG": "أبلغ برنامج التنزيل عن فشل التنزيل",
+    "pt-PT": "O downloader relata falha no download",
+    "ru-RU": "Загрузчик сообщает об ошибке загрузки",
+    "ja-JP": "ダウンローダーがダウンロードの失敗を報告する",
+    "de-DE": "Der Downloader meldet einen Download-Fehler",
+    "fr-FR": "Le téléchargeur signale un échec de téléchargement",
+    "ko-KR": "다운로더가 다운로드 실패를 보고합니다.",
+    "$files": ["src/lib/backend-i18n.ts(8884-8897)"],
+    "$id": 1673
+  },
+  "主模型文件未完整写入（未找到符合目标量化与命名的 GGUF 文件）": {
+    "en-US": "The main model file was not completely written (no GGUF file matching the target quantification and naming was found)",
+    "es-ES": "El archivo del modelo principal no se escribió completamente (no se encontró ningún archivo GGUF que coincida con la cuantificación y el nombre del objetivo)",
+    "ar-EG": "لم تتم كتابة ملف النموذج الرئيسي بالكامل (لم يتم العثور على ملف GGUF مطابق للتقدير الكمي المستهدف والتسمية)",
+    "pt-PT": "O arquivo do modelo principal não foi completamente escrito (nenhum arquivo GGUF correspondente à quantificação e nomenclatura do alvo foi encontrado)",
+    "ru-RU": "Основной файл модели не был полностью записан (не найден файл GGUF, соответствующий целевому количественному определению и названию)",
+    "ja-JP": "メイン モデル ファイルが完全に書き込まれませんでした (ターゲットの定量化と名前付けに一致する GGUF ファイルが見つかりませんでした)",
+    "de-DE": "Die Hauptmodelldatei wurde nicht vollständig geschrieben (es wurde keine zur Zielquantifizierung und Benennung passende GGUF-Datei gefunden)",
+    "fr-FR": "Le fichier du modèle principal n'a pas été entièrement écrit (aucun fichier GGUF correspondant à la quantification et à la dénomination de la cible n'a été trouvé)",
+    "ko-KR": "기본 모델 파일이 완전히 작성되지 않았습니다(대상 수량화 및 명명과 일치하는 GGUF 파일이 발견되지 않음).",
+    "$files": ["src/lib/backend-i18n.ts(8950-8987)"],
+    "$id": 1674
+  },
+  "无法定位模型目录": {
+    "en-US": "Unable to locate model directory",
+    "es-ES": "No se puede localizar el directorio del modelo",
+    "ar-EG": "غير قادر على تحديد موقع دليل النموذج",
+    "pt-PT": "Não foi possível localizar o diretório do modelo",
+    "ru-RU": "Невозможно найти каталог модели",
+    "ja-JP": "モデルディレクトリが見つかりません",
+    "de-DE": "Das Modellverzeichnis konnte nicht gefunden werden",
+    "fr-FR": "Impossible de localiser le répertoire du modèle",
+    "ko-KR": "모델 디렉터리를 찾을 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(9104-9116)"],
+    "$id": 1675
+  },
+  "目标目录不在模型存储目录内或不含模型文件，已拒绝删除": {
+    "en-US": "The target directory is not in the model storage directory or does not contain model files, and the deletion has been refused.",
+    "es-ES": "El directorio de destino no está en el directorio de almacenamiento del modelo o no contiene archivos de modelo y se ha rechazado la eliminación.",
+    "ar-EG": "الدليل الهدف غير موجود في دليل تخزين النماذج أو لا يحتوي على ملفات نموذجية، وقد تم رفض الحذف.",
+    "pt-PT": "O diretório de destino não está no diretório de armazenamento do modelo ou não contém arquivos de modelo e a exclusão foi recusada.",
+    "ru-RU": "Целевой каталог не находится в каталоге хранения модели или не содержит файлов модели, а в удалении было отказано.",
+    "ja-JP": "対象ディレクトリがモデル格納ディレクトリに存在しないか、モデルファイルが存在しないため、削除が拒否されました。",
+    "de-DE": "Das Zielverzeichnis befindet sich nicht im Modellspeicherverzeichnis oder enthält keine Modelldateien und das Löschen wurde abgelehnt.",
+    "fr-FR": "Le répertoire cible ne se trouve pas dans le répertoire de stockage du modèle ou ne contient pas de fichiers de modèle et la suppression a été refusée.",
+    "ko-KR": "대상 디렉터리가 모델 저장소 디렉터리에 없거나 모델 파일을 포함하지 않아 삭제가 거부되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(9165-9195)"],
+    "$id": 1676
+  },
+  "未找到对应的自定义模型条目": {
+    "en-US": "No corresponding custom model entry found",
+    "es-ES": "No se encontró ninguna entrada de modelo personalizado correspondiente",
+    "ar-EG": "لم يتم العثور على إدخال نموذج مخصص مطابق",
+    "pt-PT": "Nenhuma entrada de modelo personalizado correspondente encontrada",
+    "ru-RU": "Соответствующая запись пользовательской модели не найдена",
+    "ja-JP": "対応するカスタム モデル エントリが見つかりません",
+    "de-DE": "Kein entsprechender benutzerdefinierter Modelleintrag gefunden",
+    "fr-FR": "Aucune entrée de modèle personnalisé correspondante trouvée",
+    "ko-KR": "해당 맞춤 모델 항목을 찾을 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(9245-9262)"],
+    "$id": 1677
+  },
+  "模型下载地址为空": {
+    "en-US": "The model download address is empty",
+    "es-ES": "La dirección de descarga del modelo está vacía.",
+    "ar-EG": "عنوان تنزيل النموذج فارغ",
+    "pt-PT": "O endereço de download do modelo está vazio",
+    "ru-RU": "Адрес загрузки модели пуст.",
+    "ja-JP": "モデルのダウンロード アドレスが空です",
+    "de-DE": "Die Modell-Download-Adresse ist leer",
+    "fr-FR": "L'adresse de téléchargement du modèle est vide",
+    "ko-KR": "모델 다운로드 주소가 비어 있습니다.",
+    "$files": ["src/lib/backend-i18n.ts(9312-9324)"],
+    "$id": 1678
+  },
+  "URL 缺少路径部分": {
+    "en-US": "URL is missing path part",
+    "es-ES": "A la URL le falta parte de la ruta",
+    "ar-EG": "عنوان URL يفتقد جزء المسار",
+    "pt-PT": "O URL está faltando parte do caminho",
+    "ru-RU": "В URL отсутствует часть пути",
+    "ja-JP": "URL にパス部分がありません",
+    "de-DE": "In der URL fehlt der Pfadteil",
+    "fr-FR": "Il manque une partie du chemin dans l'URL",
+    "ko-KR": "URL에 경로 부분이 누락되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(9376-9390)"],
+    "$id": 1679
+  },
+  "ModelScope URL 形态不受支持，请使用 /models/组织/仓库/file/view/... 形式": {
+    "en-US": "ModelScope URL format is not supported, please use /models/organization/warehouse/file/view/... format",
+    "es-ES": "El formato URL de ModelScope no es compatible; utilice el formato /models/organization/warehouse/file/view/...",
+    "ar-EG": "تنسيق عنوان URL الخاص بـ ModelScope غير مدعوم، يرجى استخدام /models/organization/warehouse/file/view/... التنسيق",
+    "pt-PT": "O formato de URL ModelScope não é suportado, use o formato /models/organization/warehouse/file/view/...",
+    "ru-RU": "Формат URL-адреса ModelScope не поддерживается. Используйте формат /models/organization/warehouse/file/view/...",
+    "ja-JP": "ModelScope URL 形式はサポートされていません。/models/organization/warehouse/file/view/... 形式を使用してください。",
+    "de-DE": "Das ModelScope-URL-Format wird nicht unterstützt. Bitte verwenden Sie das Format /models/organization/warehouse/file/view/...",
+    "fr-FR": "Le format d'URL ModelScope n'est pas pris en charge, veuillez utiliser le format /models/organization/warehouse/file/view/...",
+    "ko-KR": "ModelScope URL 형식은 지원되지 않습니다. /models/organization/warehouse/file/view/... 형식을 사용하세요.",
+    "$files": ["src/lib/backend-i18n.ts(9453-9513)"],
+    "$id": 1680
+  },
+  "HuggingFace URL 形态不受支持，请使用 /组织/仓库/blob/... 或 /resolve/... 形式": {
+    "en-US": "HuggingFace URL format is not supported, please use /organization/warehouse/blob/... or /resolve/... format",
+    "es-ES": "El formato de URL de HuggingFace no es compatible; utilice el formato /organization/warehouse/blob/... o /resolve/...",
+    "ar-EG": "تنسيق عنوان URL الخاص بـ HuggingFace غير مدعوم، يرجى استخدام /organization/warehouse/blob/... أو /resolve/... التنسيق",
+    "pt-PT": "O formato de URL HuggingFace não é suportado, use o formato /organization/warehouse/blob/... ou /resolve/...",
+    "ru-RU": "Формат URL-адреса HuggingFace не поддерживается. Используйте формат /organization/warehouse/blob/... или /resolve/...",
+    "ja-JP": "HuggingFace URL 形式はサポートされていません。/organization/warehouse/blob/... または /resolve/... 形式を使用してください。",
+    "de-DE": "Das HuggingFace-URL-Format wird nicht unterstützt. Bitte verwenden Sie das Format /organization/warehouse/blob/... oder /resolve/...",
+    "fr-FR": "Le format d'URL HuggingFace n'est pas pris en charge, veuillez utiliser le format /organization/warehouse/blob/... ou /resolve/...",
+    "ko-KR": "HuggingFace URL 형식은 지원되지 않습니다. /organization/warehouse/blob/... 또는 /resolve/... 형식을 사용하세요.",
+    "$files": ["src/lib/backend-i18n.ts(9577-9641)"],
+    "$id": 1681
+  },
+  "不支持的模型托管站点: {host}": {
+    "en-US": "Unsupported model hosting site: {host}",
+    "es-ES": "Sitio de alojamiento de modelos no compatible: {host}",
+    "ar-EG": "موقع استضافة طراز غير مدعوم: {host}",
+    "pt-PT": "Modelo de site de hospedagem não compatível: {host}",
+    "ru-RU": "Неподдерживаемый сайт хостинга моделей: {host}",
+    "ja-JP": "サポートされていないモデルのホスティング サイト: {host}",
+    "de-DE": "Nicht unterstütztes Hosting-Site-Modell: {host}",
+    "fr-FR": "Site d'hébergement de modèles non pris en charge : {host}",
+    "ko-KR": "지원되지 않는 모델 호스팅 사이트: {host}",
+    "$files": ["src/lib/backend-i18n.ts(9698-9720)"],
+    "$id": 1682
+  },
+  "URL 未指向具体模型文件": {
+    "en-US": "URL does not point to a specific model file",
+    "es-ES": "La URL no apunta a un archivo de modelo específico.",
+    "ar-EG": "لا يشير عنوان URL إلى ملف نموذج محدد",
+    "pt-PT": "URL não aponta para um arquivo de modelo específico",
+    "ru-RU": "URL-адрес не указывает на конкретный файл модели",
+    "ja-JP": "URL が特定のモデル ファイルを指していません",
+    "de-DE": "Die URL verweist nicht auf eine bestimmte Modelldatei",
+    "fr-FR": "L'URL ne pointe pas vers un fichier de modèle spécifique",
+    "ko-KR": "URL이 특정 모델 파일을 가리키지 않습니다.",
+    "$files": ["src/lib/backend-i18n.ts(9797-9814)"],
+    "$id": 1683
+  },
+  "未找到模型【{model}】对应的物理文件，请确认是否已下载": {
+    "en-US": "The physical file corresponding to model [{model}] was not found. Please confirm whether it has been downloaded.",
+    "es-ES": "No se encontró el archivo físico correspondiente al modelo [{model}]. Confirme si se ha descargado.",
+    "ar-EG": "لم يتم العثور على الملف الفعلي المطابق للنموذج [{model}]. يرجى تأكيد ما إذا كان قد تم تنزيله.",
+    "pt-PT": "O arquivo físico correspondente ao modelo [{model}] não foi encontrado. Por favor, confirme se ele foi baixado.",
+    "ru-RU": "Физический файл, соответствующий модели [{model}], не найден. Пожалуйста, подтвердите, было ли оно загружено.",
+    "ja-JP": "モデル [{model}] に対応する物理ファイルが見つかりませんでした。ダウンロードされているかご確認ください。",
+    "de-DE": "Die dem Modell [{model}] entsprechende physische Datei wurde nicht gefunden. Bitte bestätigen Sie, ob es heruntergeladen wurde.",
+    "fr-FR": "Le fichier physique correspondant au modèle [{model}] est introuvable. Veuillez confirmer s'il a été téléchargé.",
+    "ko-KR": "모델 [{model}]에 해당하는 실제 파일을 찾을 수 없습니다. 다운로드가 되었는지 확인해주세요.",
+    "$files": ["src/lib/backend-i18n.ts(9868-9902)"],
+    "$id": 1684
+  },
+  "当前模型存储目录下未检测到任何 GGUF 模型文件，请先在模型管理中下载模型": {
+    "en-US": "No GGUF model files are detected in the current model storage directory. Please download the model in the model management first.",
+    "es-ES": "No se detectan archivos de modelo GGUF en el directorio de almacenamiento del modelo actual. Descargue primero el modelo en la gestión de modelos.",
+    "ar-EG": "لم يتم الكشف عن ملفات نموذج GGUF في دليل تخزين النموذج الحالي. يرجى تنزيل النموذج في إدارة النماذج أولاً.",
+    "pt-PT": "Nenhum arquivo de modelo GGUF foi detectado no diretório de armazenamento do modelo atual. Faça o download do modelo no gerenciamento de modelos primeiro.",
+    "ru-RU": "В текущем каталоге хранения модели не обнаружены файлы модели GGUF. Пожалуйста, сначала загрузите модель в управлении моделями.",
+    "ja-JP": "現在のモデル格納ディレクトリに GGUF モデル ファイルが検出されません。まずはモデル管理でモデルをダウンロードしてください。",
+    "de-DE": "Im aktuellen Modellspeicherverzeichnis werden keine GGUF-Modelldateien erkannt. Bitte laden Sie das Modell zunächst in der Modellverwaltung herunter.",
+    "fr-FR": "Aucun fichier de modèle GGUF n'est détecté dans le répertoire de stockage de modèle actuel. Veuillez d'abord télécharger le modèle dans la gestion des modèles.",
+    "ko-KR": "현재 모델 저장 디렉터리에서 GGUF 모델 파일이 감지되지 않습니다. 먼저 모델 관리에서 모델을 다운로드해주세요.",
+    "$files": ["src/lib/backend-i18n.ts(9995-10037)"],
+    "$id": 1685
+  },
+  "模型文件不存在: {path}，请在模型管理中重新下载": {
+    "en-US": "The model file does not exist: {path}, please download it again in the model management",
+    "es-ES": "El archivo del modelo no existe: {path}, descárguelo nuevamente en la gestión de modelos",
+    "ar-EG": "ملف النموذج غير موجود: {path}، يرجى تنزيله مرة أخرى في إدارة النموذج",
+    "pt-PT": "O arquivo do modelo não existe: {path}, faça download dele novamente no gerenciamento de modelos",
+    "ru-RU": "Файл модели не существует: {path}, загрузите его еще раз в управлении моделью.",
+    "ja-JP": "モデル ファイルが存在しません: {path}。モデル管理で再度ダウンロードしてください。",
+    "de-DE": "Die Modelldatei existiert nicht: {path}, bitte laden Sie sie in der Modellverwaltung erneut herunter",
+    "fr-FR": "Le fichier modèle n'existe pas : {path}, veuillez le télécharger à nouveau dans la gestion des modèles",
+    "ko-KR": "모델 파일이 존재하지 않습니다: {path}, 모델 관리에서 다시 다운로드하십시오.",
+    "$files": ["src/lib/backend-i18n.ts(10086-10117)"],
+    "$id": 1686
+  },
+  "引擎启动任务异常终止: {detail}": {
+    "en-US": "The engine startup task terminated abnormally: {detail}",
+    "es-ES": "La tarea de inicio del motor finalizó anormalmente: {detail}",
+    "ar-EG": "تم إنهاء مهمة بدء تشغيل المحرك بشكل غير طبيعي: {detail}",
+    "pt-PT": "A tarefa de inicialização do mecanismo foi encerrada de forma anormal: {detail}",
+    "ru-RU": "Задача запуска двигателя завершилась аварийно: {detail}",
+    "ja-JP": "エンジン起動タスクが異常終了しました: {detail}",
+    "de-DE": "Die Engine-Startaufgabe wurde abnormal beendet: {detail}",
+    "fr-FR": "La tâche de démarrage du moteur s'est terminée anormalement : {detail}",
+    "ko-KR": "엔진 시작 작업이 비정상적으로 종료되었습니다: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(10199-10223)"],
+    "$id": 1687
+  },
+  "未找到向量模型【{model}】对应的物理文件": {
+    "en-US": "The physical file corresponding to the vector model [{model}] was not found",
+    "es-ES": "No se encontró el archivo físico correspondiente al modelo vectorial [{model}]",
+    "ar-EG": "لم يتم العثور على الملف الفعلي المطابق لنموذج المتجه [{model}]",
+    "pt-PT": "O arquivo físico correspondente ao modelo vetorial [{model}] não foi encontrado",
+    "ru-RU": "Физический файл, соответствующий векторной модели [{model}], не найден.",
+    "ja-JP": "ベクター モデル [{model}] に対応する物理ファイルが見つかりませんでした",
+    "de-DE": "Die dem Vektormodell [{model}] entsprechende physische Datei wurde nicht gefunden",
+    "fr-FR": "Le fichier physique correspondant au modèle vectoriel [{model}] n'a pas été trouvé",
+    "ko-KR": "벡터 모델 [{model}]에 해당하는 실제 파일을 찾을 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(10314-10341)"],
+    "$id": 1688
+  },
+  "向量模型文件不存在: {path}": {
+    "en-US": "Vector model file does not exist: {path}",
+    "es-ES": "El archivo de modelo vectorial no existe: {path}",
+    "ar-EG": "ملف نموذج المتجه غير موجود: {path}",
+    "pt-PT": "O arquivo do modelo vetorial não existe: {path}",
+    "ru-RU": "Файл векторной модели не существует: {path}",
+    "ja-JP": "ベクター モデル ファイルが存在しません: {path}",
+    "de-DE": "Vektormodelldatei existiert nicht: {path}",
+    "fr-FR": "Le fichier de modèle vectoriel n'existe pas : {path}",
+    "ko-KR": "벡터 모델 파일이 존재하지 않습니다: {path}",
+    "$files": ["src/lib/backend-i18n.ts(10431-10452)"],
+    "$id": 1689
+  },
+  "Embedding Worker 启动失败: {detail}": {
+    "en-US": "Embedding Worker failed to start: {detail}",
+    "es-ES": "El trabajador de incrustación no pudo iniciarse: {detail}",
+    "ar-EG": "فشل تشغيل عامل التضمين: {detail}",
+    "pt-PT": "A incorporação do Worker falhou ao iniciar: {detail}",
+    "ru-RU": "Не удалось запустить Embedding Worker: {detail}",
+    "ja-JP": "埋め込みワーカーの起動に失敗しました: {detail}",
+    "de-DE": "Embedding Worker konnte nicht gestartet werden: {detail}",
+    "fr-FR": "L'intégration du travailleur n'a pas pu démarrer : {detail}",
+    "ko-KR": "작업자 삽입을 시작하지 못했습니다: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(10538-10573)"],
+    "$id": 1690
+  },
+  "当前 CPU 缺少该引擎所需的高级指令集(如 AVX2/AVX)，进程触发非法指令异常(0xC000001D)，已标记并隔离": {
+    "en-US": "The current CPU lacks the advanced instruction set required by the engine (such as AVX2/AVX), and the process triggers an illegal instruction exception (0xC000001D), which has been marked and isolated",
+    "es-ES": "La CPU actual carece del conjunto de instrucciones avanzadas requeridas por el motor (como AVX2/AVX) y el proceso desencadena una excepción de instrucción ilegal (0xC000001D), que ha sido marcada y aislada.",
+    "ar-EG": "تفتقر وحدة المعالجة المركزية الحالية إلى مجموعة التعليمات المتقدمة التي يتطلبها المحرك (مثل AVX2/AVX)، وتقوم العملية بتشغيل استثناء تعليمات غير قانوني (0xC000001D)، والذي تم تمييزه وعزله",
+    "pt-PT": "A CPU atual não possui o conjunto de instruções avançadas exigido pelo mecanismo (como AVX2/AVX), e o processo aciona uma exceção de instrução ilegal (0xC000001D), que foi marcada e isolada",
+    "ru-RU": "Текущему процессору не хватает расширенного набора инструкций, необходимого механизму (например, AVX2/AVX), и этот процесс вызывает исключение недопустимой инструкции (0xC000001D), которое было помечено и изолировано.",
+    "ja-JP": "現在の CPU にはエンジンに必要な高度な命令セット (AVX2/AVX など) が不足しており、プロセスにより不正な命令例外 (0xC000001D) がトリガーされます。これはマークされ、隔離されています。",
+    "de-DE": "Der aktuellen CPU fehlt der erweiterte Befehlssatz, der von der Engine benötigt wird (z. B. AVX2/AVX), und der Prozess löst eine ungültige Befehlsausnahme (0xC000001D) aus, die markiert und isoliert wurde",
+    "fr-FR": "Le processeur actuel ne dispose pas du jeu d'instructions avancées requis par le moteur (tel que AVX2/AVX) et le processus déclenche une exception d'instruction illégale (0xC000001D), qui a été marquée et isolée.",
+    "ko-KR": "현재 CPU에는 엔진(예: AVX2/AVX)에 필요한 고급 명령어 세트가 부족하고 프로세스가 표시되고 격리된 불법 명령어 예외(0xC000001D)를 트리거합니다.",
+    "$files": ["src/lib/backend-i18n.ts(11675-11750)"],
+    "$id": 1691
+  },
+  "显存不足（OOM），已自动降级到低算力引擎": {
+    "en-US": "Insufficient video memory (OOM), has been automatically downgraded to a low computing power engine",
+    "es-ES": "La memoria de video insuficiente (OOM) se ha degradado automáticamente a un motor de baja potencia informática",
+    "ar-EG": "تم إرجاع ذاكرة الفيديو غير الكافية (OOM) تلقائيًا إلى محرك منخفض الطاقة",
+    "pt-PT": "Memória de vídeo (OOM) insuficiente foi automaticamente rebaixada para um mecanismo de baixo poder de computação",
+    "ru-RU": "Недостаточная видеопамять (OOM) автоматически понижена до уровня двигателя с низкой вычислительной мощностью.",
+    "ja-JP": "ビデオ メモリ (OOM) が不足しているため、処理能力の低いエンジンに自動的にダウングレードされました",
+    "de-DE": "Unzureichender Videospeicher (OOM), wurde automatisch auf eine Engine mit geringer Rechenleistung herabgestuft",
+    "fr-FR": "La mémoire vidéo insuffisante (MOO) a été automatiquement rétrogradée vers un moteur à faible puissance de calcul",
+    "ko-KR": "비디오 메모리 부족(OOM)이 자동으로 낮은 컴퓨팅 성능 엔진으로 다운그레이드되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(11799-11824)"],
+    "$id": 1692
+  },
+  "NVIDIA 驱动版本过低，建议更新驱动以启用 CUDA 加速": {
+    "en-US": "The NVIDIA driver version is too old. It is recommended to update the driver to enable CUDA acceleration.",
+    "es-ES": "La versión del controlador NVIDIA es demasiado antigua. Se recomienda actualizar el controlador para habilitar la aceleración CUDA.",
+    "ar-EG": "إصدار برنامج تشغيل NVIDIA قديم جدًا. يوصى بتحديث برنامج التشغيل لتمكين تسريع CUDA.",
+    "pt-PT": "A versão do driver NVIDIA é muito antiga. Recomenda-se atualizar o driver para habilitar a aceleração CUDA.",
+    "ru-RU": "Версия драйвера NVIDIA слишком старая. Рекомендуется обновить драйвер, чтобы включить ускорение CUDA.",
+    "ja-JP": "NVIDIA ドライバーのバージョンが古すぎます。ドライバーを更新して CUDA アクセラレーションを有効にすることをお勧めします。",
+    "de-DE": "Die NVIDIA-Treiberversion ist zu alt. Es wird empfohlen, den Treiber zu aktualisieren, um die CUDA-Beschleunigung zu aktivieren.",
+    "fr-FR": "La version du pilote NVIDIA est trop ancienne. Il est recommandé de mettre à jour le pilote pour activer l'accélération CUDA.",
+    "ko-KR": "NVIDIA 드라이버 버전이 너무 오래되었습니다. CUDA 가속을 활성화하려면 드라이버를 업데이트하는 것이 좋습니다.",
+    "$files": ["src/lib/backend-i18n.ts(11875-11910)"],
+    "$id": 1693
+  },
+  "缺少必要的运行库文件（DLL），引擎无法启动": {
+    "en-US": "The necessary runtime library file (DLL) is missing and the engine cannot be started.",
+    "es-ES": "Falta el archivo de biblioteca de tiempo de ejecución (DLL) necesario y no se puede iniciar el motor.",
+    "ar-EG": "ملف مكتبة وقت التشغيل (DLL) الضروري مفقود ولا يمكن بدء تشغيل المحرك.",
+    "pt-PT": "O arquivo de biblioteca de tempo de execução (DLL) necessário está faltando e o mecanismo não pode ser iniciado.",
+    "ru-RU": "Необходимый файл библиотеки времени выполнения (DLL) отсутствует, и двигатель невозможно запустить.",
+    "ja-JP": "必要なランタイム ライブラリ ファイル (DLL) が見つからないため、エンジンを開始できません。",
+    "de-DE": "Die erforderliche Laufzeitbibliotheksdatei (DLL) fehlt und die Engine kann nicht gestartet werden.",
+    "fr-FR": "Le fichier de bibliothèque d'exécution (DLL) nécessaire est manquant et le moteur ne peut pas démarrer.",
+    "ko-KR": "필요한 런타임 라이브러리 파일(DLL)이 누락되어 엔진을 시작할 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(11955-11981)"],
+    "$id": 1694
+  },
+  "Vulkan 显存分配失败，已自动降级": {
+    "en-US": "Vulkan video memory allocation failed and has been automatically downgraded",
+    "es-ES": "La asignación de memoria de video de Vulkan falló y se degradó automáticamente",
+    "ar-EG": "فشل تخصيص ذاكرة فيديو Vulkan وتم تخفيض رتبته تلقائيًا",
+    "pt-PT": "A alocação de memória de vídeo Vulkan falhou e foi automaticamente rebaixada",
+    "ru-RU": "Не удалось выделить видеопамять Vulkan, и ее версия была автоматически понижена.",
+    "ja-JP": "Vulkan ビデオ メモリの割り当てに失敗し、自動的にダウングレードされました",
+    "de-DE": "Die Zuweisung des Vulkan-Videospeichers ist fehlgeschlagen und wurde automatisch herabgestuft",
+    "fr-FR": "L'allocation de mémoire vidéo Vulkan a échoué et a été automatiquement rétrogradée",
+    "ko-KR": "Vulkan 비디오 메모리 할당이 실패하여 자동으로 다운그레이드되었습니다.",
+    "$files": ["src/lib/backend-i18n.ts(12025-12048)"],
+    "$id": 1695
+  },
+  "引擎启动异常: {detail}": {
+    "en-US": "Engine startup abnormality: {detail}",
+    "es-ES": "Anomalía en el arranque del motor: {detail}",
+    "ar-EG": "خلل في بدء تشغيل المحرك: {detail}",
+    "pt-PT": "Anormalidade na inicialização do mecanismo: {detail}",
+    "ru-RU": "Ненормальный запуск двигателя: {detail}",
+    "ja-JP": "エンジン始動異常: {detail}",
+    "de-DE": "Anomalie beim Motorstart: {detail}",
+    "fr-FR": "Anomalie de démarrage du moteur : {detail}",
+    "ko-KR": "엔진 시동 이상: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(12099-12119)"],
+    "$id": 1696
+  },
+  "启动 llama-server 失败: {detail}": {
+    "en-US": "Failed to start llama-server: {detail}",
+    "es-ES": "No se pudo iniciar el servidor llama: {detail}",
+    "ar-EG": "فشل في بدء تشغيل خادم اللاما: {detail}",
+    "pt-PT": "Falha ao iniciar o servidor lhama: {detail}",
+    "ru-RU": "Не удалось запустить lama-сервер: {detail}",
+    "ja-JP": "ラマサーバーの起動に失敗しました: {detail}",
+    "de-DE": "Lama-Server konnte nicht gestartet werden: {detail}",
+    "fr-FR": "Échec du démarrage du serveur Lama : {detail}",
+    "ko-KR": "라마 서버를 시작하지 못했습니다: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(12198-12230)"],
+    "$id": 1697
+  },
+  "构建健康检查客户端失败: {detail}": {
+    "en-US": "Failed to build health check client: {detail}",
+    "es-ES": "No se pudo crear el cliente de verificación de estado: {detail}",
+    "ar-EG": "فشل إنشاء عميل فحص السلامة: {detail}",
+    "pt-PT": "Falha ao criar o cliente de verificação de integridade: {detail}",
+    "ru-RU": "Не удалось создать клиент проверки работоспособности: {detail}",
+    "ja-JP": "ヘルスチェック クライアントの構築に失敗しました: {detail}",
+    "de-DE": "Fehler beim Erstellen des Health-Check-Clients: {detail}",
+    "fr-FR": "Échec de la création du client de vérification de l'état : {detail}",
+    "ko-KR": "상태 확인 클라이언트를 빌드하지 못했습니다: {detail}",
+    "$files": ["src/lib/backend-i18n.ts(12317-12342)"],
+    "$id": 1698
+  },
+  "llama-server 启动超时（{secs}秒），端口 {port} 不可达": {
+    "en-US": "Llama-server startup timeout ({secs} seconds), port {port} is unreachable",
+    "es-ES": "Tiempo de espera de inicio del servidor llama ({secs} segundos), el puerto {port} es inalcanzable",
+    "ar-EG": "انتهت مهلة بدء تشغيل خادم اللاما ({secs} ثانية)، والمنفذ {port} غير قابل للوصول",
+    "pt-PT": "Tempo limite de inicialização do servidor lhama ({secs} segundos), a porta {port} está inacessível",
+    "ru-RU": "Тайм-аут запуска llama-server ({secs} секунд), порт {port} недоступен",
+    "ja-JP": "ラマサーバーの起動タイムアウト ({secs} 秒)、ポート {port} に到達できません",
+    "de-DE": "Lama-Server-Startzeitüberschreitung ({secs} Sekunden), Port {port} ist nicht erreichbar",
+    "fr-FR": "Délai de démarrage du serveur Llama ({secs} secondes), le port {port} est inaccessible",
+    "ko-KR": "라마 서버 시작 시간 초과({secs}초), 포트 {port}에 연결할 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(12424-12468)"],
+    "$id": 1699
+  },
+  "llama-server 子进程已退出，端口 {port} 无法就绪": {
+    "en-US": "The llama-server child process has exited, port {port} cannot be ready",
+    "es-ES": "El proceso secundario del servidor llama ha cerrado, el puerto {port} no puede estar listo",
+    "ar-EG": "لقد تم الخروج من العملية الفرعية لخادم اللاما، ولا يمكن أن يكون المنفذ {port} جاهزًا",
+    "pt-PT": "O processo filho do servidor lhama foi encerrado, a porta {port} não pode estar pronta",
+    "ru-RU": "Дочерний процесс llama-server завершился, порт {port} не может быть готов",
+    "ja-JP": "ラマサーバーの子プロセスが終了しました。ポート {port} の準備ができません",
+    "de-DE": "Der untergeordnete Lama-Server-Prozess wurde beendet, Port {port} kann nicht bereit sein",
+    "fr-FR": "Le processus enfant du serveur Llama s'est arrêté, le port {port} ne peut pas être prêt",
+    "ko-KR": "라마 서버 하위 프로세스가 종료되었습니다. 포트 {port}을(를) 준비할 수 없습니다.",
+    "$files": ["src/lib/backend-i18n.ts(12592-12630)"],
+    "$id": 1700
+  },
+  "动态适配模型": {
+    "en-US": "Dynamic adaptation model",
+    "es-ES": "Modelo de adaptación dinámica",
+    "ar-EG": "نموذج التكيف الديناميكي",
+    "pt-PT": "Modelo de adaptação dinâmica",
+    "ru-RU": "модель динамической адаптации",
+    "ja-JP": "動的適応モデル",
+    "de-DE": "Dynamisches Anpassungsmodell",
+    "fr-FR": "Modèle d'adaptation dynamique",
+    "ko-KR": "동적 적응 모델",
+    "$files": ["src/lib/model-metadata-service.ts(6142-6152)"],
+    "$id": 1701
+  },
+  "路径不能为空": {
+    "en-US": "Path cannot be empty",
+    "es-ES": "La ruta no puede estar vacía.",
+    "ar-EG": "المسار لا يمكن أن يكون فارغًا  ",
+    "pt-PT": "O caminho não pode estar vazio",
+    "ru-RU": "Путь не может быть пустым",
+    "ja-JP": "パスを空にすることはできません",
+    "de-DE": "Der Pfad darf nicht leer sein",
+    "fr-FR": "Le chemin ne peut pas être vide",
+    "ko-KR": "경로가 비어 있을 수 없습니다.",
+    "$files": ["src/lib/path-utils.ts(4578-4588)"],
+    "$id": 1702
+  },
+  "路径只能包含英文字符、数字和常用符号，暂不支持中文等非英文字符": {
+    "en-US": "The path can only contain English characters, numbers, and common symbols. Chinese and other non-English characters are not currently supported.",
+    "es-ES": "La ruta solo puede contener caracteres, números y símbolos comunes en inglés. Actualmente no se admiten caracteres chinos ni otros caracteres distintos del inglés.",
+    "ar-EG": "يمكن أن يحتوي المسار على أحرف إنجليزية وأرقام ورموز شائعة فقط. الأحرف الصينية والأحرف غير الإنجليزية الأخرى غير مدعومة حاليًا.",
+    "pt-PT": "O caminho só pode conter caracteres, números e símbolos comuns do inglês. Atualmente, os caracteres chineses e outros caracteres não ingleses não são suportados.",
+    "ru-RU": "Путь может содержать только английские символы, цифры и общие символы. Китайские и другие неанглийские символы в настоящее время не поддерживаются.",
+    "ja-JP": "パスには英語の文字、数字、一般的な記号のみを含めることができます。中国語およびその他の英語以外の文字は現在サポートされていません。",
+    "de-DE": "Der Pfad darf nur englische Zeichen, Zahlen und allgemeine Symbole enthalten. Chinesische und andere nicht-englische Zeichen werden derzeit nicht unterstützt.",
+    "fr-FR": "Le chemin ne peut contenir que des caractères anglais, des chiffres et des symboles courants. Les caractères chinois et autres caractères non anglais ne sont actuellement pas pris en charge.",
+    "ko-KR": "경로에는 영어 문자, 숫자, 일반 기호만 포함될 수 있습니다. 중국어 및 기타 영어 이외의 문자는 현재 지원되지 않습니다.",
+    "$files": ["src/lib/path-utils.ts(4763-4798)"],
+    "$id": 1703
+  },
+  "路径过长（当前 {current} 字符），建议不超过 {max} 字符": {
+    "en-US": "The path is too long (currently {current} characters), it is recommended not to exceed {max} characters",
+    "es-ES": "La ruta es demasiado larga (actualmente {current} caracteres), se recomienda no exceder los {max} caracteres",
+    "ar-EG": "المسار طويل جدًا (حاليًا {current} حرفًا)، يوصى بعدم تجاوز {max} حرفًا",
+    "pt-PT": "O caminho é muito longo (atualmente {current} caracteres), é recomendado não exceder {max} caracteres",
+    "ru-RU": "Путь слишком длинный (в настоящее время {current} символов), рекомендуется не превышать {max} символов.",
+    "ja-JP": "パスが長すぎます (現在は {current} 文字)。{max} 文字を超えないようにすることをお勧めします",
+    "de-DE": "Der Pfad ist zu lang (derzeit {current} Zeichen). Es wird empfohlen, die Länge von {max} Zeichen nicht zu überschreiten",
+    "fr-FR": "Le chemin est trop long (actuellement {current} caractères), il est recommandé de ne pas dépasser {max} caractères",
+    "ko-KR": "경로가 너무 깁니다(현재 {current}자). {max}자를 초과하지 않는 것이 좋습니다.",
+    "$files": ["src/lib/path-utils.ts(4978-5018)"],
+    "$id": 1704
+  },
+  "请输入合法的 Windows 绝对路径（如 D:\\\\AI_Models）": {
+    "en-US": "Please enter a legal Windows absolute path (such as D:\\\\AI_Models)",
+    "es-ES": "Ingrese una ruta absoluta legal de Windows (como D:\\\\AI_Models)",
+    "ar-EG": "الرجاء إدخال المسار القانوني المطلق لنظام Windows (مثل D:\\\\AI_Models)",
+    "pt-PT": "Insira um caminho absoluto legal do Windows (como D:\\\\AI_Models)",
+    "ru-RU": "Введите допустимый абсолютный путь Windows (например, D:\\\\AI_Models).",
+    "ja-JP": "正当な Windows 絶対パス (D:\\\\AI_Models など) を入力してください。",
+    "de-DE": "Bitte geben Sie einen zulässigen absoluten Windows-Pfad ein (z. B. D:\\\\AI_Models).",
+    "fr-FR": "Veuillez saisir un chemin absolu Windows légal (tel que D:\\\\AI_Models)",
+    "ko-KR": "유효한 Windows 절대 경로(예: D:\\\\AI_Models)를 입력하세요.",
+    "$files": ["src/lib/path-utils.ts(5271-5311)"],
+    "$id": 1705
+  },
+  "路径包含非法字符（* ? \" < > |）": {
+    "en-US": "Path contains illegal characters (* ? \" < > |)",
+    "es-ES": "La ruta contiene caracteres no válidos (* ? \" < > |).",
+    "ar-EG": "المسار يحتوي على أحرف غير صالحة (* ? \\\" < > |)",
+    "pt-PT": "O caminho contém caracteres inválidos (* ? \" < > |)",
+    "ru-RU": "Путь содержит недопустимые символы (* ? \" < > |)",
+    "ja-JP": "パスに不正な文字 (* ? \" < > |) が含まれています",
+    "de-DE": "Der Pfad enthält ungültige Zeichen (* ? \" < > |)",
+    "fr-FR": "Le chemin contient des caractères invalides (* ? \" < > |)",
+    "ko-KR": "경로에 잘못된 문자(* ? \" < > |) 가 포함되어 있습니다.",
+    "$files": ["src/lib/path-utils.ts(5479-5504)"],
+    "$id": 1706
+  },
+  "请输入合法的 POSIX 绝对路径（如 /data/models）": {
+    "en-US": "Please enter a legal POSIX absolute path (such as /data/models)",
+    "es-ES": "Ingrese una ruta absoluta POSIX legal (como /data/models)",
+    "ar-EG": "الرجاء إدخال المسار القانوني المطلق لـ POSIX (مثل /data/models)",
+    "pt-PT": "Insira um caminho absoluto POSIX válido (como /data/models)",
+    "ru-RU": "Введите допустимый абсолютный путь POSIX (например, /data/models).",
+    "ja-JP": "正当な POSIX 絶対パス (/data/models など) を入力してください。",
+    "de-DE": "Bitte geben Sie einen zulässigen absoluten POSIX-Pfad ein (z. B. /data/models).",
+    "fr-FR": "Veuillez saisir un chemin absolu POSIX légal (tel que /data/models)",
+    "ko-KR": "유효한 POSIX 절대 경로(예: /data/models)를 입력하세요.",
+    "$files": ["src/lib/path-utils.ts(5599-5636)"],
+    "$id": 1707
+  },
+  "启动服务异常": {
+    "en-US": "Exception when starting service",
+    "es-ES": "Excepción al iniciar el servicio",
+    "ar-EG": "استثناء عند بدء الخدمة",
+    "pt-PT": "Exceção ao iniciar o serviço",
+    "ru-RU": "Исключение при запуске службы",
+    "ja-JP": "サービス開始時の例外",
+    "de-DE": "Ausnahme beim Start des Dienstes",
+    "fr-FR": "Exception lors du démarrage du service",
+    "ko-KR": "서비스 시작 시 예외",
+    "$files": ["src/stores/engine-store.ts(32758-32768)"],
+    "$id": 1708
+  },
+  "停止服务失败": {
+    "en-US": "Failed to stop service",
+    "es-ES": "No se pudo detener el servicio",
+    "ar-EG": "فشل في إيقاف الخدمة",
+    "pt-PT": "Falha ao interromper o serviço",
+    "ru-RU": "Не удалось остановить службу",
+    "ja-JP": "サービスの停止に失敗しました",
+    "de-DE": "Der Dienst konnte nicht beendet werden",
+    "fr-FR": "Échec de l'arrêt du service",
+    "ko-KR": "서비스를 중지하지 못했습니다.",
+    "$files": ["src/stores/engine-store.ts(33193-33203)"],
+    "$id": 1709
+  },
+  "停止服务异常": {
+    "en-US": "Stop service exception",
+    "es-ES": "Detener excepción de servicio",
+    "ar-EG": "إيقاف استثناء الخدمة",
+    "pt-PT": "Parar exceção de serviço",
+    "ru-RU": "Остановить исключение службы",
+    "ja-JP": "サービス停止例外",
+    "de-DE": "Dienstausnahme stoppen",
+    "fr-FR": "Arrêter l'exception de service",
+    "ko-KR": "서비스 예외 중지",
+    "$files": ["src/stores/engine-store.ts(33338-33348)"],
+    "$id": 1710
+  },
+  "Qwen 3.5 0.8B (内置快速)": {
+    "en-US": "Qwen 3.5 0.8B (built-in fast)",
+    "es-ES": "Qwen 3.5 0.8B (rápido incorporado)",
+    "ar-EG": "Qwen 3.5 0.8B (مدمج سريع)",
+    "pt-PT": "Qwen 3.5 0.8B (rápido integrado)",
+    "ru-RU": "Qwen 3.5 0.8B (встроенный быстрый)",
+    "ja-JP": "Qwen 3.5 0.8B (高速内蔵)",
+    "de-DE": "Qwen 3.5 0.8B (integriert schnell)",
+    "fr-FR": "Qwen 3.5 0.8B (rapide intégré)",
+    "ko-KR": "Qwen 3.5 0.8B (빠른 내장)",
+    "$files": ["src/components/common/Footer.tsx(3152-3176)"],
+    "$id": 1711
+  },
+  "基准端口: {port}": {
+    "en-US": "Base port: {port}",
+    "es-ES": "Puerto base: {port}",
+    "ar-EG": "المنفذ الأساسي: {port}",
+    "pt-PT": "Porta base: {port}",
+    "ru-RU": "Базовый порт: {port}",
+    "ja-JP": "ベースポート: {port}",
+    "de-DE": "Basisport: {port}",
+    "fr-FR": "Port de base : {port}",
+    "ko-KR": "기본 포트: {port}",
+    "$files": ["src/components/engine/engine-table.tsx(3718-3734)"],
+    "$id": 1712
+  },
+  "校验解压中...": {
+    "en-US": "Verification and decompression in progress...",
+    "es-ES": "Verificación y descompresión en curso...",
+    "ar-EG": "جارٍ التحقق وإلغاء الضغط...",
+    "pt-PT": "Verificação e descompressão em andamento...",
+    "ru-RU": "Выполняется проверка и распаковка...",
+    "ja-JP": "検証と解凍が進行中です...",
+    "de-DE": "Überprüfung und Dekomprimierung im Gange...",
+    "fr-FR": "Vérification et décompression en cours...",
+    "ko-KR": "확인 및 압축 해제 진행 중...",
+    "$files": ["src/components/engine/engine-table.tsx(9684-9696)"],
+    "$id": 1713
+  },
+  "下载中 {progress}%": {
+    "en-US": "Downloading {progress}%",
+    "es-ES": "Descargando {progress}%",
+    "ar-EG": "جارٍ التنزيل {progress}%",
+    "pt-PT": "Baixando {progress}%",
+    "ru-RU": "Загрузка {progress} %",
+    "ja-JP": "{progress}% をダウンロード中",
+    "de-DE": "{progress} % werden heruntergeladen",
+    "fr-FR": "Téléchargement de {progress} %",
+    "ko-KR": "{progress}% 다운로드 중",
+    "$files": ["src/components/engine/engine-table.tsx(9732-9751)"],
+    "$id": 1714
+  },
+  "最新版本: {version}": {
+    "en-US": "Latest version: {version}",
+    "es-ES": "Última versión: {version}",
+    "ar-EG": "أحدث إصدار: {version}",
+    "pt-PT": "Versão mais recente: {version}",
+    "ru-RU": "Последняя версия: {version}",
+    "ja-JP": "最新バージョン: {version}",
+    "de-DE": "Neueste Version: {version}",
+    "fr-FR": "Dernière version : {version}",
+    "ko-KR": "최신 버전: {version}",
+    "$files": ["src/components/engine/engine-table.tsx(14295-14314)"],
+    "$id": 1715
+  },
+  "{backend} (待命)": {
+    "en-US": "{backend} (standby)",
+    "es-ES": "{backend} (apoyar)",
+    "ar-EG": "{backend} (تعليق)",
+    "pt-PT": "{backend} (espera)",
+    "ru-RU": "{backend} (поддерживать)",
+    "ja-JP": "{backend} （待機する）",
+    "de-DE": "{backend} (stehen zu)",
+    "fr-FR": "{backend} (attendre)",
+    "ko-KR": "{backend}(대기)",
+    "$files": ["src/components/hardware/hardware-card.tsx(1719-1737)"],
+    "$id": 1716
+  },
+  "低": {
+    "en-US": "Low",
+    "es-ES": "Bajo",
+    "ar-EG": "قليل",
+    "pt-PT": "Baixo",
+    "ru-RU": "Низкий",
+    "ja-JP": "低い",
+    "de-DE": "Niedrig",
+    "fr-FR": "Faible",
+    "ko-KR": "낮은",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(915-920)"],
+    "$id": 1717
+  },
+  "中": {
+    "en-US": "Medium",
+    "es-ES": "Medio",
+    "ar-EG": "متوسط",
+    "pt-PT": "Médio",
+    "ru-RU": "Средне",
+    "ja-JP": "真ん中",
+    "de-DE": "Mitte",
+    "fr-FR": "Moyen",
+    "ko-KR": "중간",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1032-1037)"],
+    "$id": 1718,
+    "$reviewed": {
+      "ar-EG": "91fa23bd",
+      "de-DE": "649ad246",
+      "en-US": "d404968e",
+      "es-ES": "5ae9f5bf",
+      "fr-FR": "de03c108",
+      "ko-KR": "c7e54fe9",
+      "pt-PT": "4f48c19e",
+      "ru-RU": "0a48a6fa"
+    }
+  },
+  "高": {
+    "en-US": "High",
+    "es-ES": "Alto",
+    "ar-EG": "مرتفع",
+    "pt-PT": "Alto",
+    "ru-RU": "Высоко",
+    "ja-JP": "高い",
+    "de-DE": "Hoch",
+    "fr-FR": "Élevé",
+    "ko-KR": "높음",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1187-1192)"],
+    "$id": 1719,
+    "$reviewed": {
+      "ar-EG": "76d89630",
+      "de-DE": "bc2ace52",
+      "en-US": "b1a5954a",
+      "es-ES": "f46edd02",
+      "fr-FR": "47be0098",
+      "ko-KR": "962636f4",
+      "pt-PT": "f46edd02",
+      "ru-RU": "d7ca8e9c"
+    }
+  },
+  "严重": {
+    "en-US": "Serious",
+    "es-ES": "Grave",
+    "ar-EG": "جاد",
+    "pt-PT": "Sério",
+    "ru-RU": "серьезный",
+    "ja-JP": "深刻な",
+    "de-DE": "Ernst",
+    "fr-FR": "Sérieux",
+    "ko-KR": "심각한",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1350-1356)"],
+    "$id": 1720
+  },
+  "f16 (无损/高显存)": {
+    "en-US": "F16 (lossless/high memory)",
+    "es-ES": "F16 (sin pérdidas/alta memoria)",
+    "ar-EG": "f16 (ذاكرة عالية/بدون فقدان)",
+    "pt-PT": "F16 (sem perdas/memória alta)",
+    "ru-RU": "f16 (без потерь/высокая память)",
+    "ja-JP": "f16 (ロスレス/ハイメモリ)",
+    "de-DE": "F16 (verlustfreier/hoher Speicher)",
+    "fr-FR": "F16 (sans perte/mémoire élevée)",
+    "ko-KR": "f16(무손실/고메모리)",
+    "$files": ["src/components/model/model-param-drawer.tsx(25849-25865)"],
+    "$id": 1721
+  },
+  "q8_0 (省50%显存•推荐)": {
+    "en-US": "Q8_0 (Save 50% video memory·Recommended)",
+    "es-ES": "Q8_0 (Ahorra 50% de memoria de video·Recomendado)",
+    "ar-EG": "q8_0 (توفير 50% من ذاكرة الفيديو·موصى به)",
+    "pt-PT": "Q8_0 (Economize 50% de memória de vídeo·Recomendado)",
+    "ru-RU": "q8_0 (Экономия 50 % видеопамяти·рекомендуется)",
+    "ja-JP": "q8_0 (ビデオメモリを50%節約・推奨)",
+    "de-DE": "Q8_0 (Sparen Sie 50 % Videospeicher·Empfohlen)",
+    "fr-FR": "Q8_0 (Économisez 50 % de la mémoire vidéo·Recommandé)",
+    "ko-KR": "q8_0 (비디오 메모리 50% 절약·권장)",
+    "$files": ["src/components/model/model-param-drawer.tsx(25912-25932)"],
+    "$id": 1722
+  },
+  "q4_0 (极致轻量)": {
+    "en-US": "Q4_0 (extremely lightweight)",
+    "es-ES": "Q4_0 (extremadamente ligero)",
+    "ar-EG": "q4_0 (خفيف الوزن للغاية)",
+    "pt-PT": "Q4_0 (extremamente leve)",
+    "ru-RU": "q4_0 (очень легкий)",
+    "ja-JP": "q4_0 (非常に軽量)",
+    "de-DE": "Q4_0 (extrem leicht)",
+    "fr-FR": "Q4_0 (extrêmement léger)",
+    "ko-KR": "q4_0 (초경량)",
+    "$files": ["src/components/model/model-param-drawer.tsx(25979-25994)"],
+    "$id": 1723
   }
 }
