@@ -60,6 +60,7 @@ const ts = loadTypeScript()
 
 const MONOREPO_RENDERER_DIRS = [
   'apps/desktop/src/renderer',
+  'apps/desktop/src/electron/runtime-services/system/catalog-seeds.ts',
   'apps/firefly-ai-engine/src'
 ]
 
@@ -97,14 +98,17 @@ function parseCliArgs(argv) {
     else if (arg === '--rust-all') rustAll = true
     else if (arg === '--no-rust') noRust = true
     else if (arg.startsWith('--dir=')) customDirs.push(arg.slice('--dir='.length))
-    else if (arg.startsWith('--rust-file=')) customRustTargets.push(arg.slice('--rust-file='.length))
+    else if (arg.startsWith('--rust-file='))
+      customRustTargets.push(arg.slice('--rust-file='.length))
   }
 
   return { scanAll, rustAll, noRust, customDirs, customRustTargets }
 }
 
 function resolveScanTargets() {
-  const { scanAll, rustAll, noRust, customDirs, customRustTargets } = parseCliArgs(process.argv.slice(2))
+  const { scanAll, rustAll, noRust, customDirs, customRustTargets } = parseCliArgs(
+    process.argv.slice(2)
+  )
 
   const isMonorepo =
     fs.existsSync(path.join(ROOT_DIR, 'apps', 'desktop', 'src', 'renderer')) ||
@@ -124,7 +128,7 @@ function resolveScanTargets() {
   } else if (isEngineStandalone) {
     tsDirs = ['src']
   } else if (isDesktopStandalone) {
-    tsDirs = ['src/renderer']
+    tsDirs = ['src/renderer', 'src/electron/runtime-services/system/catalog-seeds.ts']
   } else {
     tsDirs = []
   }
@@ -250,9 +254,16 @@ function getAllFiles(dirPath, extRegex, fileList = []) {
     const fullPath = path.join(dirPath, entry.name)
     if (entry.isDirectory()) {
       if (
-        ['node_modules', 'dist', 'target', '.git', '.vite', '__tests__', 'generated', 'locales'].includes(
-          entry.name
-        )
+        [
+          'node_modules',
+          'dist',
+          'target',
+          '.git',
+          '.vite',
+          '__tests__',
+          'generated',
+          'locales'
+        ].includes(entry.name)
       ) {
         continue
       }
@@ -385,13 +396,13 @@ function classifyDynamicTArg(arg0) {
     return '禁止双重包裹 t(t(...))'
   }
   if (ts.isTemplateExpression(arg0)) {
-    return 't() 不支持带 ${...} 插值的模板字符串（构建期无法提取），请改用占位符如 t(\'...{key}...\', { key })'
+    return "t() 不支持带 ${...} 插值的模板字符串（构建期无法提取），请改用占位符如 t('...{key}...', { key })"
   }
   if (ts.isBinaryExpression(arg0) && arg0.operatorToken.kind === ts.SyntaxKind.PlusToken) {
     return 't() 不支持字符串拼接（构建期无法提取），请改用占位符插值'
   }
   if (ts.isConditionalExpression(arg0)) {
-    return 't() 不支持三元表达式（构建期无法提取），请改写为 cond ? t(\'A\') : t(\'B\')'
+    return "t() 不支持三元表达式（构建期无法提取），请改写为 cond ? t('A') : t('B')"
   }
   return 't() 仅支持静态字符串字面量（构建期静态替换），禁止传入变量/属性/函数调用；如确为后端或数据库动态词条请显式加 // i18n-dynamic-ok'
 }
@@ -697,7 +708,7 @@ function inspectRustFile(filePath) {
                     code: rawLine.trim(),
                     suspect,
                     reason:
-                      'Rust 后端面向 UI 的契约字段/错误消息禁止硬编码中文，请改用受控码（如 [I18N:CODE] 或枚举码）并在前端通过静态 t(\'...\') 翻译；确属内部日志请改用 info!/warn!/error! 或标注 // i18n-disable-line',
+                      "Rust 后端面向 UI 的契约字段/错误消息禁止硬编码中文，请改用受控码（如 [I18N:CODE] 或枚举码）并在前端通过静态 t('...') 翻译；确属内部日志请改用 info!/warn!/error! 或标注 // i18n-disable-line",
                     isTemplateBlock: false
                   })
                 }
@@ -746,7 +757,7 @@ function inspectRustFile(filePath) {
                   code: rawLine.trim(),
                   suspect,
                   reason:
-                    'Rust 后端面向 UI 的契约字段/错误消息禁止硬编码中文，请改用受控码（如 [I18N:CODE] 或枚举码）并在前端通过静态 t(\'...\') 翻译；确属内部日志请改用 info!/warn!/error! 或标注 // i18n-disable-line',
+                    "Rust 后端面向 UI 的契约字段/错误消息禁止硬编码中文，请改用受控码（如 [I18N:CODE] 或枚举码）并在前端通过静态 t('...') 翻译；确属内部日志请改用 info!/warn!/error! 或标注 // i18n-disable-line",
                   isTemplateBlock: false
                 })
               }

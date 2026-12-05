@@ -36,6 +36,8 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
   onConfirmDownload
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   // 1. 获取硬件自适应推荐初始配置
   const rec = useMemo(() => recommendComponentsForModel(model, hardware), [model, hardware])
@@ -58,34 +60,54 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
     })
   }, [rec])
 
-  // 3. 点击外部或按 ESC 自动关闭
+  // 3. 点击外部、外部容器滚动或按 ESC 自动关闭（严禁因弹窗内部列表滚动或点击内部元素误关闭）
   useEffect(() => {
     if (!isOpen) return
 
-    const handlePointerDown = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        onClose()
+    const isInsidePopover = (target: EventTarget | null, event?: Event): boolean => {
+      const el = popoverRef.current
+      if (!el) return false
+      if (target instanceof Node && el.contains(target)) return true
+      if (event && typeof event.composedPath === 'function') {
+        return event.composedPath().includes(el)
       }
+      return false
+    }
+
+    const handlePointerDown = (e: MouseEvent) => {
+      if (!isInsidePopover(e.target, e)) {
+        onCloseRef.current()
+      }
+    }
+
+    const handleScroll = (e: Event) => {
+      // 忽略弹窗内部组件列表（overflow-y-auto）自身的滚动及点击焦点自动滚入触发的 scroll 事件
+      if (isInsidePopover(e.target, e)) return
+      onCloseRef.current()
+    }
+
+    const handleResize = () => {
+      onCloseRef.current()
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose()
+        onCloseRef.current()
       }
     }
 
-    window.addEventListener('resize', onClose)
-    window.addEventListener('scroll', onClose, true)
+    window.addEventListener('resize', handleResize)
+    window.addEventListener('scroll', handleScroll, true)
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
 
     return () => {
-      window.removeEventListener('resize', onClose)
-      window.removeEventListener('scroll', onClose, true)
+      window.removeEventListener('resize', handleResize)
+      window.removeEventListener('scroll', handleScroll, true)
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
     }
-  }, [isOpen, onClose])
+  }, [isOpen])
 
   // 4. 实时计算当前所选项的总下载体积与预估显存
   const compMap = useMemo(() => {
@@ -196,6 +218,8 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
     <div
       ref={popoverRef}
       style={popoverStyle}
+      onMouseDown={e => e.stopPropagation()}
+      onClick={e => e.stopPropagation()}
       className="rounded-xl border border-border/80 bg-popover/95 p-4 text-popover-foreground shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150"
       role="dialog"
       aria-modal="true"
@@ -289,15 +313,15 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
 
       {/* 底部：显存预估与下载确认 */}
       <div className="mt-3 border-t border-border/50 pt-3">
-        <div className="flex items-center justify-between text-xs mb-2.5">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-1">
+        <div className="flex flex-col gap-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1 whitespace-nowrap">
               <span className="text-muted-foreground">{t('合计下载')}:</span>
               <span className="font-mono font-bold text-foreground">
                 {formatSizeFromGB(currentTotalSizeGB)}
               </span>
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 whitespace-nowrap">
               <span className="text-muted-foreground">{t('预估显存')}:</span>
               <span
                 className={`font-mono font-bold ${
@@ -318,7 +342,7 @@ export const ModelDownloadPopover: React.FC<ModelDownloadPopoverProps> = ({
           <Button
             size="sm"
             onClick={handleConfirm}
-            className="px-3.5 text-xs font-bold shadow-sm"
+            className="w-full px-3.5 text-xs font-bold shadow-sm whitespace-nowrap"
           >
             {t('按所选下载')} ({formatSizeFromGB(currentTotalSizeGB)})
           </Button>

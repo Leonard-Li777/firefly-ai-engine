@@ -343,28 +343,30 @@ export const App: React.FC = () => {
       {/* 吸顶 Tab 栏：自然作为第 2 行固定 Flex 项，纹丝不动绝无滚动位移 */}
       <div className="shrink-0 z-40 bg-background/95 backdrop-blur-md border-b border-border/70 px-6 shadow-2xs">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
-          <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="w-full">
-            <TabsList className="flex justify-start h-12 bg-transparent p-0 rounded-none gap-2 shadow-none border-b-0 overflow-x-auto no-scrollbar">
+          <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="w-full min-w-0">
+            <TabsList className="flex flex-nowrap justify-start w-full min-w-0 h-12 bg-transparent p-0 rounded-none gap-1 shadow-none border-b-0 overflow-hidden">
               {/* Tab 1: 仪表板 Dashboard */}
               <TabsTrigger
                 value="dashboard"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                title={t('仪表盘')}
+                className="px-3 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none min-w-0 shrink"
               >
-                <LayoutDashboard className="h-4 w-4 text-inherit" />
-                <span>{t('仪表盘')}</span>
+                <LayoutDashboard className="h-4 w-4 text-inherit shrink-0" />
+                <span className="truncate min-w-0">{t('仪表盘')}</span>
               </TabsTrigger>
 
               {/* Tab 2: 模型管理与存储 */}
               <TabsTrigger
                 value="models"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                title={t('模型管理')}
+                className="px-3 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none min-w-0 shrink"
               >
-                <Boxes className="h-4 w-4 text-inherit" />
-                <span>{t('模型管理')}</span>
+                <Boxes className="h-4 w-4 text-inherit shrink-0" />
+                <span className="truncate min-w-0">{t('模型管理')}</span>
                 {activeDownloadsCount > 0 && (
                   <Badge
                     variant="default"
-                    className="text-[10px] h-4.5 px-1.5 font-bold animate-pulse bg-primary text-primary-foreground"
+                    className="text-[10px] h-4.5 px-1.5 font-bold animate-pulse bg-primary text-primary-foreground shrink-0"
                   >
                     {t('下载中')} ({activeDownloadsCount})
                   </Badge>
@@ -374,37 +376,41 @@ export const App: React.FC = () => {
               {/* Tab 3: 引擎与硬件 */}
               <TabsTrigger
                 value="engine"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                title={t('引擎与硬件')}
+                className="px-3 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none min-w-0 shrink"
               >
-                <Sliders className="h-4 w-4 text-inherit" />
-                <span>{t('引擎与硬件')}</span>
+                <Sliders className="h-4 w-4 text-inherit shrink-0" />
+                <span className="truncate min-w-0">{t('引擎与硬件')}</span>
               </TabsTrigger>
 
               {/* Tab 4: 与本地AI私密聊天 */}
               <TabsTrigger
                 value="chat"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-purple-500 data-[state=active]:bg-purple-500/10 data-[state=active]:text-purple-600 dark:data-[state=active]:text-purple-400 data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                title={t('与本地AI私密聊天')}
+                className="px-3 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-purple-500 data-[state=active]:bg-purple-500/10 data-[state=active]:text-purple-600 dark:data-[state=active]:text-purple-400 data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none min-w-0 shrink"
               >
-                <Bot className="h-4 w-4 text-inherit" />
-                <span>{t('与本地AI私密聊天')}</span>
+                <Bot className="h-4 w-4 text-inherit shrink-0" />
+                <span className="truncate min-w-0">{t('与本地AI私密聊天')}</span>
               </TabsTrigger>
 
               {/* Tab 5: 运行日志 */}
               <TabsTrigger
                 value="logs"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                title={t('运行日志')}
+                className="px-3 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none min-w-0 shrink"
               >
-                <Terminal className="h-4 w-4 text-inherit" />
-                <span>{t('运行日志')}</span>
+                <Terminal className="h-4 w-4 text-inherit shrink-0" />
+                <span className="truncate min-w-0">{t('运行日志')}</span>
               </TabsTrigger>
 
               {/* Tab 6: 第三方应用对接与 API 地址（最后） */}
               <TabsTrigger
                 value="api"
-                className="px-4 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none shrink-0"
+                title={t('第三方对接')}
+                className="px-3 h-full rounded-none font-bold text-sm data-[state=active]:border-b-[3px] data-[state=active]:border-primary data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=inactive]:text-muted-foreground transition-all border-b-[3px] border-transparent hover:text-foreground hover:bg-muted/30 relative flex items-center gap-2 shadow-none min-w-0 shrink"
               >
-                <ExternalLink className="h-4 w-4 text-inherit" />
-                <span>{t('第三方对接')}</span>
+                <ExternalLink className="h-4 w-4 text-inherit shrink-0" />
+                <span className="truncate min-w-0">{t('第三方对接')}</span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
