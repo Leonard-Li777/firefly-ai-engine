@@ -95,22 +95,40 @@ export const EngineTable: React.FC = () => {
         <table className="w-full text-left border-collapse min-w-[760px]">
           <thead>
             <tr className="border-b border-border/60 bg-muted/40">
-              <th className="p-3 text-xs font-semibold text-muted-foreground uppercase text-left pl-4 w-[22%]">
+              <th
+                className="p-3 text-xs font-semibold text-muted-foreground uppercase text-left pl-4 w-[20%] whitespace-nowrap"
+                title={t('AI 引擎')}
+              >
                 {t('AI 引擎')}
               </th>
-              <th className="p-3 text-xs font-semibold text-muted-foreground uppercase text-center w-[12%]">
+              <th
+                className="p-3 text-xs font-semibold text-muted-foreground uppercase text-center w-[14%] whitespace-nowrap"
+                title={t('适配类型')}
+              >
                 {t('适配类型')}
               </th>
-              <th className="p-3 text-xs font-semibold text-muted-foreground uppercase text-center w-[11%]">
+              <th
+                className="p-3 text-xs font-semibold text-muted-foreground uppercase text-center w-[12%] whitespace-nowrap"
+                title={t('引擎大小')}
+              >
                 {t('引擎大小')}
               </th>
-              <th className="p-3 text-xs font-semibold text-muted-foreground uppercase text-left">
+              <th
+                className="p-3 text-xs font-semibold text-muted-foreground uppercase text-left whitespace-nowrap"
+                title={t('性能说明')}
+              >
                 {t('性能说明')}
               </th>
-              <th className="p-3 text-xs font-semibold text-muted-foreground uppercase text-right w-[15%]">
+              <th
+                className="p-3 text-xs font-semibold text-muted-foreground uppercase text-right w-[15%] whitespace-nowrap"
+                title={t('下载引擎')}
+              >
                 {t('下载引擎')}
               </th>
-              <th className="p-3 text-xs font-semibold text-muted-foreground uppercase text-right pr-4 w-[15%]">
+              <th
+                className="p-3 text-xs font-semibold text-muted-foreground uppercase text-right pr-4 w-[15%] whitespace-nowrap"
+                title={t('当前引擎')}
+              >
                 {t('当前引擎')}
               </th>
             </tr>

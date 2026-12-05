@@ -107,21 +107,35 @@ export const INTELLIGENCE_CONFIG = getIntelligenceConfig
  * 描述、本地路径、状态与操作按钮各自独占整行子行，不参与网格。
  */
 const MODEL_GRID =
-  'grid grid-cols-[minmax(0,1fr)_72px_104px_52px_88px_72px_60px] items-center gap-x-3'
+  'grid grid-cols-[minmax(140px,1fr)_84px_108px_68px_96px_80px_76px] items-center gap-x-3'
 
 /** 表头行：各列标题（小号弱化文字，与数据主行共用网格模板） */
 const ModelColumnHeader: React.FC = () => {
   return (
     <div
-      className={`${MODEL_GRID} border-b border-border/50 bg-muted/30 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground`}
+      className={`${MODEL_GRID} border-b border-border/50 bg-muted/30 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground overflow-hidden`}
     >
-      <span className="min-w-0 truncate">{t('模型名称')}</span>
-      <span>{t('智能程度')}</span>
-      <span>{t('能力')}</span>
-      <span>{t('参数量')}</span>
-      <span>{t('量化精度')}</span>
-      <span className="text-right">{t('模型大小')}</span>
-      <span className="text-right">{t('预估显存')}</span>
+      <span className="min-w-0 truncate block" title={t('模型名称')}>
+        {t('模型名称')}
+      </span>
+      <span className="min-w-0 truncate block" title={t('智能程度')}>
+        {t('智能程度')}
+      </span>
+      <span className="min-w-0 truncate block" title={t('能力')}>
+        {t('能力')}
+      </span>
+      <span className="min-w-0 truncate block" title={t('参数量')}>
+        {t('参数量')}
+      </span>
+      <span className="min-w-0 truncate block" title={t('量化精度')}>
+        {t('量化精度')}
+      </span>
+      <span className="min-w-0 truncate block text-right" title={t('模型大小')}>
+        {t('模型大小')}
+      </span>
+      <span className="min-w-0 truncate block text-right" title={t('预估显存')}>
+        {t('预估显存')}
+      </span>
     </div>
   )
 }
