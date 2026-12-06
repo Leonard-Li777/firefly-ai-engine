@@ -3430,6 +3430,44 @@ async fn start_model_download(
     }))
 }
 
+/// HuggingFace 官方直连不可达时的国内镜像端点
+const HF_MIRROR_ENDPOINT: &str = "https://hf-mirror.com";
+/// HuggingFace 官方直连探测 URL（须绕过系统代理，对齐 llama-model-download 内部 cpp-httplib 直连行为）
+const HF_OFFICIAL_PROBE_URL: &str = "https://huggingface.co/";
+
+/// 决定传给 llama-model-download 的 HF_ENDPOINT：
+/// 1. 环境变量已显式配置非空 `HF_ENDPOINT` 时严格尊重（去除末尾 `/`）
+/// 2. 未配置且直连 `huggingface.co` 可达时返回 `None`（沿用下载器默认官方源）
+/// 3. 未配置且直连不可达时自动回退到 `https://hf-mirror.com`
+///    （cpp-httplib 不读取 HTTP_PROXY/HTTPS_PROXY，系统代理开启但未开 TUN 时直连会超时）
+pub(crate) fn resolve_hf_endpoint(
+    existing_env: Option<&str>,
+    direct_hf_reachable: bool,
+) -> Option<String> {
+    if let Some(custom) = existing_env.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(custom.trim_end_matches('/').to_string());
+    }
+    if direct_hf_reachable {
+        None
+    } else {
+        Some(HF_MIRROR_ENDPOINT.to_string())
+    }
+}
+
+/// 探测本机不经过代理能否直连 huggingface.co（与 cpp-httplib 行为一致）
+async fn probe_huggingface_direct() -> bool {
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .timeout(std::time::Duration::from_secs(4))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    client.head(HF_OFFICIAL_PROBE_URL).send().await.is_ok()
+}
+
 /// 实际执行模型下载（spawn llama-model-download --json，移植桌面端完整健壮性逻辑）
 async fn run_model_download(
     task_id: String,
@@ -3549,12 +3587,37 @@ async fn run_model_download(
         .env("STDBUF_OUT", "0")
         .env("STDBUF_ERR", "0");
 
-    // 智能代理处理：如果下载 ModelScope 模型，配置 NO_PROXY 确保直连阿里 CDN
+    // 智能代理与镜像端点处理：
+    // - ModelScope (-ms)：配置 NO_PROXY 确保直连阿里 CDN
+    // - HuggingFace (-hf)：llama-model-download 底层 cpp-httplib 不支持 HTTP_PROXY/HTTPS_PROXY，
+    //   仅读取 HF_ENDPOINT；若未显式设置且直连 huggingface.co 不可达，自动回退到 hf-mirror.com
     let is_modelscope = source_flag == "-ms";
     if is_modelscope {
         let domains = "modelscope.cn,*.modelscope.cn,aliyun.com,*.aliyun.com,aliyuncs.com,*.aliyuncs.com,hf-mirror.com";
         cmd.env("no_proxy", domains);
         cmd.env("NO_PROXY", domains);
+    } else if source_flag == "-hf" {
+        let existing_hf_endpoint = std::env::var("HF_ENDPOINT").ok();
+        let has_custom = existing_hf_endpoint
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let direct_reachable = if has_custom {
+            true
+        } else {
+            probe_huggingface_direct().await
+        };
+        if let Some(endpoint) = resolve_hf_endpoint(existing_hf_endpoint.as_deref(), direct_reachable) {
+            if has_custom {
+                info!("[模型下载] 使用环境变量指定的 HF_ENDPOINT={}", endpoint);
+            } else {
+                info!(
+                    "[模型下载] 直连 huggingface.co 不可达（llama-model-download 不走系统代理），自动切换 HF_ENDPOINT={}",
+                    endpoint
+                );
+            }
+            cmd.env("HF_ENDPOINT", &endpoint);
+        }
     }
 
     // 关闭输入，重定向输出
@@ -5150,6 +5213,31 @@ mod tests {
         assert_eq!(
             judge_model_download_outcome(false, true, false),
             ModelDownloadVerdict::Failed
+        );
+    }
+
+    #[test]
+    fn hf_endpoint_respects_custom_env_and_falls_back_to_mirror_when_direct_unreachable() {
+        // 显式环境变量优先（去除末尾斜杠），不受直连探测结果影响
+        assert_eq!(
+            resolve_hf_endpoint(Some(" https://my-mirror.example.com/ "), false),
+            Some("https://my-mirror.example.com".to_string())
+        );
+        assert_eq!(
+            resolve_hf_endpoint(Some("https://huggingface.co/"), true),
+            Some("https://huggingface.co".to_string())
+        );
+        // 空串/空白视作未配置
+        assert_eq!(resolve_hf_endpoint(Some("   "), true), None);
+        assert_eq!(
+            resolve_hf_endpoint(Some("   "), false),
+            Some(HF_MIRROR_ENDPOINT.to_string())
+        );
+        // 未配置时：直连可达沿用官方默认（None），不可达自动回退 hf-mirror
+        assert_eq!(resolve_hf_endpoint(None, true), None);
+        assert_eq!(
+            resolve_hf_endpoint(None, false),
+            Some(HF_MIRROR_ENDPOINT.to_string())
         );
     }
 
