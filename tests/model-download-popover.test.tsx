@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, fireEvent, screen } from '@testing-library/react'
 import { ModelDownloadPopover } from '../src/components/model/model-download-popover'
