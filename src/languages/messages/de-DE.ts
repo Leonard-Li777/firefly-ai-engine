@@ -494,7 +494,7 @@ export default  {
     "1637": "Hauptkomponenten des Motors auspacken...",
     "1638": "CUDA-Laufzeitkomponente (cudart) wird heruntergeladen...",
     "1639": "CUDA-Laufzeitkomponenten werden entpackt...",
-    "1640": "Die Version des NVIDIA-Grafikkartentreibers ist zu alt und wurde automatisch auf den {to}-Engine-Betrieb heruntergestuft. Es wird empfohlen, die offizielle Website aufzurufen, um den Treiber zu aktualisieren und die höchste Leistungsbeschleunigung zu ermöglichen.",
+    "1640": "Die Version des NVIDIA-Grafikkartentreibers ist zu alt und wurde automatisch auf den {to}-Engine-Betrieb heruntergestuft. Es wird empfohlen, die offizielle Website aufzurufen, um den Treiber zu aktualisieren und die höchste {from}-Leistungsbeschleunigung zu ermöglichen.",
     "1641": "Nicht genügend Videospeicher (OOM), automatisches Downgrade von {from} auf {to}, Engine läuft. Reduzieren Sie für eine höhere Leistung andere GPU-intensive Prozesse.",
     "1642": "Die erforderliche Laufzeitbibliothek (DLL/SO) für {from} fehlt und wurde automatisch auf die {to}-Engine heruntergestuft. Bitte installieren Sie das entsprechende Engine-Paket neu.",
     "1643": "Der aktuellen CPU fehlt der für diese Engine erforderliche High-Level-Befehlssatz (z. B. AVX2) und sie wurde automatisch von {from} heruntergestuft, um auf der kompatibleren {to}-Engine ausgeführt zu werden.",

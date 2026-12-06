@@ -1071,11 +1071,14 @@
     "pt-PT": "A versão do driver da placa gráfica NVIDIA é muito antiga e foi automaticamente rebaixada para operação do mecanismo {to}. É recomendável acessar o site oficial para atualizar o driver e ativar a aceleração {from} de maior desempenho.",
     "ru-RU": "Версия драйвера видеокарты NVIDIA слишком старая, и ее версия была автоматически понижена до уровня {to}. Рекомендуется зайти на официальный сайт и обновить драйвер, чтобы обеспечить максимальную производительность {from} ускорения.",
     "ja-JP": "NVIDIA グラフィック カード ドライバのバージョンが古すぎるため、{to} エンジン動作に自動的にダウングレードされました。最高のパフォーマンスの {from} アクセラレーションを可能にするために、公式ウェブサイトにアクセスしてドライバーを更新することをお勧めします。",
-    "de-DE": "Die Version des NVIDIA-Grafikkartentreibers ist zu alt und wurde automatisch auf den {to}-Engine-Betrieb heruntergestuft. Es wird empfohlen, die offizielle Website aufzurufen, um den Treiber zu aktualisieren und die höchste Leistungsbeschleunigung zu ermöglichen.",
+    "de-DE": "Die Version des NVIDIA-Grafikkartentreibers ist zu alt und wurde automatisch auf den {to}-Engine-Betrieb heruntergestuft. Es wird empfohlen, die offizielle Website aufzurufen, um den Treiber zu aktualisieren und die höchste {from}-Leistungsbeschleunigung zu ermöglichen.",
     "fr-FR": "La version du pilote de la carte graphique NVIDIA est trop ancienne et a été automatiquement rétrogradée vers le fonctionnement du moteur {to}. Il est recommandé d'aller sur le site officiel pour mettre à jour le pilote afin d'activer l'accélération {from} la plus performante.",
     "ko-KR": "NVIDIA 그래픽 카드 드라이버 버전이 너무 오래되어 {to} 엔진 작동으로 자동으로 다운그레이드되었습니다. 최고 성능의 {from} 가속을 활성화하려면 공식 웹사이트로 이동하여 드라이버를 업데이트하는 것이 좋습니다.",
     "$files": ["src/lib/backend-i18n.ts(10737-10811)", "src/lib/backend-i18n.ts(3714-3792)"],
-    "$id": 1640
+    "$id": 1640,
+    "$reviewed": {
+      "de-DE": "6c3f5c8d"
+    }
   },
   "目前使用兼容模式，能发挥您显卡70% AI算力，显卡驱动需要升级，才能发挥满血性能": {
     "en-US": "Currently using compatibility mode, 70% of the AI computing power of your graphics card can be used. The graphics card driver needs to be upgraded to achieve full performance.",
@@ -3556,7 +3559,7 @@
   "路径不能为空": {
     "en-US": "Path cannot be empty",
     "es-ES": "La ruta no puede estar vacía.",
-    "ar-EG": "المسار لا يمكن أن يكون فارغًا  ",
+    "ar-EG": "المسار لا يمكن أن يكون فارغًا",
     "pt-PT": "O caminho não pode estar vazio",
     "ru-RU": "Путь не может быть пустым",
     "ja-JP": "パスを空にすることはできません",
@@ -3564,7 +3567,10 @@
     "fr-FR": "Le chemin ne peut pas être vide",
     "ko-KR": "경로가 비어 있을 수 없습니다.",
     "$files": ["src/lib/path-utils.ts(4578-4588)"],
-    "$id": 1702
+    "$id": 1702,
+    "$reviewed": {
+      "ar-EG": "01b00982"
+    }
   },
   "路径只能包含英文字符、数字和常用符号，暂不支持中文等非英文字符": {
     "en-US": "The path can only contain English characters, numbers, and common symbols. Chinese and other non-English characters are not currently supported.",
