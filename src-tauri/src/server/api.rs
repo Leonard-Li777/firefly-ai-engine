@@ -4751,12 +4751,11 @@ async fn open_ui(
     )
     .await;
 
-    // 显示并聚焦主窗口（静默 --silent 启动后由 Desktop 跳转唤起）
+    // 显示、还原并前置聚焦主窗口（统一复用 show_main_window，覆盖 --silent 隐藏、最小化及跨进程前台锁）
     if let Some(app_handle) = state.app_handle.as_ref() {
         use tauri::{Emitter, Manager};
+        crate::show_main_window(app_handle);
         if let Some(window) = app_handle.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.set_focus();
             // 通知前端打开目标面板（错误分析侧边栏 / 运行日志 / 模型列表）
             let _ = window.emit(
                 "engine:ui-intent",

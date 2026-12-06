@@ -43,14 +43,78 @@ async fn select_directory(default_path: Option<String>) -> Result<Option<String>
     Ok(folder.map(|f| f.path().to_string_lossy().to_string()))
 }
 
-/// 显示并聚焦主窗口（托盘打开 / 双击 / open-ui 共用）
-fn show_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    } else {
-        warn!("未找到主窗口，无法显示");
+/// 显示、还原并前置聚焦主窗口（托盘打开 / 双击 / Desktop open-ui 共用）。
+///
+/// 为什么不能只调 `window.show() + window.set_focus()`：
+/// 1. 窗口最小化时（`IsIconic == true`），`ShowWindow(SW_SHOW)` 不会还原窗口，必须先 `unminimize()` / `SW_RESTORE`；
+/// 2. Desktop 点击「在萤核AI引擎中管理模型」时，当前拥有 Windows 前台锁（Foreground Lock）的是 Desktop 进程，
+///    后台引擎进程在 Axum worker 线程直接调 `SetForegroundWindow` 会被 Windows 拦截（仅任务栏闪烁，窗口不弹到最前）。
+/// 因此统一通过 `run_on_main_thread` 切回窗口所属 UI 线程执行还原与置顶提权。
+pub fn show_main_window(app: &tauri::AppHandle) {
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = app_handle.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+
+            #[cfg(target_os = "windows")]
+            bring_window_to_front_windows(&window);
+        } else {
+            warn!("未找到主窗口，无法显示");
+        }
+    });
+}
+
+/// Windows 跨进程唤起主窗口前置兜底：
+/// 依次执行 `SW_RESTORE`/`SW_SHOW`、临时 `AttachThreadInput` 提权 `SetForegroundWindow`，
+/// 以及在仍被系统前台锁拦截时的瞬态 `HWND_TOPMOST -> HWND_NOTOPMOST` 置顶（不锁死置顶）。
+#[cfg(target_os = "windows")]
+fn bring_window_to_front_windows(window: &tauri::WebviewWindow) {
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+        SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+    };
+
+    let raw_hwnd = hwnd.0 as HWND;
+    unsafe {
+        if IsIconic(raw_hwnd) != 0 {
+            ShowWindow(raw_hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(raw_hwnd, SW_SHOW);
+        }
+
+        let fg_hwnd = GetForegroundWindow();
+        let cur_tid = GetCurrentThreadId();
+        let fg_tid = if !fg_hwnd.is_null() {
+            GetWindowThreadProcessId(fg_hwnd, std::ptr::null_mut())
+        } else {
+            0
+        };
+
+        let attached =
+            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, 1) != 0;
+
+        BringWindowToTop(raw_hwnd);
+        let focused = SetForegroundWindow(raw_hwnd) != 0;
+
+        if attached {
+            AttachThreadInput(fg_tid, cur_tid, 0);
+        }
+
+        if !focused || GetForegroundWindow() != raw_hwnd {
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+            SetWindowPos(raw_hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+            SetWindowPos(raw_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+            BringWindowToTop(raw_hwnd);
+            SetForegroundWindow(raw_hwnd);
+        }
     }
 }
 
