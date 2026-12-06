@@ -193,8 +193,8 @@
       "src/components/dashboard/dashboard-view.tsx(12127-12137)",
       "src/components/model/custom-model-add-card.tsx(14768-14778)",
       "src/components/model/custom-model-add-card.tsx(15194-15204)",
-      "src/components/model/model-list-panel.tsx(31614-31624)",
-      "src/components/model/model-list-panel.tsx(32304-32314)"
+      "src/components/model/model-list-panel.tsx(31875-31885)",
+      "src/components/model/model-list-panel.tsx(32565-32575)"
     ],
     "$id": 446,
     "$reviewed": {
@@ -607,7 +607,7 @@
       "src/api/client.ts(8090-8098)",
       "src/api/download-task-poller.ts(1444-1452)",
       "src/components/model/custom-model-add-card.tsx(8471-8479)",
-      "src/components/model/model-list-panel.tsx(20726-20734)",
+      "src/components/model/model-list-panel.tsx(20987-20995)",
       "src/stores/model-download-store.ts(7493-7501)"
     ],
     "$id": 464,
@@ -1895,8 +1895,8 @@
     "fr-FR": "Mémoire vidéo insuffisante",
     "ko-KR": "비디오 메모리가 부족합니다.",
     "$files": [
-      "src/components/model/model-list-panel.tsx(30308-30316)",
-      "src/components/model/model-list-panel.tsx(32975-32983)",
+      "src/components/model/model-list-panel.tsx(30569-30577)",
+      "src/components/model/model-list-panel.tsx(33236-33244)",
       "src/lib/error-analyzer.ts(4808-4816)"
     ],
     "$id": 466,
@@ -6741,7 +6741,7 @@
     "ko-KR": "추천하다",
     "$files": [
       "src/components/engine/engine-table.tsx(8123-8129)",
-      "src/components/model/model-list-panel.tsx(16087-16093)"
+      "src/components/model/model-list-panel.tsx(16348-16354)"
     ],
     "$id": 618,
     "$reviewed": {
@@ -6903,7 +6903,7 @@
     "ko-KR": "전환 중...",
     "$files": [
       "src/components/engine/engine-table.tsx(16455-16465)",
-      "src/components/model/model-list-panel.tsx(30782-30792)"
+      "src/components/model/model-list-panel.tsx(31043-31053)"
     ],
     "$id": 629,
     "$reviewed": {
@@ -7222,225 +7222,6 @@
       "ko-KR": "5ad1283a",
       "pt-PT": "b237e70e",
       "ru-RU": "e5fa232d"
-    }
-  },
-  "低": {
-    "en-US": "Low",
-    "es-ES": "Bajo",
-    "ar-EG": "قليل",
-    "pt-PT": "Baixo",
-    "ru-RU": "Низкий",
-    "ja-JP": "低い",
-    "de-DE": "Niedrig",
-    "fr-FR": "Faible",
-    "ko-KR": "낮은",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(915-920)"],
-    "$id": 1717
-  },
-  "中": {
-    "en-US": "Medium",
-    "es-ES": "Medio",
-    "ar-EG": "متوسط",
-    "pt-PT": "Médio",
-    "ru-RU": "Средне",
-    "ja-JP": "真ん中",
-    "de-DE": "Mitte",
-    "fr-FR": "Moyen",
-    "ko-KR": "중간",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1032-1037)"],
-    "$id": 1718,
-    "$reviewed": {
-      "ar-EG": "91fa23bd",
-      "de-DE": "649ad246",
-      "en-US": "d404968e",
-      "es-ES": "5ae9f5bf",
-      "fr-FR": "de03c108",
-      "ko-KR": "c7e54fe9",
-      "pt-PT": "4f48c19e",
-      "ru-RU": "0a48a6fa"
-    }
-  },
-  "高": {
-    "en-US": "High",
-    "es-ES": "Alto",
-    "ar-EG": "مرتفع",
-    "pt-PT": "Alto",
-    "ru-RU": "Высоко",
-    "ja-JP": "高い",
-    "de-DE": "Hoch",
-    "fr-FR": "Élevé",
-    "ko-KR": "높음",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1187-1192)"],
-    "$id": 1719,
-    "$reviewed": {
-      "ar-EG": "76d89630",
-      "de-DE": "bc2ace52",
-      "en-US": "b1a5954a",
-      "es-ES": "f46edd02",
-      "fr-FR": "47be0098",
-      "ko-KR": "962636f4",
-      "pt-PT": "f46edd02",
-      "ru-RU": "d7ca8e9c"
-    }
-  },
-  "严重": {
-    "en-US": "Serious",
-    "es-ES": "Grave",
-    "ar-EG": "جاد",
-    "pt-PT": "Sério",
-    "ru-RU": "серьезный",
-    "ja-JP": "深刻な",
-    "de-DE": "Ernst",
-    "fr-FR": "Sérieux",
-    "ko-KR": "심각한",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1350-1356)"],
-    "$id": 1720
-  },
-  "错误分析与解决建议": {
-    "en-US": "Error analysis and solution suggestions",
-    "es-ES": "Análisis de errores y sugerencias de solución.",
-    "ar-EG": "تحليل الأخطاء واقتراحات الحلول",
-    "pt-PT": "Análise de erros e sugestões de soluções",
-    "ru-RU": "Анализ ошибок и предложения по решению",
-    "ja-JP": "エラー分析と解決策の提案",
-    "de-DE": "Fehleranalyse und Lösungsvorschläge",
-    "fr-FR": "Analyse des erreurs et suggestions de solutions",
-    "ko-KR": "오류 분석 및 해결 방법 제안",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(3083-3096)"],
-    "$id": 637,
-    "$reviewed": {
-      "ar-EG": "c3dad592",
-      "de-DE": "99936dbb",
-      "en-US": "25869ad1",
-      "es-ES": "7844ef02",
-      "fr-FR": "44a49eb3",
-      "ja-JP": "672753f4",
-      "ko-KR": "be8160ae",
-      "pt-PT": "3d0bce1e",
-      "ru-RU": "aa6c554a"
-    }
-  },
-  "面向普通用户的引擎错误解读": {
-    "en-US": "Interpretation of engine errors for ordinary users",
-    "es-ES": "Interpretación de errores del motor para usuarios comunes.",
-    "ar-EG": "تفسير أخطاء المحرك للمستخدمين العاديين",
-    "pt-PT": "Interpretação de erros do motor para usuários comuns",
-    "ru-RU": "Понятная расшифровка ошибок движка для обычных пользователей",
-    "ja-JP": "一般ユーザー向けのエンジンエラーの解釈",
-    "de-DE": "Verständliche Erklärung von Engine-Fehlern für Endnutzer",
-    "fr-FR": "Interprétation des erreurs du moteur pour les utilisateurs ordinaires",
-    "ko-KR": "일반 사용자를 위한 엔진 오류 해석",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(3227-3244)"],
-    "$id": 638,
-    "$reviewed": {
-      "ar-EG": "e9e863fb",
-      "de-DE": "9dad4fc5",
-      "en-US": "3aa7f59b",
-      "es-ES": "90108fe2",
-      "fr-FR": "893f59c3",
-      "ja-JP": "27d3c526",
-      "ko-KR": "7da5488b",
-      "pt-PT": "99aa8d20",
-      "ru-RU": "56389123"
-    }
-  },
-  "关闭": {
-    "en-US": "Close",
-    "es-ES": "Cerrar",
-    "ar-EG": "إغلاق",
-    "pt-PT": "Fechar",
-    "ru-RU": "Закрыть",
-    "ja-JP": "閉じる",
-    "de-DE": "Schließen",
-    "fr-FR": "Fermer",
-    "ko-KR": "닫기",
-    "$files": [
-      "src/components/errors/error-analysis-sidebar.tsx(3565-3571)",
-      "src/components/model/model-download-popover.tsx(7615-7621)"
-    ],
-    "$id": 639,
-    "$reviewed": {
-      "ar-EG": "5bf826c5",
-      "de-DE": "44424b18",
-      "en-US": "bbfa773e",
-      "es-ES": "4b0816bb",
-      "fr-FR": "5ab4ec64",
-      "ja-JP": "3da5c185",
-      "ko-KR": "94b7dba1",
-      "pt-PT": "7b2006fd",
-      "ru-RU": "4ae50d30"
-    }
-  },
-  "严重级别": {
-    "en-US": "Severity level",
-    "es-ES": "Nivel de gravedad",
-    "ar-EG": "مستوى الخطورة",
-    "pt-PT": "Nível de gravidade",
-    "ru-RU": "Уровень серьезности",
-    "ja-JP": "重大度レベル",
-    "de-DE": "Schweregrad",
-    "fr-FR": "Niveau de gravité",
-    "ko-KR": "심각도 수준",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(3899-3907)"],
-    "$id": 640,
-    "$reviewed": {
-      "ar-EG": "43876742",
-      "de-DE": "c8ffd34c",
-      "en-US": "51858535",
-      "es-ES": "6ec9bc5b",
-      "fr-FR": "bff4f482",
-      "ja-JP": "d0c49168",
-      "ko-KR": "e059eb7c",
-      "pt-PT": "f0547b50",
-      "ru-RU": "80c2fd50"
-    }
-  },
-  "建议解决方案": {
-    "en-US": "Suggested solution",
-    "es-ES": "Solución recomendada",
-    "ar-EG": "الحلول المقترحة",
-    "pt-PT": "Solução recomendada",
-    "ru-RU": "Рекомендуемое решение",
-    "ja-JP": "提案される解決策",
-    "de-DE": "Empfohlene Lösung",
-    "fr-FR": "Solution recommandée",
-    "ko-KR": "권장 해결 방안",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(5160-5170)"],
-    "$id": 641,
-    "$reviewed": {
-      "ar-EG": "90a33676",
-      "de-DE": "ba951bde",
-      "en-US": "5e710145",
-      "es-ES": "fce1c528",
-      "fr-FR": "1c4de8e2",
-      "ja-JP": "fe14d854",
-      "ko-KR": "1454b149",
-      "pt-PT": "314f9b86",
-      "ru-RU": "f839bbe7"
-    }
-  },
-  "原始错误详情": {
-    "en-US": "Original error details",
-    "es-ES": "Detalles del error original",
-    "ar-EG": "تفاصيل الخطأ الأصلي",
-    "pt-PT": "Detalhes do erro original",
-    "ru-RU": "Подробности исходной ошибки",
-    "ja-JP": "元のエラーの詳細",
-    "de-DE": "Ursprüngliche Fehlerdetails",
-    "fr-FR": "Détails de l'erreur d'origine",
-    "ko-KR": "원래 오류 세부정보",
-    "$files": ["src/components/errors/error-analysis-sidebar.tsx(6206-6216)"],
-    "$id": 642,
-    "$reviewed": {
-      "ar-EG": "d8fb76e6",
-      "de-DE": "ef9603d2",
-      "en-US": "9ef90d20",
-      "es-ES": "8710ec15",
-      "fr-FR": "b3744a70",
-      "ja-JP": "a19007ed",
-      "ko-KR": "ec9deca1",
-      "pt-PT": "7a6995c6",
-      "ru-RU": "48abc4fc"
     }
   },
   "条": {
@@ -8189,6 +7970,225 @@
       "ru-RU": "d234f2b4"
     }
   },
+  "低": {
+    "en-US": "Low",
+    "es-ES": "Bajo",
+    "ar-EG": "قليل",
+    "pt-PT": "Baixo",
+    "ru-RU": "Низкий",
+    "ja-JP": "低い",
+    "de-DE": "Niedrig",
+    "fr-FR": "Faible",
+    "ko-KR": "낮은",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(915-920)"],
+    "$id": 1717
+  },
+  "中": {
+    "en-US": "Medium",
+    "es-ES": "Medio",
+    "ar-EG": "متوسط",
+    "pt-PT": "Médio",
+    "ru-RU": "Средне",
+    "ja-JP": "真ん中",
+    "de-DE": "Mitte",
+    "fr-FR": "Moyen",
+    "ko-KR": "중간",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1032-1037)"],
+    "$id": 1718,
+    "$reviewed": {
+      "ar-EG": "91fa23bd",
+      "de-DE": "649ad246",
+      "en-US": "d404968e",
+      "es-ES": "5ae9f5bf",
+      "fr-FR": "de03c108",
+      "ko-KR": "c7e54fe9",
+      "pt-PT": "4f48c19e",
+      "ru-RU": "0a48a6fa"
+    }
+  },
+  "高": {
+    "en-US": "High",
+    "es-ES": "Alto",
+    "ar-EG": "مرتفع",
+    "pt-PT": "Alto",
+    "ru-RU": "Высоко",
+    "ja-JP": "高い",
+    "de-DE": "Hoch",
+    "fr-FR": "Élevé",
+    "ko-KR": "높음",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1187-1192)"],
+    "$id": 1719,
+    "$reviewed": {
+      "ar-EG": "76d89630",
+      "de-DE": "bc2ace52",
+      "en-US": "b1a5954a",
+      "es-ES": "f46edd02",
+      "fr-FR": "47be0098",
+      "ko-KR": "962636f4",
+      "pt-PT": "f46edd02",
+      "ru-RU": "d7ca8e9c"
+    }
+  },
+  "严重": {
+    "en-US": "Serious",
+    "es-ES": "Grave",
+    "ar-EG": "جاد",
+    "pt-PT": "Sério",
+    "ru-RU": "серьезный",
+    "ja-JP": "深刻な",
+    "de-DE": "Ernst",
+    "fr-FR": "Sérieux",
+    "ko-KR": "심각한",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(1350-1356)"],
+    "$id": 1720
+  },
+  "错误分析与解决建议": {
+    "en-US": "Error analysis and solution suggestions",
+    "es-ES": "Análisis de errores y sugerencias de solución.",
+    "ar-EG": "تحليل الأخطاء واقتراحات الحلول",
+    "pt-PT": "Análise de erros e sugestões de soluções",
+    "ru-RU": "Анализ ошибок и предложения по решению",
+    "ja-JP": "エラー分析と解決策の提案",
+    "de-DE": "Fehleranalyse und Lösungsvorschläge",
+    "fr-FR": "Analyse des erreurs et suggestions de solutions",
+    "ko-KR": "오류 분석 및 해결 방법 제안",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(3083-3096)"],
+    "$id": 637,
+    "$reviewed": {
+      "ar-EG": "c3dad592",
+      "de-DE": "99936dbb",
+      "en-US": "25869ad1",
+      "es-ES": "7844ef02",
+      "fr-FR": "44a49eb3",
+      "ja-JP": "672753f4",
+      "ko-KR": "be8160ae",
+      "pt-PT": "3d0bce1e",
+      "ru-RU": "aa6c554a"
+    }
+  },
+  "面向普通用户的引擎错误解读": {
+    "en-US": "Interpretation of engine errors for ordinary users",
+    "es-ES": "Interpretación de errores del motor para usuarios comunes.",
+    "ar-EG": "تفسير أخطاء المحرك للمستخدمين العاديين",
+    "pt-PT": "Interpretação de erros do motor para usuários comuns",
+    "ru-RU": "Понятная расшифровка ошибок движка для обычных пользователей",
+    "ja-JP": "一般ユーザー向けのエンジンエラーの解釈",
+    "de-DE": "Verständliche Erklärung von Engine-Fehlern für Endnutzer",
+    "fr-FR": "Interprétation des erreurs du moteur pour les utilisateurs ordinaires",
+    "ko-KR": "일반 사용자를 위한 엔진 오류 해석",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(3227-3244)"],
+    "$id": 638,
+    "$reviewed": {
+      "ar-EG": "e9e863fb",
+      "de-DE": "9dad4fc5",
+      "en-US": "3aa7f59b",
+      "es-ES": "90108fe2",
+      "fr-FR": "893f59c3",
+      "ja-JP": "27d3c526",
+      "ko-KR": "7da5488b",
+      "pt-PT": "99aa8d20",
+      "ru-RU": "56389123"
+    }
+  },
+  "关闭": {
+    "en-US": "Close",
+    "es-ES": "Cerrar",
+    "ar-EG": "إغلاق",
+    "pt-PT": "Fechar",
+    "ru-RU": "Закрыть",
+    "ja-JP": "閉じる",
+    "de-DE": "Schließen",
+    "fr-FR": "Fermer",
+    "ko-KR": "닫기",
+    "$files": [
+      "src/components/errors/error-analysis-sidebar.tsx(3565-3571)",
+      "src/components/model/model-download-popover.tsx(7615-7621)"
+    ],
+    "$id": 639,
+    "$reviewed": {
+      "ar-EG": "5bf826c5",
+      "de-DE": "44424b18",
+      "en-US": "bbfa773e",
+      "es-ES": "4b0816bb",
+      "fr-FR": "5ab4ec64",
+      "ja-JP": "3da5c185",
+      "ko-KR": "94b7dba1",
+      "pt-PT": "7b2006fd",
+      "ru-RU": "4ae50d30"
+    }
+  },
+  "严重级别": {
+    "en-US": "Severity level",
+    "es-ES": "Nivel de gravedad",
+    "ar-EG": "مستوى الخطورة",
+    "pt-PT": "Nível de gravidade",
+    "ru-RU": "Уровень серьезности",
+    "ja-JP": "重大度レベル",
+    "de-DE": "Schweregrad",
+    "fr-FR": "Niveau de gravité",
+    "ko-KR": "심각도 수준",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(3899-3907)"],
+    "$id": 640,
+    "$reviewed": {
+      "ar-EG": "43876742",
+      "de-DE": "c8ffd34c",
+      "en-US": "51858535",
+      "es-ES": "6ec9bc5b",
+      "fr-FR": "bff4f482",
+      "ja-JP": "d0c49168",
+      "ko-KR": "e059eb7c",
+      "pt-PT": "f0547b50",
+      "ru-RU": "80c2fd50"
+    }
+  },
+  "建议解决方案": {
+    "en-US": "Suggested solution",
+    "es-ES": "Solución recomendada",
+    "ar-EG": "الحلول المقترحة",
+    "pt-PT": "Solução recomendada",
+    "ru-RU": "Рекомендуемое решение",
+    "ja-JP": "提案される解決策",
+    "de-DE": "Empfohlene Lösung",
+    "fr-FR": "Solution recommandée",
+    "ko-KR": "권장 해결 방안",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(5160-5170)"],
+    "$id": 641,
+    "$reviewed": {
+      "ar-EG": "90a33676",
+      "de-DE": "ba951bde",
+      "en-US": "5e710145",
+      "es-ES": "fce1c528",
+      "fr-FR": "1c4de8e2",
+      "ja-JP": "fe14d854",
+      "ko-KR": "1454b149",
+      "pt-PT": "314f9b86",
+      "ru-RU": "f839bbe7"
+    }
+  },
+  "原始错误详情": {
+    "en-US": "Original error details",
+    "es-ES": "Detalles del error original",
+    "ar-EG": "تفاصيل الخطأ الأصلي",
+    "pt-PT": "Detalhes do erro original",
+    "ru-RU": "Подробности исходной ошибки",
+    "ja-JP": "元のエラーの詳細",
+    "de-DE": "Ursprüngliche Fehlerdetails",
+    "fr-FR": "Détails de l'erreur d'origine",
+    "ko-KR": "원래 오류 세부정보",
+    "$files": ["src/components/errors/error-analysis-sidebar.tsx(6206-6216)"],
+    "$id": 642,
+    "$reviewed": {
+      "ar-EG": "d8fb76e6",
+      "de-DE": "ef9603d2",
+      "en-US": "9ef90d20",
+      "es-ES": "8710ec15",
+      "fr-FR": "b3744a70",
+      "ja-JP": "a19007ed",
+      "ko-KR": "ec9deca1",
+      "pt-PT": "7a6995c6",
+      "ru-RU": "48abc4fc"
+    }
+  },
   "{backend} (待命)": {
     "en-US": "{backend} (standby)",
     "es-ES": "{backend} (apoyar)",
@@ -8550,7 +8550,7 @@
     "ko-KR": "약 {value}초 남음",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(5154-5171)",
-      "src/components/model/model-list-panel.tsx(10398-10415)"
+      "src/components/model/model-list-panel.tsx(10659-10676)"
     ],
     "$id": 719,
     "$reviewed": {
@@ -8577,7 +8577,7 @@
     "ko-KR": "약 {value}분 {seconds}초 남음",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(5279-5308)",
-      "src/components/model/model-list-panel.tsx(10519-10548)"
+      "src/components/model/model-list-panel.tsx(10780-10809)"
     ],
     "$id": 720,
     "$reviewed": {
@@ -8604,7 +8604,7 @@
     "ko-KR": "약 {value}시간 남음",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(5467-5485)",
-      "src/components/model/model-list-panel.tsx(10703-10721)"
+      "src/components/model/model-list-panel.tsx(10964-10982)"
     ],
     "$id": 721,
     "$reviewed": {
@@ -8631,7 +8631,7 @@
     "ko-KR": "일시 중지됨",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(8097-8104)",
-      "src/components/model/model-list-panel.tsx(20364-20371)"
+      "src/components/model/model-list-panel.tsx(20625-20632)"
     ],
     "$id": 726,
     "$reviewed": {
@@ -8658,8 +8658,8 @@
     "ko-KR": "다운로드 준비 완료...",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(8168-8180)",
-      "src/components/model/model-list-panel.tsx(20431-20443)",
-      "src/components/model/model-list-panel.tsx(37630-37642)"
+      "src/components/model/model-list-panel.tsx(20692-20704)",
+      "src/components/model/model-list-panel.tsx(37891-37903)"
     ],
     "$id": 727,
     "$reviewed": {
@@ -8686,7 +8686,7 @@
     "ko-KR": "다운로드 중",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(8205-8213)",
-      "src/components/model/model-list-panel.tsx(20466-20474)"
+      "src/components/model/model-list-panel.tsx(20727-20735)"
     ],
     "$id": 728,
     "$reviewed": {
@@ -8713,7 +8713,7 @@
     "ko-KR": "준비됨",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(8729-8736)",
-      "src/components/model/model-list-panel.tsx(20974-20981)"
+      "src/components/model/model-list-panel.tsx(21235-21242)"
     ],
     "$id": 729,
     "$reviewed": {
@@ -8740,7 +8740,7 @@
     "ko-KR": "아직 로컬에 다운로드되지 않았습니다.",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(8872-8883)",
-      "src/components/model/model-list-panel.tsx(21130-21141)"
+      "src/components/model/model-list-panel.tsx(21391-21402)"
     ],
     "$id": 731,
     "$reviewed": {
@@ -8767,7 +8767,7 @@
     "ko-KR": "삭제 확인",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(9689-9697)",
-      "src/components/model/model-list-panel.tsx(22507-22515)"
+      "src/components/model/model-list-panel.tsx(22768-22776)"
     ],
     "$id": 734,
     "$reviewed": {
@@ -8794,7 +8794,7 @@
     "ko-KR": "제거 확인",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(9701-9709)",
-      "src/components/model/model-list-panel.tsx(21968-21976)"
+      "src/components/model/model-list-panel.tsx(22229-22237)"
     ],
     "$id": 733,
     "$reviewed": {
@@ -8823,8 +8823,8 @@
       "src/components/model/custom-model-add-card.tsx(10062-10068)",
       "src/components/model/custom-model-add-card.tsx(13661-13667)",
       "src/components/model/custom-model-add-card.tsx(21934-21940)",
-      "src/components/model/model-list-panel.tsx(22870-22876)",
-      "src/components/model/model-list-panel.tsx(26647-26653)",
+      "src/components/model/model-list-panel.tsx(23131-23137)",
+      "src/components/model/model-list-panel.tsx(26908-26914)",
       "src/components/model/model-param-drawer.tsx(36432-36438)"
     ],
     "$id": 697,
@@ -8876,7 +8876,7 @@
     "ko-KR": "삭제",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(10662-10668)",
-      "src/components/model/model-list-panel.tsx(23558-23564)"
+      "src/components/model/model-list-panel.tsx(23819-23825)"
     ],
     "$id": 736,
     "$reviewed": {
@@ -8927,7 +8927,7 @@
     "ko-KR": "제거하다",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(11177-11183)",
-      "src/components/model/model-list-panel.tsx(24137-24143)"
+      "src/components/model/model-list-panel.tsx(24398-24404)"
     ],
     "$id": 738,
     "$reviewed": {
@@ -8954,7 +8954,7 @@
     "ko-KR": "매개변수 구성",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(11699-11707)",
-      "src/components/model/model-list-panel.tsx(24664-24672)"
+      "src/components/model/model-list-panel.tsx(24925-24933)"
     ],
     "$id": 739,
     "$reviewed": {
@@ -8981,8 +8981,8 @@
     "ko-KR": "접기",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(12047-12053)",
-      "src/components/model/model-list-panel.tsx(25012-25018)",
-      "src/components/model/model-list-panel.tsx(40063-40069)"
+      "src/components/model/model-list-panel.tsx(25273-25279)",
+      "src/components/model/model-list-panel.tsx(40324-40330)"
     ],
     "$id": 740,
     "$reviewed": {
@@ -9009,7 +9009,7 @@
     "ko-KR": "고급의",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(12504-12510)",
-      "src/components/model/model-list-panel.tsx(25518-25524)"
+      "src/components/model/model-list-panel.tsx(25779-25785)"
     ],
     "$id": 742,
     "$reviewed": {
@@ -9036,7 +9036,7 @@
     "ko-KR": "계속",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(12954-12960)",
-      "src/components/model/model-list-panel.tsx(25940-25946)"
+      "src/components/model/model-list-panel.tsx(26201-26207)"
     ],
     "$id": 743,
     "$reviewed": {
@@ -9063,7 +9063,7 @@
     "ko-KR": "일시 중지",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(13299-13305)",
-      "src/components/model/model-list-panel.tsx(26285-26291)"
+      "src/components/model/model-list-panel.tsx(26546-26552)"
     ],
     "$id": 744,
     "$reviewed": {
@@ -9090,7 +9090,7 @@
     "ko-KR": "재시도",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(14025-14031)",
-      "src/components/model/model-list-panel.tsx(27011-27017)"
+      "src/components/model/model-list-panel.tsx(27272-27278)"
     ],
     "$id": 745,
     "$reviewed": {
@@ -9117,7 +9117,7 @@
     "ko-KR": "시작됨",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(14424-14431)",
-      "src/components/model/model-list-panel.tsx(31256-31263)"
+      "src/components/model/model-list-panel.tsx(31517-31524)"
     ],
     "$id": 751,
     "$reviewed": {
@@ -9144,7 +9144,7 @@
     "ko-KR": "활성화 및 시작",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(15208-15217)",
-      "src/components/model/model-list-panel.tsx(32318-32327)"
+      "src/components/model/model-list-panel.tsx(32579-32588)"
     ],
     "$id": 752,
     "$reviewed": {
@@ -9171,10 +9171,10 @@
     "ko-KR": "모델 다운로드",
     "$files": [
       "src/components/model/custom-model-add-card.tsx(15658-15666)",
-      "src/components/model/model-list-panel.tsx(33412-33420)",
-      "src/components/model/model-list-panel.tsx(35788-35796)",
-      "src/components/model/model-list-panel.tsx(36238-36246)",
-      "src/components/model/model-list-panel.tsx(36268-36276)"
+      "src/components/model/model-list-panel.tsx(33673-33681)",
+      "src/components/model/model-list-panel.tsx(36049-36057)",
+      "src/components/model/model-list-panel.tsx(36499-36507)",
+      "src/components/model/model-list-panel.tsx(36529-36537)"
     ],
     "$id": 753,
     "$reviewed": {
@@ -9633,9 +9633,9 @@
     "ko-KR": "지능",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2434-2442)",
-      "src/components/model/model-list-panel.tsx(16438-16446)",
-      "src/components/model/model-list-panel.tsx(3658-3666)",
-      "src/components/model/model-list-panel.tsx(3679-3687)"
+      "src/components/model/model-list-panel.tsx(16699-16707)",
+      "src/components/model/model-list-panel.tsx(3934-3942)",
+      "src/components/model/model-list-panel.tsx(3955-3963)"
     ],
     "$id": 705,
     "$reviewed": {
@@ -9687,9 +9687,9 @@
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2760-2768)",
       "src/components/model/model-download-popover.tsx(11036-11044)",
-      "src/components/model/model-list-panel.tsx(19115-19123)",
-      "src/components/model/model-list-panel.tsx(4174-4182)",
-      "src/components/model/model-list-panel.tsx(4195-4203)"
+      "src/components/model/model-list-panel.tsx(19376-19384)",
+      "src/components/model/model-list-panel.tsx(4435-4443)",
+      "src/components/model/model-list-panel.tsx(4456-4464)"
     ],
     "$id": 707,
     "$reviewed": {
@@ -9919,7 +9919,7 @@
     "de-DE": "Überschreitung des sicheren Videospeichers",
     "fr-FR": "Dépassement de la mémoire vidéo sécurisée",
     "ko-KR": "안전 비디오 메모리 초과",
-    "$files": ["src/components/model/model-download-popover.tsx(11527-11537)"],
+    "$files": ["src/components/model/model-download-popover.tsx(11559-11569)"],
     "$id": 1405,
     "$reviewed": {
       "ar-EG": "c21ca4b8",
@@ -9943,7 +9943,7 @@
     "de-DE": "Download nach Auswahl",
     "fr-FR": "Télécharger par sélection",
     "ko-KR": "선택하여 다운로드",
-    "$files": ["src/components/model/model-download-popover.tsx(11804-11813)"],
+    "$files": ["src/components/model/model-download-popover.tsx(11836-11845)"],
     "$id": 1406,
     "$reviewed": {
       "ar-EG": "a17b77ad",
@@ -10062,8 +10062,8 @@
     "fr-FR": "Nom du modèle",
     "ko-KR": "모델명",
     "$files": [
-      "src/components/model/model-list-panel.tsx(3558-3566)",
-      "src/components/model/model-list-panel.tsx(3579-3587)"
+      "src/components/model/model-list-panel.tsx(3837-3845)",
+      "src/components/model/model-list-panel.tsx(3858-3866)"
     ],
     "$id": 714,
     "$reviewed": {
@@ -10089,8 +10089,8 @@
     "fr-FR": "Capacité",
     "ko-KR": "능력",
     "$files": [
-      "src/components/model/model-list-panel.tsx(3758-3764)",
-      "src/components/model/model-list-panel.tsx(3777-3783)"
+      "src/components/model/model-list-panel.tsx(4031-4037)",
+      "src/components/model/model-list-panel.tsx(4050-4056)"
     ],
     "$id": 715,
     "$reviewed": {
@@ -10115,8 +10115,8 @@
     "fr-FR": "Quantité de paramètres",
     "ko-KR": "매개변수 수량",
     "$files": [
-      "src/components/model/model-list-panel.tsx(3854-3861)",
-      "src/components/model/model-list-panel.tsx(3874-3881)"
+      "src/components/model/model-list-panel.tsx(4124-4131)",
+      "src/components/model/model-list-panel.tsx(4144-4151)"
     ],
     "$id": 716,
     "$reviewed": {
@@ -10142,8 +10142,8 @@
     "fr-FR": "Précision de quantification",
     "ko-KR": "양자화 정확도",
     "$files": [
-      "src/components/model/model-list-panel.tsx(3952-3960)",
-      "src/components/model/model-list-panel.tsx(3973-3981)"
+      "src/components/model/model-list-panel.tsx(4219-4227)",
+      "src/components/model/model-list-panel.tsx(4240-4248)"
     ],
     "$id": 717,
     "$reviewed": {
@@ -10169,8 +10169,8 @@
     "fr-FR": "Taille du modèle",
     "ko-KR": "모델 크기",
     "$files": [
-      "src/components/model/model-list-panel.tsx(4063-4071)",
-      "src/components/model/model-list-panel.tsx(4084-4092)"
+      "src/components/model/model-list-panel.tsx(4327-4335)",
+      "src/components/model/model-list-panel.tsx(4348-4356)"
     ],
     "$id": 718,
     "$reviewed": {
@@ -10195,7 +10195,7 @@
     "de-DE": "Das Modell wurde heruntergeladen. Klicken Sie unten auf „Aktivieren und starten“, um mit der Nutzung zu beginnen.",
     "fr-FR": "Le modèle a été téléchargé. Cliquez sur \"Activer et démarrer\" ci-dessous pour commencer à l'utiliser.",
     "ko-KR": "모델이 다운로드되었습니다. 사용을 시작하려면 아래의 \"활성화 및 시작\"을 클릭하세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(14652-14681)"],
+    "$files": ["src/components/model/model-list-panel.tsx(14913-14942)"],
     "$id": 1475
   },
   "高维修正需要该模型，请下载后启用": {
@@ -10208,7 +10208,7 @@
     "de-DE": "Für die hochdimensionale Verfeinerung ist dieses Modell erforderlich. Bitte herunterladen und aktivieren.",
     "fr-FR": "Le raffinement haute dimension nécessite ce modèle ; veuillez le télécharger et l’activer.",
     "ko-KR": "고차원 보정에는 이 모델이 필요합니다. 다운로드 후 활성화하세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(14958-14978)"],
+    "$files": ["src/components/model/model-list-panel.tsx(15219-15239)"],
     "$id": 722,
     "$reviewed": {
       "ar-EG": "0fd70158",
@@ -10232,7 +10232,7 @@
     "de-DE": "Benutzerdefiniert",
     "fr-FR": "Personnalisé",
     "ko-KR": "사용자 지정",
-    "$files": ["src/components/model/model-list-panel.tsx(15708-15715)"],
+    "$files": ["src/components/model/model-list-panel.tsx(15969-15976)"],
     "$id": 723,
     "$reviewed": {
       "ar-EG": "b5b126bd",
@@ -10256,7 +10256,7 @@
     "de-DE": "Textverständnis",
     "fr-FR": "Compréhension du texte",
     "ko-KR": "텍스트 이해",
-    "$files": ["src/components/model/model-list-panel.tsx(17918-17926)"],
+    "$files": ["src/components/model/model-list-panel.tsx(18179-18187)"],
     "$id": 724,
     "$reviewed": {
       "ar-EG": "d094b748",
@@ -10280,7 +10280,7 @@
     "de-DE": "Bilderkennung",
     "fr-FR": "Reconnaissance d'images",
     "ko-KR": "이미지 인식",
-    "$files": ["src/components/model/model-list-panel.tsx(17940-17948)"],
+    "$files": ["src/components/model/model-list-panel.tsx(18201-18209)"],
     "$id": 725,
     "$reviewed": {
       "ar-EG": "58e1902f",
@@ -10304,7 +10304,7 @@
     "de-DE": "Das Limit des Videospeichers wurde überschritten",
     "fr-FR": "Limite de mémoire vidéo dépassée",
     "ko-KR": "비디오 메모리 한도를 초과했습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(21116-21126)"],
+    "$files": ["src/components/model/model-list-panel.tsx(21377-21387)"],
     "$id": 730,
     "$reviewed": {
       "ar-EG": "b808a93a",
@@ -10329,8 +10329,8 @@
     "fr-FR": "Suppression...",
     "ko-KR": "삭제 중...",
     "$files": [
-      "src/components/model/model-list-panel.tsx(21954-21964)",
-      "src/components/model/model-list-panel.tsx(22493-22503)"
+      "src/components/model/model-list-panel.tsx(22215-22225)",
+      "src/components/model/model-list-panel.tsx(22754-22764)"
     ],
     "$id": 732,
     "$reviewed": {
@@ -10355,7 +10355,7 @@
     "de-DE": "Löschen Sie Modelldateien und entfernen Sie zugehörige Konfigurationen, um Speicherplatz freizugeben",
     "fr-FR": "Supprimez les fichiers de modèle et supprimez les configurations associées pour libérer de l'espace disque",
     "ko-KR": "모델 파일을 삭제하고 관련 구성을 제거하여 디스크 공간을 확보합니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(23372-23396)"],
+    "$files": ["src/components/model/model-list-panel.tsx(23633-23657)"],
     "$id": 735,
     "$reviewed": {
       "ar-EG": "8fb11e87",
@@ -10379,7 +10379,7 @@
     "de-DE": "Löschen Sie den benutzerdefinierten Modelldatensatz und zeigen Sie ihn nicht mehr in der Liste an",
     "fr-FR": "Supprimez l'enregistrement du modèle personnalisé et ne l'affichez plus dans la liste",
     "ko-KR": "사용자 정의 모델 레코드를 삭제하고 더 이상 목록에 표시하지 않습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(23953-23975)"],
+    "$files": ["src/components/model/model-list-panel.tsx(24214-24236)"],
     "$id": 737,
     "$reviewed": {
       "ar-EG": "1ed7adf9",
@@ -10403,7 +10403,7 @@
     "de-DE": "Erweiterte Vorgänge wie Löschen, Entfernen und Parameterkonfiguration",
     "fr-FR": "Opérations avancées telles que la suppression, la suppression et la configuration des paramètres",
     "ko-KR": "삭제, 제거, 매개변수 구성 등의 고급 작업",
-    "$files": ["src/components/model/model-list-panel.tsx(25339-25358)"],
+    "$files": ["src/components/model/model-list-panel.tsx(25600-25619)"],
     "$id": 741,
     "$reviewed": {
       "ar-EG": "862d5fad",
@@ -10427,7 +10427,7 @@
     "de-DE": "Laden Sie das multimodale Projektionsmodell der Bilderkennung herunter, um das Bildverständnis zu unterstützen",
     "fr-FR": "Téléchargez le modèle de projection multimodale de reconnaissance d'image pour faciliter la compréhension des images",
     "ko-KR": "이미지 이해를 지원하기 위해 이미지 인식의 다중 모달 프로젝션 모델을 다운로드하십시오",
-    "$files": ["src/components/model/model-list-panel.tsx(27744-27766)"],
+    "$files": ["src/components/model/model-list-panel.tsx(28005-28027)"],
     "$id": 1288,
     "$reviewed": {
       "ar-EG": "10c96309",
@@ -10452,8 +10452,8 @@
     "fr-FR": "Télécharger le modèle de vision",
     "ko-KR": "비전 모델 다운로드",
     "$files": [
-      "src/components/model/model-list-panel.tsx(28122-28132)",
-      "src/components/model/model-list-panel.tsx(28182-28192)"
+      "src/components/model/model-list-panel.tsx(28383-28393)",
+      "src/components/model/model-list-panel.tsx(28443-28453)"
     ],
     "$id": 1289,
     "$reviewed": {
@@ -10478,7 +10478,7 @@
     "de-DE": "Laden Sie das spekulative Sampling-Beschleunigungsmodell herunter, um die Inferenzgeschwindigkeit erheblich zu verbessern",
     "fr-FR": "Téléchargez le modèle d'accélération de l'échantillonnage spéculatif pour améliorer considérablement la vitesse d'inférence",
     "ko-KR": "추론 속도를 크게 향상하려면 추측 샘플링 가속화 모델을 다운로드하세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(28935-28958)"],
+    "$files": ["src/components/model/model-list-panel.tsx(29196-29219)"],
     "$id": 746,
     "$reviewed": {
       "ar-EG": "a1b65a54",
@@ -10503,8 +10503,8 @@
     "fr-FR": "Télécharger le modèle d'accélération",
     "ko-KR": "가속 모델 다운로드",
     "$files": [
-      "src/components/model/model-list-panel.tsx(29337-29347)",
-      "src/components/model/model-list-panel.tsx(29416-29426)"
+      "src/components/model/model-list-panel.tsx(29598-29608)",
+      "src/components/model/model-list-panel.tsx(29677-29687)"
     ],
     "$id": 748,
     "$reviewed": {
@@ -10529,7 +10529,7 @@
     "de-DE": "Aktiviert",
     "fr-FR": "Activé",
     "ko-KR": "활성화됨",
-    "$files": ["src/components/model/model-list-panel.tsx(29839-29846)"],
+    "$files": ["src/components/model/model-list-panel.tsx(30100-30107)"],
     "$id": 749,
     "$reviewed": {
       "ar-EG": "d6edc673",
@@ -10553,7 +10553,7 @@
     "de-DE": "Aktivieren",
     "fr-FR": "Activer",
     "ko-KR": "활성화",
-    "$files": ["src/components/model/model-list-panel.tsx(30796-30802)"],
+    "$files": ["src/components/model/model-list-panel.tsx(31057-31063)"],
     "$id": 750,
     "$reviewed": {
       "ar-EG": "c08b684f",
@@ -10577,7 +10577,7 @@
     "de-DE": "Empfohlenes Paket herunterladen",
     "fr-FR": "Télécharger le pack recommandé",
     "ko-KR": "추천 번들 다운로드",
-    "$files": ["src/components/model/model-list-panel.tsx(34294-34304)"],
+    "$files": ["src/components/model/model-list-panel.tsx(34555-34565)"],
     "$id": 1407,
     "$reviewed": {
       "ar-EG": "4979a3a0",
@@ -10601,7 +10601,7 @@
     "de-DE": "Benutzerdefinierte Download-Komponenten und Videospeicherkonfiguration",
     "fr-FR": "Composants de téléchargement personnalisés et configuration de la mémoire vidéo",
     "ko-KR": "사용자 정의 다운로드 구성 요소 및 비디오 메모리 구성",
-    "$files": ["src/components/model/model-list-panel.tsx(34618-34634)"],
+    "$files": ["src/components/model/model-list-panel.tsx(34879-34895)"],
     "$id": 1408,
     "$reviewed": {
       "ar-EG": "63ca7bb4",
@@ -10625,7 +10625,7 @@
     "de-DE": "Verbindung zur Quelle wird hergestellt...",
     "fr-FR": "Connexion à la source...",
     "ko-KR": "소스에 연결 중...",
-    "$files": ["src/components/model/model-list-panel.tsx(37423-37436)"],
+    "$files": ["src/components/model/model-list-panel.tsx(37684-37697)"],
     "$id": 754,
     "$reviewed": {
       "ar-EG": "a33b7bbd",
@@ -10650,8 +10650,8 @@
     "fr-FR": "Téléchargement en cours...",
     "ko-KR": "다운로드 중...",
     "$files": [
-      "src/components/model/model-list-panel.tsx(37440-37451)",
-      "src/components/model/model-list-panel.tsx(37668-37679)"
+      "src/components/model/model-list-panel.tsx(37701-37712)",
+      "src/components/model/model-list-panel.tsx(37929-37940)"
     ],
     "$id": 755,
     "$reviewed": {
@@ -10676,7 +10676,7 @@
     "de-DE": "Download angehalten",
     "fr-FR": "Téléchargement interrompu",
     "ko-KR": "다운로드가 일시중지됨",
-    "$files": ["src/components/model/model-list-panel.tsx(37549-37558)"],
+    "$files": ["src/components/model/model-list-panel.tsx(37810-37819)"],
     "$id": 756,
     "$reviewed": {
       "ar-EG": "e5800440",
@@ -10700,7 +10700,7 @@
     "de-DE": "Warten Sie, um fortzufahren",
     "fr-FR": "Attendez pour continuer",
     "ko-KR": "계속하려면 기다려 주세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(38340-38348)"],
+    "$files": ["src/components/model/model-list-panel.tsx(38601-38609)"],
     "$id": 757,
     "$reviewed": {
       "ar-EG": "df85937e",
@@ -10724,7 +10724,7 @@
     "de-DE": "Expandieren",
     "fr-FR": "Développer",
     "ko-KR": "확장하다",
-    "$files": ["src/components/model/model-list-panel.tsx(40073-40079)"],
+    "$files": ["src/components/model/model-list-panel.tsx(40334-40340)"],
     "$id": 758,
     "$reviewed": {
       "ar-EG": "fe673fc6",
@@ -10748,7 +10748,7 @@
     "de-DE": "Der Download des Modells „{name}“ hat begonnen. Sie können den Download-Fortschritt auf der Registerkarte „Modell“ überprüfen.",
     "fr-FR": "Le téléchargement du modèle \"{name}\" a commencé. Vous pouvez vérifier la progression du téléchargement dans l'onglet \"Modèle\".",
     "ko-KR": "모델 \"{name}\" 다운로드가 시작되었습니다. \"모델\" 탭에서 다운로드 진행 상황을 확인할 수 있습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(44678-44713)"],
+    "$files": ["src/components/model/model-list-panel.tsx(44939-44974)"],
     "$id": 760,
     "$reviewed": {
       "ar-EG": "a82502a4",
@@ -10772,7 +10772,7 @@
     "de-DE": "Der Download des Modells hat begonnen. Sie können den Download-Fortschritt auf der Registerkarte „Modell“ überprüfen.",
     "fr-FR": "Le téléchargement du modèle a commencé. Vous pouvez vérifier la progression du téléchargement dans l'onglet \"Modèle\".",
     "ko-KR": "모델 다운로드가 시작되었습니다. \"모델\" 탭에서 다운로드 진행 상황을 확인할 수 있습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(44774-44801)"],
+    "$files": ["src/components/model/model-list-panel.tsx(45035-45062)"],
     "$id": 761,
     "$reviewed": {
       "ar-EG": "05adf00d",
@@ -10796,7 +10796,7 @@
     "de-DE": "Das Modell „{name}“ wurde heruntergeladen und kann gestartet werden, sobald die Berechnungs-Engine bereit ist.",
     "fr-FR": "Le modèle \"{name}\" a été téléchargé et peut être démarré une fois le moteur de calcul prêt.",
     "ko-KR": "\"{name}\" 모델이 다운로드되었으며 계산 엔진이 준비된 후에 시작할 수 있습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(45675-45710)"],
+    "$files": ["src/components/model/model-list-panel.tsx(45936-45971)"],
     "$id": 1476
   },
   "模型「{name}」已下载完成，点击「激活并启动」即可开始使用": {
@@ -10809,7 +10809,7 @@
     "de-DE": "Das Modell „{name}“ wurde heruntergeladen. Klicken Sie auf „Aktivieren und starten“, um es zu verwenden.",
     "fr-FR": "Le modèle \"{name}\" a été téléchargé. Cliquez sur \"Activer et démarrer\" pour commencer à l'utiliser.",
     "ko-KR": "모델 \"{name}\"이(가) 다운로드되었습니다. 사용을 시작하려면 \"활성화 및 시작\"을 클릭하세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(45877-45912)"],
+    "$files": ["src/components/model/model-list-panel.tsx(46138-46173)"],
     "$id": 1477
   },
   "中国高速": {
@@ -10822,7 +10822,7 @@
     "de-DE": "China-Hochgeschwindigkeits-Mirror",
     "fr-FR": "Miroir haute vitesse (Chine)",
     "ko-KR": "중국 고속 미러",
-    "$files": ["src/components/model/model-list-panel.tsx(55509-55517)"],
+    "$files": ["src/components/model/model-list-panel.tsx(55770-55778)"],
     "$id": 762,
     "$reviewed": {
       "ar-EG": "ad0b8627",
@@ -10847,8 +10847,8 @@
     "fr-FR": "Téléchargement",
     "ko-KR": "다운로드 중",
     "$files": [
-      "src/components/model/model-list-panel.tsx(56016-56025)",
-      "src/components/model/model-list-panel.tsx(57158-57167)"
+      "src/components/model/model-list-panel.tsx(56277-56286)",
+      "src/components/model/model-list-panel.tsx(57419-57428)"
     ],
     "$id": 1212,
     "$reviewed": {
@@ -10873,7 +10873,7 @@
     "de-DE": "International (Offiziell)",
     "fr-FR": "Officiel international",
     "ko-KR": "글로벌 공식",
-    "$files": ["src/components/model/model-list-panel.tsx(56649-56657)"],
+    "$files": ["src/components/model/model-list-panel.tsx(56910-56918)"],
     "$id": 763,
     "$reviewed": {
       "ar-EG": "a8f74d8e",
@@ -10897,7 +10897,7 @@
     "de-DE": "Nur Empfehlungen anzeigen",
     "fr-FR": "Afficher uniquement les recommandations",
     "ko-KR": "권장 사항 만 표시",
-    "$files": ["src/components/model/model-list-panel.tsx(57723-57732)"],
+    "$files": ["src/components/model/model-list-panel.tsx(57984-57993)"],
     "$id": 764,
     "$reviewed": {
       "ar-EG": "f0ba52d1",
@@ -10921,7 +10921,7 @@
     "de-DE": "Hardware-angepasste KI-Engine wird heruntergeladen und bereitgestellt ({backend}): {progress}%{speed}",
     "fr-FR": "Téléchargement et déploiement du moteur IA adapté au matériel ({backend}) : {progress}%{speed}",
     "ko-KR": "하드웨어 맞춤형 AI 엔진({backend}) 다운로드 및 배포 중: {progress}%{speed}",
-    "$files": ["src/components/model/model-list-panel.tsx(58452-58505)"],
+    "$files": ["src/components/model/model-list-panel.tsx(58713-58766)"],
     "$id": 1464,
     "$reviewed": {
       "ar-EG": "6b9d25c7",
@@ -10945,7 +10945,7 @@
     "de-DE": "Engine-Fortschritt prüfen",
     "fr-FR": "Vérifier la progression du moteur",
     "ko-KR": "엔진 진행률 확인",
-    "$files": ["src/components/model/model-list-panel.tsx(59505-59515)"],
+    "$files": ["src/components/model/model-list-panel.tsx(59766-59776)"],
     "$id": 1465,
     "$reviewed": {
       "ar-EG": "b2b9eeeb",
@@ -10969,7 +10969,7 @@
     "de-DE": "Modell wird von {source} heruntergeladen (Fortschritt {progress} %, Geschwindigkeit {speed}). Wechseln Sie zurück, um die Echtzeitkarte anzuzeigen.",
     "fr-FR": "En téléchargeant le modèle depuis {source} (progression {progress} %, vitesse {speed}), revenez pour afficher la carte en temps réel.",
     "ko-KR": "{source}에서 모델을 다운로드하는 중입니다(진행률 {progress}%, 속도 {speed}). 실시간 카드를 보려면 다시 전환하세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(60182-60265)"],
+    "$files": ["src/components/model/model-list-panel.tsx(60443-60526)"],
     "$id": 1213,
     "$reviewed": {
       "ar-EG": "d6b2840b",
@@ -10993,7 +10993,7 @@
     "de-DE": "Wechseln Sie zurück zur Ansicht",
     "fr-FR": "Revenir à la vue",
     "ko-KR": "다시 보기로 전환",
-    "$files": ["src/components/model/model-list-panel.tsx(61109-61117)"],
+    "$files": ["src/components/model/model-list-panel.tsx(61370-61378)"],
     "$id": 1214,
     "$reviewed": {
       "ar-EG": "45a21cf6",
@@ -11017,7 +11017,7 @@
     "de-DE": "In der Hauptanwendung sind hochdimensionale Verfeinerung und Videosuche aktiviert. Bitte laden und installieren Sie zuerst das unten hervorgehobene Embedding-Modell {name}.",
     "fr-FR": "L'application principale a activé le raffinement haute dimension et la recherche vidéo. Veuillez d'abord télécharger et installer le modèle d'embeddings {name} mis en évidence ci-dessous.",
     "ko-KR": "메인 앱에서 고차원 보정과 동영상 검색이 활성화되어 있습니다. 아래 강조 표시된 {name} 임베딩 모델을 먼저 다운로드하여 설치해 주세요.",
-    "$files": ["src/components/model/model-list-panel.tsx(61751-61795)"],
+    "$files": ["src/components/model/model-list-panel.tsx(62012-62056)"],
     "$id": 765,
     "$reviewed": {
       "ar-EG": "f7901d5e",
@@ -11041,7 +11041,7 @@
     "de-DE": "Es gibt noch kein offiziell empfohlenes Modell",
     "fr-FR": "Il n'y a pas encore de modèle officiel recommandé",
     "ko-KR": "아직 공식 추천 모델은 없습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(62288-62300)"],
+    "$files": ["src/components/model/model-list-panel.tsx(62549-62561)"],
     "$id": 766,
     "$reviewed": {
       "ar-EG": "a766fe73",
@@ -11065,7 +11065,7 @@
     "de-DE": "Von dieser Quelle sind derzeit keine Modelle verfügbar",
     "fr-FR": "Aucun modèle disponible pour cette source",
     "ko-KR": "이 소스에서는 사용 가능한 모델이 없습니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(62304-62317)"],
+    "$files": ["src/components/model/model-list-panel.tsx(62565-62578)"],
     "$id": 767,
     "$reviewed": {
       "ar-EG": "86942e79",
@@ -11089,7 +11089,7 @@
     "de-DE": "Sprachmodell",
     "fr-FR": "Modèle de langage",
     "ko-KR": "언어 모델",
-    "$files": ["src/components/model/model-list-panel.tsx(63216-63224)"],
+    "$files": ["src/components/model/model-list-panel.tsx(63477-63485)"],
     "$id": 768,
     "$reviewed": {
       "ar-EG": "88afdf10",
@@ -11113,7 +11113,7 @@
     "de-DE": "Wird zum Verständnis des Dateiinhalts, zur Tag-Generierung und zur intelligenten Beschreibung verwendet. Nach der Aktivierung lädt die Engine das Modell zur KI-Analyse.",
     "fr-FR": "Utilisé pour la compréhension du contenu des fichiers, la génération de balises et la description intelligente. Après l'activation, le moteur chargera le modèle pour l'analyse de l'IA.",
     "ko-KR": "파일 내용 이해, 태그 생성 및 지능형 설명에 사용됩니다. 활성화 후 엔진은 AI 분석을 위한 모델을 로드합니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(63375-63445)"],
+    "$files": ["src/components/model/model-list-panel.tsx(63636-63706)"],
     "$id": 769,
     "$reviewed": {
       "ar-EG": "8af37749",
@@ -11138,8 +11138,8 @@
     "fr-FR": "Modèle téléchargé",
     "ko-KR": "다운로드된 모델",
     "$files": [
-      "src/components/model/model-list-panel.tsx(64057-64066)",
-      "src/components/model/model-list-panel.tsx(67284-67293)"
+      "src/components/model/model-list-panel.tsx(64318-64327)",
+      "src/components/model/model-list-panel.tsx(67545-67554)"
     ],
     "$id": 770,
     "$reviewed": {
@@ -11165,8 +11165,8 @@
     "fr-FR": "Modèle à télécharger",
     "ko-KR": "다운로드할 모델",
     "$files": [
-      "src/components/model/model-list-panel.tsx(64584-64593)",
-      "src/components/model/model-list-panel.tsx(67814-67823)"
+      "src/components/model/model-list-panel.tsx(64845-64854)",
+      "src/components/model/model-list-panel.tsx(68075-68084)"
     ],
     "$id": 771,
     "$reviewed": {
@@ -11192,8 +11192,8 @@
     "fr-FR": "Mémoire vidéo insuffisante · Téléchargement impossible",
     "ko-KR": "비디오 메모리 부족 · 다운로드할 수 없음",
     "$files": [
-      "src/components/model/model-list-panel.tsx(65130-65145)",
-      "src/components/model/model-list-panel.tsx(68363-68378)"
+      "src/components/model/model-list-panel.tsx(65391-65406)",
+      "src/components/model/model-list-panel.tsx(68624-68639)"
     ],
     "$id": 772,
     "$reviewed": {
@@ -11218,7 +11218,7 @@
     "de-DE": "Embedding-Modell",
     "fr-FR": "Modèle d'embeddings",
     "ko-KR": "임베딩 모델",
-    "$files": ["src/components/model/model-list-panel.tsx(66394-66412)"],
+    "$files": ["src/components/model/model-list-panel.tsx(66655-66673)"],
     "$id": 773,
     "$reviewed": {
       "ar-EG": "b5711d04",
@@ -11242,7 +11242,7 @@
     "de-DE": "Wird für die hochdimensionale Vektorkorrektur und den semantischen Abruf von Videoinhalten verwendet. Nach der Installation kann es die Genauigkeit von Tags erheblich verbessern und die Suche nach Videoinhalten in natürlicher Sprache unterstützen. Es nimmt nicht am Aktivierungs- und Argumentationsprozess des Sprachmodells teil und läuft unabhängig und still.",
     "fr-FR": "Utilisé pour la correction vectorielle haute dimension et la récupération sémantique du contenu vidéo. Après l'installation, il peut considérablement améliorer la précision des balises et prendre en charge la recherche en langage naturel du contenu vidéo. Il ne participe pas au processus d’activation et de raisonnement du modèle de langage et s’exécute de manière indépendante et silencieuse.",
     "ko-KR": "비디오 콘텐츠의 고차원 벡터 수정 및 의미 검색에 사용됩니다. 설치 후 태그의 정확성을 크게 향상시키고 비디오 콘텐츠에 대한 자연어 검색을 지원할 수 있습니다. 언어 모델의 활성화 및 추론 프로세스에 참여하지 않으며 독립적으로 자동으로 실행됩니다.",
-    "$files": ["src/components/model/model-list-panel.tsx(66563-66663)"],
+    "$files": ["src/components/model/model-list-panel.tsx(66824-66924)"],
     "$id": 774,
     "$reviewed": {
       "ar-EG": "9337b8e8",
