@@ -312,23 +312,19 @@ impl ProcessGuard {
         if let Some(stdout) = child.stdout.take() {
             let tx = self.event_tx.clone();
             let guard_arc = self.clone();
-            let status = self.status.clone();
             tokio::spawn(async move {
                 let reader = BufReader::new(stdout);
                 let mut lines = reader.lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     debug!("[llama-stdout] {}", line);
 
-                    // 检测 server ready 信号（兼容 "server is listening" / "listening on" 两种日志格式）
+                    // 检测 server listening 日志仅用于观测记录：
+                    // 严禁在此处提前把 ProcessStatus::Starting 改为 ProcessStatus::Running 或广播 ProcessEvent::Ready！
+                    // 唯一合法就绪权威是 engine/mod.rs 在 wait_ready(/health == 200) 且
+                    // proxy_state.set_target_port 完成后调用的 guard.mark_running()，
+                    // 避免模型尚未加载完毕或反代端口未就绪时提前上报 ready 导致队列抢跑或事件与状态脑裂。
                     if line.contains("server listening") || line.contains("listening on") {
-                        info!("llama-server 已就绪");
-                        {
-                            let mut s = status.lock().await;
-                            if *s == ProcessStatus::Starting {
-                                *s = ProcessStatus::Running;
-                            }
-                        }
-                        let _ = tx.send(ProcessEvent::Ready);
+                        info!("llama-server 监听日志已捕获，等待 /health 200 与反代就绪确认");
                     }
 
                     let formatted = format!("[stdout] {}", line);
@@ -554,12 +550,15 @@ impl ProcessGuard {
         *err = Some(message.into());
     }
 
-    /// 标记运行成功状态
+    /// 标记运行成功状态并广播唯一权威 Ready 事件
     pub async fn mark_running(&self) {
         let mut status = self.status.lock().await;
         *status = ProcessStatus::Running;
         let mut err = self.last_error.lock().await;
         *err = None;
+        drop(err);
+        drop(status);
+        let _ = self.event_tx.send(ProcessEvent::Ready);
     }
 
     /// 生成受控错误码（由 UI 层通过 t() 本地化展示，严禁后端硬编码中文）
