@@ -14,7 +14,7 @@ import posthog from 'posthog-js/dist/module.full.no-external'
 
 const POSTHOG_KEY = typeof VITE_POSTHOG_KEY !== 'undefined' ? VITE_POSTHOG_KEY : ''
 const POSTHOG_HOST =
-  typeof VITE_POSTHOG_HOST !== 'undefined' ? VITE_POSTHOG_HOST : 'https://app.posthog.com'
+  typeof VITE_POSTHOG_HOST !== 'undefined' ? VITE_POSTHOG_HOST : 'https://aifolder-analysis.iocn.cn'
 
 /** 运行环境标识，与 desktop 事件属性口径一致 */
 const RUNTIME_ENV = import.meta.env?.PROD ? '生产环境' : '开发环境'

@@ -10,11 +10,13 @@ export default defineConfig(({ mode }) => {
   // 避免独立开源克隆场景误读宿主磁盘上层的无关 .env。
   // CI 场景下通过 process.env 传入的 VITE_POSTHOG_* 优先级最高。
   const monorepoRoot = path.resolve(__dirname, '../../')
-  const hasLocalEnv = fs.existsSync(path.resolve(__dirname, '.env'))
+  const envFileNames = ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`]
+  const hasEnvInDir = (dir: string) => envFileNames.some(f => fs.existsSync(path.resolve(dir, f)))
+  const hasLocalEnv = hasEnvInDir(__dirname)
   const hasMonorepoEnv =
     !hasLocalEnv &&
     fs.existsSync(path.resolve(monorepoRoot, 'pnpm-workspace.yaml')) &&
-    fs.existsSync(path.resolve(monorepoRoot, '.env'))
+    hasEnvInDir(monorepoRoot)
   const envDir = hasMonorepoEnv ? monorepoRoot : __dirname
   const env = loadEnv(mode, envDir, '')
   return {
