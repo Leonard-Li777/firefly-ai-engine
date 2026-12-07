@@ -8,7 +8,7 @@ import posthog from 'posthog-js/dist/module.full.no-external'
  * 差异点：
  * 1. Engine 无打包环境标志与 tier 遥测门控，改为「配置了 KEY 即初始化」；
  * 2. Engine 无机器 ID 后端命令，使用 localStorage 持久化的设备 UUID 作为 distinctId；
- * 3. 会话录屏默认关闭（引擎轻量工具，无硬件检测门控）；
+ * 3. 会话录屏在本地与生产环境均全量开启（disable_session_recording: false, sampleRate: 1），行为与 desktop 端对齐；
  * 4. 全局属性注入 来源应用='ai-engine'，与 desktop 同项目数据区分来源。
  */
 
@@ -112,6 +112,8 @@ export const initPostHog = async () => {
     debug: !import.meta.env?.PROD,
     // 捕获所有点击、表单提交等行为
     autocapture: true,
+    // 显式开启会话录屏（本地与生产统一全量录制，行为与 desktop 端对齐）
+    disable_session_recording: false,
     // 引擎工具支持诊断控制台日志录制
     enable_recording_console_log: true,
     // 网络请求防抖与批处理配置
@@ -123,14 +125,18 @@ export const initPostHog = async () => {
       events_per_second: 10,
       events_burst_limit: 50
     },
-    // 引擎轻量会话录制参数优化
+    // 会话录制参数与 desktop 端保持一致（100% 全量采样 + 敏感类名脱敏）
     session_recording: {
-      sampleRate: 0.5,
+      sampleRate: 1,
       captureCanvas: { recordCanvas: false },
       maskAllInputs: false,
       maskInputOptions: {
         password: true
-      }
+      },
+      // 完全屏蔽带有这些类名的元素（录制中显示为黑色色块）
+      blockClass: 'ph-no-capture',
+      // 对带有这些类名的元素文本打码（录制中显示为 ***）
+      maskTextClass: 'ph-mask'
     },
     // 禁用性能指标遥测（降低客户端开销）
     capture_performance: false,
@@ -183,6 +189,8 @@ export const initPostHog = async () => {
       device_id: deviceId,
       app_version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'unknown',
       platform: window.navigator.platform,
+      last_environment: RUNTIME_ENV,
+      session_recording_enabled: true,
       app: 'firefly-ai-engine'
     })
   } catch (error) {

@@ -113,6 +113,9 @@ jobs:
           FIREFLY_PRIVATE_RESOURCES_DIR: ${{ github.workspace }}/.firefly-resources-private
 
       - name: Build Frontend & Tauri App
+        env:
+          VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST || 'https://aifolder-analysis.iocn.cn' }}
         run: |
           pnpm run build
           pnpm exec tauri build --target ${{ matrix.target }}
@@ -187,6 +190,9 @@ jobs:
           FIREFLY_PRIVATE_RESOURCES_DIR: ${{ github.workspace }}/.firefly-resources-private
 
       - name: Build Frontend & Tauri App
+        env:
+          VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST || 'https://aifolder-analysis.iocn.cn' }}
         run: |
           pnpm run build
           pnpm exec tauri build --target x86_64-pc-windows-msvc
@@ -274,6 +280,9 @@ jobs:
           FIREFLY_PRIVATE_RESOURCES_DIR: ${{ github.workspace }}/.firefly-resources-private
 
       - name: Build Frontend & Tauri App (${{ matrix.arch.name }} / ${{ matrix.bundle_type }})
+        env:
+          VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST || 'https://aifolder-analysis.iocn.cn' }}
         run: |
           source $HOME/.cargo/env || true
           pnpm run build

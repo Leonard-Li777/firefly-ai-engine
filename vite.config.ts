@@ -1,17 +1,32 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import fs from 'fs'
 import path from 'path'
 
 export default defineConfig(({ mode }) => {
-  // 从 .env（不入库）加载 PostHog 配置，经 define 编译期注入前端代码
-  const env = loadEnv(mode, __dirname, '')
+  // 优先加载当前仓库 .env；若作为 monorepo 子模块运行且当前目录无 .env，
+  // 仅在确认上级确为 monorepo 根（存在 pnpm-workspace.yaml 与 .env）时回退读取，
+  // 避免独立开源克隆场景误读宿主磁盘上层的无关 .env。
+  // CI 场景下通过 process.env 传入的 VITE_POSTHOG_* 优先级最高。
+  const monorepoRoot = path.resolve(__dirname, '../../')
+  const hasLocalEnv = fs.existsSync(path.resolve(__dirname, '.env'))
+  const hasMonorepoEnv =
+    !hasLocalEnv &&
+    fs.existsSync(path.resolve(monorepoRoot, 'pnpm-workspace.yaml')) &&
+    fs.existsSync(path.resolve(monorepoRoot, '.env'))
+  const envDir = hasMonorepoEnv ? monorepoRoot : __dirname
+  const env = loadEnv(mode, envDir, '')
   return {
     plugins: [react(), tailwindcss()],
     define: {
       __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '0.1.0'),
-      VITE_POSTHOG_KEY: JSON.stringify(env.VITE_POSTHOG_KEY || ''),
-      VITE_POSTHOG_HOST: JSON.stringify(env.VITE_POSTHOG_HOST || 'https://app.posthog.com')
+      VITE_POSTHOG_KEY: JSON.stringify(
+        process.env.VITE_POSTHOG_KEY || env.VITE_POSTHOG_KEY || ''
+      ),
+      VITE_POSTHOG_HOST: JSON.stringify(
+        process.env.VITE_POSTHOG_HOST || env.VITE_POSTHOG_HOST || 'https://aifolder-analysis.iocn.cn'
+      )
     },
     resolve: {
       alias: {
