@@ -155,14 +155,36 @@ jobs:
       - name: Stage Package Files
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $flavor = "${{ matrix.package_flavor }}"
           $tag = "${{ needs.resolve-tag.outputs.tag }}"
           $stageDir = "dist/llama-$tag-bin-win-$flavor-x64"
-          New-Item -ItemType Directory -Force -Path $stageDir
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-          # 拷贝核心二进制与 dll
+          # 拷贝核心二进制与 dll（全矩阵均开启 -DBUILD_SHARED_LIBS=ON，禁止静默吞错）
           Copy-Item -Path "build/bin/*.exe" -Destination $stageDir -Force
-          Copy-Item -Path "build/bin/*.dll" -Destination $stageDir -Force -ErrorAction SilentlyContinue
+          Copy-Item -Path "build/bin/*.dll" -Destination $stageDir -Force
+
+          # 压缩前强断言：核心可执行文件、llama.dll 及至少 1 个非空 ggml*.dll 必须齐备
+          $requiredFiles = @(
+            "$stageDir/llama-server.exe",
+            "$stageDir/llama-cli.exe",
+            "$stageDir/llama.dll"
+          )
+          foreach ($req in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $req -PathType Leaf) -or (Get-Item -LiteralPath $req -Force).Length -le 0) {
+              Write-Host "::error::[stage-gate] 缺失或为空的关键兼容包产物: $req"
+              Get-ChildItem -LiteralPath $stageDir -Force | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+              exit 1
+            }
+          }
+          $ggmlDlls = @(Get-ChildItem -LiteralPath $stageDir -Filter "ggml*.dll" -File -Force)
+          $emptyGgmlDlls = @($ggmlDlls | Where-Object { $_.Length -le 0 })
+          if ($ggmlDlls.Count -lt 1 -or $emptyGgmlDlls.Count -gt 0) {
+            Write-Host "::error::[stage-gate] 缺失 ggml*.dll 或存在空文件: $stageDir"
+            Get-ChildItem -LiteralPath $stageDir -Force | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+            exit 1
+          }
 
           # 压缩归档
           $zipName = "llama-$tag-bin-win-$flavor-x64.zip"

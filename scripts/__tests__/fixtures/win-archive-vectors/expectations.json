@@ -1,0 +1,249 @@
+{
+  "contract": "@win-archive-contract: v1",
+  "schemaVersion": 1,
+  "description": "Vendored pathological archive test vectors aligned with resource-integrity-gating-and-archive-hardening-spec.md §3.1-5",
+  "residualSamples": {
+    "shouldMatch": [
+      "engine.tmp-1a2b3c4d",
+      "engine.tmp-1a2b3c4d.zip",
+      "engine.old-deadbeef",
+      "engine.orphan-00112233",
+      "engine.probe-abcdef01"
+    ],
+    "shouldNotMatch": [
+      "engine.tmp-1234567",
+      "engine.tmp-123456789",
+      "engine.tmp-zzzzzzzz",
+      "engine.zip",
+      "resources.bom.json"
+    ]
+  },
+  "pathVectors": [
+    {
+      "id": "parent-traversal-posix",
+      "rawPath": "../evil.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "parent-traversal-win",
+      "rawPath": "..\\evil.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "nested-parent-traversal",
+      "rawPath": "a/b/../../evil.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "absolute-posix",
+      "rawPath": "/etc/passwd",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "root-relative-win",
+      "rawPath": "\\Windows\\evil.dll",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "drive-absolute",
+      "rawPath": "C:\\evil.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "drive-relative",
+      "rawPath": "C:rel.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "unc-path",
+      "rawPath": "\\\\server\\share\\evil.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "device-namespace-win",
+      "rawPath": "\\\\?\\C:\\evil.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "device-dot-win",
+      "rawPath": "\\\\.\\PhysicalDrive0",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "empty-segment",
+      "rawPath": "a//b.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "nul-byte",
+      "rawPath": "a\u0000b.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "ntfs-ads",
+      "rawPath": "dir/file.txt:stream",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "trailing-dot",
+      "rawPath": "dir/file.",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "trailing-space",
+      "rawPath": "dir/file ",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "reserved-con",
+      "rawPath": "CON",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "reserved-nul-ext",
+      "rawPath": "sub/nul.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "reserved-conin",
+      "rawPath": "CONIN$",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "reserved-conout",
+      "rawPath": "sub/CONOUT$.log",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "reserved-com1",
+      "rawPath": "COM1",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "reserved-lpt9",
+      "rawPath": "LPT9.txt",
+      "platform": "win32",
+      "expect": "reject",
+      "code": "ARCHIVE_UNSAFE_PATH"
+    },
+    {
+      "id": "valid-backslash-dotnet",
+      "rawPath": "build\\extraResources\\bin\\fastfetch\\fastfetch.exe",
+      "platform": "win32",
+      "expect": "accept",
+      "normalized": "build/extraResources/bin/fastfetch/fastfetch.exe"
+    },
+    {
+      "id": "valid-leading-dot-slash",
+      "rawPath": "./firefly-ai-engine.exe",
+      "platform": "win32",
+      "expect": "accept",
+      "normalized": "firefly-ai-engine.exe"
+    },
+    {
+      "id": "valid-space-in-name",
+      "rawPath": "dir with space/my file.txt",
+      "platform": "win32",
+      "expect": "accept",
+      "normalized": "dir with space/my file.txt"
+    }
+  ],
+  "archiveVectors": [
+    {
+      "id": "empty-zip",
+      "kind": "empty",
+      "expect": "reject"
+    },
+    {
+      "id": "macosx-only-zip",
+      "kind": "macosx-only",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-slip-posix",
+      "kind": "raw-entry",
+      "entryName": "../escape.txt",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-slip-win",
+      "kind": "raw-entry",
+      "entryName": "..\\escape.txt",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-drive-letter",
+      "kind": "raw-entry",
+      "entryName": "C:\\escape.txt",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-ads",
+      "kind": "raw-entry",
+      "entryName": "safe.txt:ads",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-reserved-conin",
+      "kind": "raw-entry",
+      "entryName": "CONIN$",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-symlink",
+      "kind": "symlink",
+      "entryName": "bin/link.exe",
+      "expect": "reject"
+    },
+    {
+      "id": "zip-case-collision",
+      "kind": "case-collision",
+      "entries": [
+        "Readme.txt",
+        "readme.txt"
+      ],
+      "expect": "reject"
+    }
+  ],
+  "contractSha256": "b871b1d9195f61e0c5098aacb8bfc90b56a508549e3240a70eb76a2b21915125"
+}
