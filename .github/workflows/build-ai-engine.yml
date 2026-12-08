@@ -19,6 +19,16 @@ on:
         type: boolean
         default: true
   push:
+    branches:
+      - release
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'index.html'
+      - 'vite.config.*'
+      - 'scripts/**'
     tags:
       - 'engine-v*'
 
@@ -54,7 +64,7 @@ jobs:
     name: Build macOS (${{ matrix.name }})
     needs: [i18n-gate]
     if: |
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/engine-v') || github.ref == 'refs/heads/release')) ||
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_macos == 'true' || github.event.inputs.platform_macos == true))
     runs-on: ${{ matrix.os }}
     strategy:
@@ -145,7 +155,7 @@ jobs:
     name: Build Windows (x64)
     needs: [i18n-gate]
     if: |
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/engine-v') || github.ref == 'refs/heads/release')) ||
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_windows == 'true' || github.event.inputs.platform_windows == true))
     runs-on: windows-latest
     steps:
@@ -221,7 +231,7 @@ jobs:
     name: Build Linux (${{ matrix.arch.name }} / ${{ matrix.bundle_type }})
     needs: [i18n-gate]
     if: |
-      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/engine-v') || github.ref == 'refs/heads/release')) ||
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.platform_linux == 'true' || github.event.inputs.platform_linux == true))
     runs-on: ${{ matrix.arch.runner }}
     container:
@@ -315,7 +325,7 @@ jobs:
     if: |
       always() && !cancelled() &&
       !contains(needs.*.result, 'failure') &&
-      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-v')) ||
+      ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/engine-v') || github.ref == 'refs/heads/release')) ||
        github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
