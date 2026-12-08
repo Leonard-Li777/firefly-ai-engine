@@ -242,8 +242,21 @@ pub(crate) fn extract_quant_tag_from_name(name: &str) -> Option<String> {
     None
 }
 
+/// 判定一个 .gguf 文件名是否属于伴随辅助模型（视觉投影 mmproj / 投机采样草稿 DSpark / DFlash / Draft）。
+/// 伴随模型只能通过 `--mmproj` 或 `--model-draft` 挂载到主模型上下文，绝不可作为独立 `--model` 启动或被扫描为主模型。
+/// 注：`draft` 采用分隔符词边界匹配，避免误杀名称含 `draft` 子串的合法主模型（如 `Draftsman-7B.gguf`）。
+pub fn is_companion_gguf_file(file_name: &str) -> bool {
+    let nl = file_name.to_ascii_lowercase();
+    if nl.contains("mmproj") || nl.contains("dspark") || nl.contains("dflash") {
+        return true;
+    }
+    let stem = nl.strip_suffix(".gguf").unwrap_or(&nl);
+    stem.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|tok| tok == "draft")
+}
+
 /// 统一深度查找模型物理文件（支持绝对路径、相对路径、ModelScope/HuggingFace 仓库目录与量化标签精准匹配）
-pub(crate) fn find_model_file(
+pub fn find_model_file(
     model_identifier: &str,
     models_dir: &std::path::Path,
     found_ggufs: &[(PathBuf, String)],
@@ -253,18 +266,18 @@ pub(crate) fn find_model_file(
         return None;
     }
 
-    // 1. 若已经是存在且非 mmproj 的物理绝对路径或相对路径，直接采用
+    // 1. 若已经是存在且非伴随模型（mmproj/dspark/dflash/draft）的物理绝对路径或相对路径，直接采用
     let p = PathBuf::from(trimmed);
     if p.is_absolute() && p.exists() {
-        let nl = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
-        if !nl.contains("mmproj") {
+        let nl = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !is_companion_gguf_file(nl) {
             return Some(p);
         }
     }
     let joined = models_dir.join(trimmed);
     if joined.exists() {
-        let nl = joined.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
-        if !nl.contains("mmproj") {
+        let nl = joined.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !is_companion_gguf_file(nl) {
             return Some(joined);
         }
     }
@@ -275,8 +288,8 @@ pub(crate) fn find_model_file(
         let path_norm = path.to_string_lossy().replace('\\', "/").to_lowercase();
         path_norm == trimmed_norm
     }) {
-        let nl = matched.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
-        if !nl.contains("mmproj") {
+        let nl = matched.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !is_companion_gguf_file(nl) {
             return Some(matched.clone());
         }
     }
@@ -300,7 +313,7 @@ pub(crate) fn find_model_file(
     if let Some(exact_file) = tag_part {
         if exact_file.ends_with(".gguf") {
             if let Some((p, _)) = found_ggufs.iter().find(|(_, name)| {
-                !name.to_lowercase().contains("mmproj") && name.eq_ignore_ascii_case(exact_file)
+                !is_companion_gguf_file(name) && name.eq_ignore_ascii_case(exact_file)
             }) {
                 return Some(p.clone());
             }
@@ -314,45 +327,56 @@ pub(crate) fn find_model_file(
             .replace('_', "")
     });
 
-    // 4. 按仓库目录路径结构深度匹配（涵盖 ModelScope 与 HuggingFace 现代/传统规范）
-    let repo_norm = repo_part.replace('\\', "/").to_lowercase();
-    let ms_norm = format!("hub/models/{}", repo_norm);
-    let hf_norm = format!("models--{}", repo_norm.replace('/', "--"));
-    let repo_nogguf = repo_norm.replace("-gguf", "");
+    // 4. 按仓库目录路径结构深度匹配（涵盖 ModelScope 与 HuggingFace 现代/传统规范，双侧 '/' 边界防前缀误中）
+    let repo_norm = repo_part
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_lowercase();
+    if !repo_norm.is_empty() {
+        let repo_nogguf = repo_norm.strip_suffix("-gguf").unwrap_or(&repo_norm);
+        let dir_patterns: Vec<String> = if !repo_nogguf.is_empty() {
+            let hf_base = repo_nogguf.replace('/', "--");
+            vec![
+                format!("/{}/", repo_nogguf),
+                format!("/{}-gguf/", repo_nogguf),
+                format!("/models--{}/", hf_base),
+                format!("/models--{}-gguf/", hf_base),
+            ]
+        } else {
+            vec![
+                format!("/{}/", repo_norm),
+                format!("/models--{}/", repo_norm.replace('/', "--")),
+            ]
+        };
 
-    let matched_by_dir = found_ggufs.iter().find(|(p, name)| {
-        let nl = name.to_lowercase();
-        if nl.contains("mmproj") {
-            return false;
-        }
-
-        let p_norm = p.to_string_lossy().replace('\\', "/").to_lowercase();
-        let in_repo = p_norm.contains(&ms_norm)
-            || p_norm.contains(&hf_norm)
-            || p_norm.contains(&repo_norm)
-            || (!repo_nogguf.is_empty() && p_norm.contains(&repo_nogguf));
-
-        if !in_repo {
-            return false;
-        }
-
-        match &clean_tag {
-            Some(tag) => {
-                let name_clean = nl.replace('_', "");
-                if name_clean.contains(tag) {
-                    return true;
-                }
-                if let Some(fq) = extract_quant_tag_from_name(&nl) {
-                    return fq.replace('_', "") == *tag;
-                }
-                false
+        let matched_by_dir = found_ggufs.iter().find(|(p, name)| {
+            if is_companion_gguf_file(name) {
+                return false;
             }
-            None => true,
-        }
-    });
+            let nl = name.to_lowercase();
 
-    if let Some((p, _)) = matched_by_dir {
-        return Some(p.clone());
+            let p_raw = p.to_string_lossy().replace('\\', "/").to_lowercase();
+            let p_norm = format!("/{}", p_raw.trim_start_matches('/'));
+            let in_repo = dir_patterns.iter().any(|pat| p_norm.contains(pat));
+
+            if !in_repo {
+                return false;
+            }
+
+            match &clean_tag {
+                Some(tag) => {
+                    if let Some(fq) = extract_quant_tag_from_name(&nl) {
+                        return fq.replace('_', "") == *tag;
+                    }
+                    nl.replace('_', "").contains(tag)
+                }
+                None => true,
+            }
+        });
+
+        if let Some((p, _)) = matched_by_dir {
+            return Some(p.clone());
+        }
     }
 
     // 5. 宽松匹配：文件名或路径中包含仓库短名（tail）并量化标签一致
@@ -361,10 +385,10 @@ pub(crate) fn find_model_file(
     let repo_tail_nounder = repo_tail_clean.replace('_', "-");
 
     let matched_by_tail = found_ggufs.iter().find(|(p, name)| {
-        let nl = name.to_lowercase();
-        if nl.contains("mmproj") {
+        if is_companion_gguf_file(name) {
             return false;
         }
+        let nl = name.to_lowercase();
 
         let p_norm = p.to_string_lossy().replace('\\', "/").to_lowercase();
         let hit_tail = p_norm.contains(&repo_tail_clean)
@@ -378,14 +402,10 @@ pub(crate) fn find_model_file(
 
         match &clean_tag {
             Some(tag) => {
-                let name_clean = nl.replace('_', "");
-                if name_clean.contains(tag) {
-                    return true;
-                }
                 if let Some(fq) = extract_quant_tag_from_name(&nl) {
                     return fq.replace('_', "") == *tag;
                 }
-                false
+                nl.replace('_', "").contains(tag)
             }
             None => true,
         }
@@ -397,7 +417,7 @@ pub(crate) fn find_model_file(
 
     // 6. 精确文件名（不含 .gguf）匹配
     found_ggufs.iter().find(|(_, name)| {
-        !name.to_lowercase().contains("mmproj")
+        !is_companion_gguf_file(name)
             && name.trim_end_matches(".gguf").eq_ignore_ascii_case(id_clean_source)
     }).map(|(p, _)| p.clone())
 }
@@ -607,10 +627,9 @@ fn scan_and_merge_models(
 
     if models_dir.exists() {
         for (file_path, file_name) in &found_ggufs {
-            let name_lower = file_name.to_lowercase();
-            // 投影模型（mmproj）永远只是辅助投影器，无论其文件名是以 mmproj 开头还是包含 mmproj，
+            // 伴随模型（mmproj / dspark / dflash / draft）永远只是辅助投影器或投机草稿头，
             // 绝不能作为独立的主模型被扫描、匹配或展示
-            if name_lower.contains("mmproj") {
+            if is_companion_gguf_file(file_name) {
                 continue;
             }
             let file_size = std::fs::metadata(file_path).map(|m| m.len()).unwrap_or(0);
@@ -789,10 +808,10 @@ pub(crate) fn verify_model_artifacts(
 
     let mut main_model_path: Option<PathBuf> = None;
 
-    // 1. 查找主模型（必须大于 10MB 且不包含 mmproj）
+    // 1. 查找主模型（必须大于 10MB 且非伴随模型 mmproj/dspark/dflash/draft）
     for (p, name) in &found_ggufs {
         let nl = name.to_lowercase();
-        if nl.contains("mmproj") || !nl.ends_with(".gguf") {
+        if is_companion_gguf_file(name) || !nl.ends_with(".gguf") {
             continue;
         }
 
@@ -3975,8 +3994,8 @@ async fn switch_model(
     // 1. 若前端显式传递了已就绪的 localPath 且文件真实存在，直接采用（排除投影文件 mmproj）
     let model_path = if let Some(ref lp) = payload.local_path {
         let p = PathBuf::from(lp);
-        let name_lower = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
-        if p.exists() && !name_lower.contains("mmproj") {
+        let file_name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if p.exists() && !is_companion_gguf_file(file_name) {
             Some(p.to_string_lossy().to_string())
         } else {
             None
@@ -5070,7 +5089,7 @@ async fn start_engine_service(
             let all_ggufs = collect_all_ggufs(&config.models_dir);
             let found_wemm = all_ggufs.iter().find(|(_, name)| {
                 let nl = name.to_lowercase();
-                !nl.contains("mmproj") && (nl.contains("wemm") || nl.contains("embedding") || nl.contains("bge"))
+                !is_companion_gguf_file(name) && (nl.contains("wemm") || nl.contains("embedding") || nl.contains("bge"))
             }).map(|(p, _)| p.to_string_lossy().to_string());
 
             if let Some(ref wemm) = found_wemm {
@@ -5090,7 +5109,7 @@ async fn start_engine_service(
             let all_ggufs = collect_all_ggufs(&config.models_dir);
             let found_lang = all_ggufs.iter().find(|(_, name)| {
                 let nl = name.to_lowercase();
-                !nl.contains("mmproj") && !nl.contains("wemm") && !nl.contains("embedding") && !nl.contains("bge")
+                !is_companion_gguf_file(name) && !nl.contains("wemm") && !nl.contains("embedding") && !nl.contains("bge")
             }).map(|(p, _)| p.to_string_lossy().to_string());
 
             if let Some(ref lang) = found_lang {

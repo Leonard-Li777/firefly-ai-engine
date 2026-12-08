@@ -761,12 +761,12 @@ impl EngineCoordinator {
                 return Err(anyhow::anyhow!("[I18N:MODEL_FILE_NOT_FOUND_BY_ID|model={}]", m));
             }
         } else {
-            // 没有指定激活模型时，从模型目录中挑选第一个已下载就绪的非 mmproj、非 wemm 的主语言模型
+            // 没有指定激活模型时，从模型目录中挑选第一个已下载就绪的非伴随模型、非 wemm 的主语言模型
             all_ggufs.iter().find(|(_, name)| {
                 let nl = name.to_lowercase();
-                !nl.contains("mmproj") && !nl.contains("wemm")
+                !crate::server::api::is_companion_gguf_file(name) && !nl.contains("wemm")
             })
-            .or_else(|| all_ggufs.iter().find(|(_, name)| !name.to_lowercase().contains("mmproj")))
+            .or_else(|| all_ggufs.iter().find(|(_, name)| !crate::server::api::is_companion_gguf_file(name)))
             .map(|(p, _)| p.clone())
             .ok_or_else(|| anyhow::anyhow!("[I18N:MODEL_NO_GGUF_IN_DIR]"))?
         };
@@ -1094,7 +1094,7 @@ impl EngineCoordinator {
             } else {
                 all_ggufs.iter().find(|(_, name)| {
                     let nl = name.to_lowercase();
-                    !nl.contains("mmproj") && (nl.contains("wemm") || nl.contains("embedding") || nl.contains("bge"))
+                    !crate::server::api::is_companion_gguf_file(name) && (nl.contains("wemm") || nl.contains("embedding") || nl.contains("bge"))
                 })
                 .map(|(p, _)| p.clone())
                 .ok_or_else(|| anyhow::anyhow!("[I18N:EMBEDDING_MODEL_NOT_FOUND]"))?
