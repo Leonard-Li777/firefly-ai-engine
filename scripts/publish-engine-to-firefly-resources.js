@@ -394,7 +394,7 @@ function inspectArchiveEntries(archivePath, opts = {}) {
     if (!t || t.startsWith('Archive:') || t.startsWith('Zip file size:') || /^\d+\s+files?,\s+/.test(t) || t === 'Empty zipfile.') {
       continue
     }
-    const m = line.match(/^([-dlhcbps])[rwxstST-]{9}\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\d+\s+\S+\s+\S+\s+\S+\s+(.*)$/)
+    const m = line.match(/^([-dlhcbps])(?:[rwxstST-]{9}|[rwxahsAHS-]{6})\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+\S+\s+(.+)$/)
     if (!m) throw createCodedError(`无法解析 unzip -Z 输出行（Fail-Closed）: ${line}`, 'ARCHIVE_UNPARSEABLE_LIST')
     entries.push({ type: m[1], size: BigInt(m[2]), rawPath: m[3], isDir: m[1] === 'd' || m[3].endsWith('/') })
   }
