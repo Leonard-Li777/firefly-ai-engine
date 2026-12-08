@@ -138,51 +138,189 @@ pub fn write_discovery_file_atomic(
     ))
 }
 
+/// 判断删除发现文件遇到的 IO 错误是否属于 Windows 句柄占用/权限竞争（可退避重试）
+fn is_retryable_remove_error(e: &std::io::Error) -> bool {
+    if e.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(windows)]
+    if matches!(e.raw_os_error(), Some(5) | Some(32)) {
+        return true;
+    }
+    false
+}
+
 /// 退出自清理：仅当 `<user_data_dir>/run/engine-config.json` 存在且文件内 `pid == expected_pid` 时删除。
-/// 防止误删随后新启动实例写出的发现文件。
+/// 防止误删随后新启动实例写出的发现文件；遇到 Windows 句柄占用/权限竞争（PermissionDenied 或 os error 5/32）
+/// 时复用 `RENAME_BACKOFF_MS[..3]`（20/40/80ms）退避重试，并在每次醒来后重新执行存在性与 PID 归属校验。
 pub fn remove_discovery_file_if_owned(user_data_dir: &Path, expected_pid: u32) -> bool {
+    remove_discovery_file_if_owned_with(user_data_dir, expected_pid, |p| std::fs::remove_file(p))
+}
+
+fn remove_discovery_file_if_owned_with<F>(
+    user_data_dir: &Path,
+    expected_pid: u32,
+    mut remove_fn: F,
+) -> bool
+where
+    F: FnMut(&Path) -> std::io::Result<()>,
+{
     if user_data_dir.as_os_str().is_empty() {
         return false;
     }
 
     let target_path = discovery_file_path(user_data_dir);
-    let content = match std::fs::read_to_string(&target_path) {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
-        Err(e) => {
-            warn!("读取服务发现文件用于退出自清理失败 {:?}: {}", target_path, e);
+    let retry_delays = &RENAME_BACKOFF_MS[..3]; // [20, 40, 80] ms
+
+    for attempt in 0..=retry_delays.len() {
+        if attempt > 0 {
+            // ① 退避醒来后先复查文件是否仍然存在（使用 try_exists 避免将瞬态权限错误误判为文件消失）
+            match target_path.try_exists() {
+                Ok(false) => {
+                    debug!(
+                        "退避重试期间服务发现文件已消失，跳过自删 (expected_pid={}): {:?}",
+                        expected_pid, target_path
+                    );
+                    return false;
+                }
+                Ok(true) => {}
+                Err(e) if is_retryable_remove_error(&e) => {
+                    if let Some(&delay_ms) = retry_delays.get(attempt) {
+                        debug!(
+                            "退避重试检查发现文件存在性遇短暂占用，{}ms 后继续重试 (attempt={}, expected_pid={}): {}",
+                            delay_ms, attempt, expected_pid, e
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                        continue;
+                    }
+                    warn!(
+                        "检查服务发现文件存在性失败（已退避重试 {} 次仍被占用，expected_pid={}） {:?}: {}",
+                        retry_delays.len(),
+                        expected_pid,
+                        target_path,
+                        e
+                    );
+                    return false;
+                }
+                Err(e) => {
+                    warn!(
+                        "检查服务发现文件存在性失败 (expected_pid={}) {:?}: {}",
+                        expected_pid, target_path, e
+                    );
+                    return false;
+                }
+            }
+        }
+
+        // ② 重读并解析 JSON 校验 pid == expected_pid
+        let content = match std::fs::read_to_string(&target_path) {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if attempt > 0 {
+                    debug!(
+                        "退避重试读取时服务发现文件已消失，跳过自删 (expected_pid={}): {:?}",
+                        expected_pid, target_path
+                    );
+                }
+                return false;
+            }
+            Err(e) => {
+                if is_retryable_remove_error(&e) {
+                    if let Some(&delay_ms) = retry_delays.get(attempt) {
+                        debug!(
+                            "读取服务发现文件遇短暂占用，{}ms 后继续重试 (attempt={}/{}, expected_pid={}): {}",
+                            delay_ms,
+                            attempt + 1,
+                            retry_delays.len(),
+                            expected_pid,
+                            e
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                        continue;
+                    }
+                }
+                warn!(
+                    "读取服务发现文件用于退出自清理失败 (expected_pid={}) {:?}: {}",
+                    expected_pid, target_path, e
+                );
+                return false;
+            }
+        };
+
+        let parsed: serde_json::Value = match serde_json::from_str(&content) {
+            Ok(v) => v,
+            Err(e) => {
+                if attempt > 0 {
+                    debug!(
+                        "退避重试期间服务发现文件 JSON 损坏或正在重写，放弃自删 (expected_pid={}) {:?}: {}",
+                        expected_pid, target_path, e
+                    );
+                } else {
+                    warn!(
+                        "解析服务发现文件 JSON 失败，跳过自删 (expected_pid={}) {:?}: {}",
+                        expected_pid, target_path, e
+                    );
+                }
+                return false;
+            }
+        };
+
+        let file_pid = parsed.get("pid").and_then(|v| v.as_u64());
+        if file_pid != Some(expected_pid as u64) {
+            debug!(
+                "服务发现文件 pid({:?}) != 当前进程 pid({})，跳过自删: {:?}",
+                file_pid, expected_pid, target_path
+            );
             return false;
         }
-    };
 
-    let parsed: serde_json::Value = match serde_json::from_str(&content) {
-        Ok(v) => v,
-        Err(e) => {
-            warn!("解析服务发现文件 JSON 失败，跳过自删 {:?}: {}", target_path, e);
-            return false;
+        // ③ 确认仍属本进程后再调用 remove_file
+        match remove_fn(&target_path) {
+            Ok(()) => {
+                debug!("已自删当前实例服务发现文件 (expected_pid={}): {:?}", expected_pid, target_path);
+                return true;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                debug!(
+                    "删除服务发现文件时文件已不存在 (expected_pid={}): {:?}",
+                    expected_pid, target_path
+                );
+                return false;
+            }
+            Err(e) if is_retryable_remove_error(&e) => {
+                if let Some(&delay_ms) = retry_delays.get(attempt) {
+                    debug!(
+                        "删除服务发现文件遇句柄占用/权限竞争，{}ms 后重试 (attempt={}/{}, expected_pid={}) {:?}: {}",
+                        delay_ms,
+                        attempt + 1,
+                        retry_delays.len(),
+                        expected_pid,
+                        target_path,
+                        e
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    continue;
+                }
+                warn!(
+                    "删除服务发现文件失败（已退避重试 {} 次仍被占用，expected_pid={}） {:?}: {}",
+                    retry_delays.len(),
+                    expected_pid,
+                    target_path,
+                    e
+                );
+                return false;
+            }
+            Err(e) => {
+                warn!(
+                    "删除服务发现文件失败 (expected_pid={}) {:?}: {}",
+                    expected_pid, target_path, e
+                );
+                return false;
+            }
         }
-    };
-
-    let file_pid = parsed.get("pid").and_then(|v| v.as_u64());
-    if file_pid != Some(expected_pid as u64) {
-        debug!(
-            "服务发现文件 pid({:?}) != 当前进程 pid({})，跳过自删: {:?}",
-            file_pid, expected_pid, target_path
-        );
-        return false;
     }
 
-    match std::fs::remove_file(&target_path) {
-        Ok(()) => {
-            debug!("已自删当前实例服务发现文件: {:?}", target_path);
-            true
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => {
-            warn!("删除服务发现文件失败 {:?}: {}", target_path, e);
-            false
-        }
-    }
+    false
 }
 
 /// 启动 Axum HTTP 服务
@@ -590,5 +728,216 @@ mod tests {
             "SSE 流应包含 stopping 终帧，实际响应: {}",
             body
         );
+    }
+
+    /// 轻量级 tracing 日志级别计数订阅器，用于验证 AC-7c 退避重试期间 warn=0 / debug>=1
+    struct DiscoveryLogCounter {
+        debugs: Arc<std::sync::atomic::AtomicUsize>,
+        warns: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl tracing::Subscriber for DiscoveryLogCounter {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            match *event.metadata().level() {
+                tracing::Level::DEBUG => {
+                    self.debugs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                tracing::Level::WARN => {
+                    self.warns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                _ => {}
+            }
+        }
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    /// AC-7c：遇 os error 5 / 32 且 20ms 后释放（PID 未变）时退避重试成功且 warn=0
+    #[test]
+    fn test_remove_discovery_file_retries_on_os_error_5_and_32_then_succeeds() {
+        for raw_code in [5_i32, 32_i32] {
+            let tmp = tempfile::tempdir().expect("创建临时目录失败");
+            let user_data_dir = tmp.path();
+            let my_pid = 4242_u32;
+            let payload = ServiceDiscoveryFileV1::new_engine(
+                38405,
+                my_pid,
+                "inst-retry-ok".to_string(),
+                1,
+                user_data_dir.to_string_lossy().to_string(),
+            );
+            let target = write_discovery_file_atomic(user_data_dir, &payload).unwrap();
+
+            let debugs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let warns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = DiscoveryLogCounter { debugs: debugs.clone(), warns: warns.clone() };
+
+            let mut calls = 0usize;
+            let removed = tracing::subscriber::with_default(sub, || {
+                remove_discovery_file_if_owned_with(user_data_dir, my_pid, |p| {
+                    calls += 1;
+                    if calls == 1 {
+                        Err(std::io::Error::from_raw_os_error(raw_code))
+                    } else {
+                        std::fs::remove_file(p)
+                    }
+                })
+            });
+
+            assert!(removed, "os error {} 在 20ms 退避释放后应重试成功", raw_code);
+            assert_eq!(calls, 2, "首次失败 + 第 1 次重试应共调用 2 次");
+            assert!(!target.exists(), "重试成功后发现文件应被删除");
+            assert_eq!(
+                warns.load(std::sync::atomic::Ordering::SeqCst),
+                0,
+                "os error {} 重试成功时 warn! 必须为 0",
+                raw_code
+            );
+            assert!(debugs.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        }
+    }
+
+    /// AC-7c：退避期间文件消失 / JSON 损坏 / PID 变更为新实例时均记 debug!、返回 false、不删新文件且 warn=0
+    #[test]
+    fn test_remove_discovery_file_toctou_aborts_without_warn() {
+        // 场景 1：退避期间文件消失
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let my_pid = 5001_u32;
+            let payload = ServiceDiscoveryFileV1::new_engine(
+                38406,
+                my_pid,
+                "inst-vanish".to_string(),
+                1,
+                tmp.path().to_string_lossy().to_string(),
+            );
+            let target = write_discovery_file_atomic(tmp.path(), &payload).unwrap();
+            let debugs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let warns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = DiscoveryLogCounter { debugs: debugs.clone(), warns: warns.clone() };
+
+            let removed = tracing::subscriber::with_default(sub, || {
+                remove_discovery_file_if_owned_with(tmp.path(), my_pid, |p| {
+                    let _ = std::fs::remove_file(p);
+                    Err(std::io::Error::from_raw_os_error(32))
+                })
+            });
+            assert!(!removed);
+            assert!(!target.exists());
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert!(debugs.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        }
+
+        // 场景 2：退避期间 JSON 损坏
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let my_pid = 5002_u32;
+            let payload = ServiceDiscoveryFileV1::new_engine(
+                38407,
+                my_pid,
+                "inst-corrupt".to_string(),
+                1,
+                tmp.path().to_string_lossy().to_string(),
+            );
+            let target = write_discovery_file_atomic(tmp.path(), &payload).unwrap();
+            let debugs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let warns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = DiscoveryLogCounter { debugs: debugs.clone(), warns: warns.clone() };
+
+            let mut calls = 0usize;
+            let removed = tracing::subscriber::with_default(sub, || {
+                remove_discovery_file_if_owned_with(tmp.path(), my_pid, |p| {
+                    calls += 1;
+                    std::fs::write(p, "{broken-json").unwrap();
+                    Err(std::io::Error::from_raw_os_error(5))
+                })
+            });
+            assert!(!removed);
+            assert_eq!(calls, 1, "JSON 损坏后不得再调用 remove_file");
+            assert!(target.exists());
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert!(debugs.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        }
+
+        // 场景 3：退避期间 PID 变更为新实例，严禁误删新实例发现文件
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let my_pid = 5003_u32;
+            let new_pid = 9999_u32;
+            let payload = ServiceDiscoveryFileV1::new_engine(
+                38408,
+                my_pid,
+                "inst-old".to_string(),
+                1,
+                tmp.path().to_string_lossy().to_string(),
+            );
+            let target = write_discovery_file_atomic(tmp.path(), &payload).unwrap();
+            let debugs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let warns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = DiscoveryLogCounter { debugs: debugs.clone(), warns: warns.clone() };
+
+            let mut calls = 0usize;
+            let removed = tracing::subscriber::with_default(sub, || {
+                remove_discovery_file_if_owned_with(tmp.path(), my_pid, |_| {
+                    calls += 1;
+                    let replacement = ServiceDiscoveryFileV1::new_engine(
+                        38409,
+                        new_pid,
+                        "inst-new".to_string(),
+                        2,
+                        tmp.path().to_string_lossy().to_string(),
+                    );
+                    write_discovery_file_atomic(tmp.path(), &replacement).unwrap();
+                    Err(std::io::Error::from_raw_os_error(32))
+                })
+            });
+            assert!(!removed);
+            assert_eq!(calls, 1, "PID 变更后不得再次调用 remove_file");
+            assert!(target.exists(), "新实例的发现文件绝不可被旧实例误删");
+            let raw = std::fs::read_to_string(&target).unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(parsed["pid"], new_pid);
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert!(debugs.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+        }
+    }
+
+    /// AC-7c：3 次退避（20/40/80ms）全部耗尽仍被占用时，仅在最终输出 1 次 warn! 并返回 false
+    #[test]
+    fn test_remove_discovery_file_warns_only_after_three_retries_exhausted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let my_pid = 5004_u32;
+        let payload = ServiceDiscoveryFileV1::new_engine(
+            38410,
+            my_pid,
+            "inst-exhausted".to_string(),
+            1,
+            tmp.path().to_string_lossy().to_string(),
+        );
+        let target = write_discovery_file_atomic(tmp.path(), &payload).unwrap();
+        let debugs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let warns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sub = DiscoveryLogCounter { debugs: debugs.clone(), warns: warns.clone() };
+
+        let mut calls = 0usize;
+        let removed = tracing::subscriber::with_default(sub, || {
+            remove_discovery_file_if_owned_with(tmp.path(), my_pid, |_| {
+                calls += 1;
+                Err(std::io::Error::from_raw_os_error(32))
+            })
+        });
+        assert!(!removed);
+        assert_eq!(calls, 4, "首次 + 3 次退避重试应共尝试 4 次");
+        assert!(target.exists());
+        assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(debugs.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

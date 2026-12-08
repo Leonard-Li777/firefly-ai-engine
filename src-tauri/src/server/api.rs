@@ -4962,6 +4962,85 @@ pub fn is_same_model(target: &str, running: &str) -> bool {
     false
 }
 
+/// 缺失语言/嵌入模型文件的确定性错误键（用于收敛为 HTTP 422 `no_model_installed`）
+pub(crate) const NO_MODEL_ERROR_KEYS: &[&str] = &[
+    "[I18N:MODEL_NO_GGUF_IN_DIR]",
+    "[I18N:MODEL_FILE_NOT_FOUND_BY_ID",
+    "[I18N:MODEL_PATH_NOT_EXISTS",
+    "[I18N:EMBEDDING_MODEL_NOT_FOUND]",
+    "[I18N:EMBEDDING_MODEL_FILE_NOT_FOUND",
+    "[I18N:EMBEDDING_MODEL_PATH_NOT_EXISTS",
+];
+
+/// 判断错误链（含 `.context()` 包装）是否属于缺失语言/嵌入模型的确定性前置条件错误
+pub(crate) fn check_no_model(e: &anyhow::Error) -> bool {
+    let full_chain = format!("{:#}", e);
+    NO_MODEL_ERROR_KEYS.iter().any(|key| full_chain.contains(key))
+}
+
+/// 判断错误是否属于未安装或无兼容 llama-server 计算引擎
+pub(crate) fn check_no_engine(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<crate::engine::scheduler::SchedulerError>()
+        .map(|se| {
+            matches!(
+                se,
+                crate::engine::scheduler::SchedulerError::NoEngineInstalled
+                    | crate::engine::scheduler::SchedulerError::NoCompatibleEngine
+            )
+        })
+        .unwrap_or(false)
+        || e.to_string().contains("未发现任何 llama-server 引擎")
+        || e.to_string().contains("硬件指令集兼容")
+}
+
+/// `POST /api/engine/start` 在 embedding 模式下自动发现后仍无可用模型的统一 422 响应
+fn no_embedding_model_precheck_response() -> (StatusCode, Json<serde_json::Value>) {
+    warn!("未找到可用的嵌入模型文件，返回 422 引导客户端冷却处理");
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({
+            "success": false,
+            "code": "no_model_installed",
+            "mode": "embedding",
+            "error": "[I18N:EMBEDDING_MODEL_NOT_FOUND]"
+        })),
+    )
+}
+
+/// 统一映射语言/嵌入 Worker 启动失败错误到 HTTP 状态码与 JSON 契约
+fn map_worker_start_error(mode: &str, e: anyhow::Error) -> (StatusCode, Json<serde_json::Value>) {
+    if check_no_engine(&e) {
+        warn!("未安装或无兼容计算引擎，返回 422 引导客户端降级: {}", e);
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "success": false,
+                "code": "no_engine_installed",
+                "mode": mode,
+                "error": "[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"
+            })),
+        )
+    } else if check_no_model(&e) {
+        warn!("未找到可用的 {} 模型文件，返回 422 引导客户端冷却处理: {:#}", mode, e);
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "success": false,
+                "code": "no_model_installed",
+                "mode": mode,
+                "error": e.to_string()
+            })),
+        )
+    } else {
+        let worker_label = if mode == "embedding" { "Embedding" } else { "Language" };
+        error!("启动 {} Worker 失败: {}", worker_label, e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "success": false, "mode": mode, "error": e.to_string() })),
+        )
+    }
+}
+
 /// POST /api/engine/start
 /// 启动 llama.cpp 推理服务子进程（支持 mode: "language" | "embedding" 意图调度）
 async fn start_engine_service(
@@ -5028,65 +5107,19 @@ async fn start_engine_service(
     };
 
     if req.mode.as_deref() == Some("embedding") && target_model.is_none() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({
-                "success": false,
-                "error": "[I18N:EMBEDDING_MODEL_NOT_FOUND]"
-            })),
-        );
+        return no_embedding_model_precheck_response();
     }
 
     // 2. 独立 Worker 调度：向量与语言模型互不杀进程，彻底根除互相踩踏抖动
-    let check_no_engine = |e: &anyhow::Error| -> bool {
-        e.downcast_ref::<crate::engine::scheduler::SchedulerError>()
-            .map(|se| matches!(se, crate::engine::scheduler::SchedulerError::NoEngineInstalled | crate::engine::scheduler::SchedulerError::NoCompatibleEngine))
-            .unwrap_or(false)
-            || e.to_string().contains("未发现任何 llama-server 引擎")
-            || e.to_string().contains("硬件指令集兼容")
-    };
-
     let res = if req.mode.as_deref() == Some("embedding") {
         match state.coordinator.ensure_embedding_worker(target_model).await {
             Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "mode": "embedding", "message": "[I18N:EMBEDDING_WORKER_READY]" }))),
-            Err(e) => {
-                if check_no_engine(&e) {
-                    warn!("未安装或无兼容计算引擎，返回 422 引导客户端降级: {}", e);
-                    (
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(json!({
-                            "success": false,
-                            "code": "no_engine_installed",
-                            "mode": "embedding",
-                            "error": "[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"
-                        })),
-                    )
-                } else {
-                    error!("启动 Embedding Worker 失败: {}", e);
-                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "mode": "embedding", "error": e.to_string() })))
-                }
-            }
+            Err(e) => map_worker_start_error("embedding", e),
         }
     } else {
         match state.coordinator.ensure_language_worker(target_model).await {
             Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "mode": "language", "message": "[I18N:LANGUAGE_WORKER_READY]" }))),
-            Err(e) => {
-                if check_no_engine(&e) {
-                    warn!("未安装或无兼容计算引擎，返回 422 引导客户端降级: {}", e);
-                    (
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        Json(json!({
-                            "success": false,
-                            "code": "no_engine_installed",
-                            "mode": "language",
-                            "error": "[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"
-                        })),
-                    )
-                } else {
-                    error!("启动 Language Worker 失败: {}", e);
-                    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "success": false, "mode": "language", "error": e.to_string() })))
-                }
-            }
+            Err(e) => map_worker_start_error("language", e),
         }
     };
 
@@ -5963,6 +5996,144 @@ mod tests {
         assert!(!reused3);
         assert_ne!(id1, id3);
         assert_eq!(tasks.len(), 2);
+    }
+
+    /// 轻量级 tracing 日志级别计数订阅器，用于验证 warn! / error! 降噪契约
+    struct LevelCountSubscriber {
+        warns: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        errors: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl tracing::Subscriber for LevelCountSubscriber {
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            match *event.metadata().level() {
+                tracing::Level::WARN => {
+                    self.warns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                tracing::Level::ERROR => {
+                    self.errors.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                _ => {}
+            }
+        }
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    /// AC-4 & AC-9：验证 check_no_model 覆盖全部 6 个缺模型键（含带/不带闭合 `]` 与 `.context()` 包装链），并对 OOM 返回 false
+    #[test]
+    fn test_check_no_model_six_keys_context_chain_and_negative_oom() {
+        assert_eq!(NO_MODEL_ERROR_KEYS.len(), 6);
+
+        let positive_cases = [
+            "[I18N:MODEL_NO_GGUF_IN_DIR]",
+            "[I18N:MODEL_FILE_NOT_FOUND_BY_ID|model=qwen2.5-7b]",
+            "[I18N:MODEL_FILE_NOT_FOUND_BY_ID]",
+            "[I18N:MODEL_PATH_NOT_EXISTS|path=/models/missing.gguf]",
+            "[I18N:MODEL_PATH_NOT_EXISTS]",
+            "[I18N:EMBEDDING_MODEL_NOT_FOUND]",
+            "[I18N:EMBEDDING_MODEL_FILE_NOT_FOUND|model=bge-m3]",
+            "[I18N:EMBEDDING_MODEL_FILE_NOT_FOUND]",
+            "[I18N:EMBEDDING_MODEL_PATH_NOT_EXISTS|path=/models/emb.gguf]",
+            "[I18N:EMBEDDING_MODEL_PATH_NOT_EXISTS]",
+        ];
+
+        for msg in positive_cases {
+            let direct = anyhow::anyhow!("{}", msg);
+            assert!(check_no_model(&direct), "直接错误应命中 check_no_model: {}", msg);
+
+            let wrapped = direct.context("启动推理子进程失败");
+            assert!(check_no_model(&wrapped), ".context() 包装链应命中 check_no_model: {}", msg);
+        }
+
+        // AC-9 负向：OOM 与一般运行崩溃绝不可误判为缺模型
+        let oom = anyhow::anyhow!("[I18N:MODEL_LOAD_OOM]");
+        assert!(!check_no_model(&oom), "OOM 错误严禁命中 check_no_model");
+        let oom_wrapped = oom.context("启动 Language Worker 失败");
+        assert!(!check_no_model(&oom_wrapped), "包装后的 OOM 错误严禁命中 check_no_model");
+    }
+
+    /// AC-4 & AC-9：验证 map_worker_start_error 与 api.rs:5030 前置分支的 HTTP 422/500 契约与日志级别
+    #[test]
+    fn test_start_engine_error_mapping_422_and_500_contract() {
+        // 1. api.rs:5030 embedding 前置无模型分支
+        {
+            let warns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = LevelCountSubscriber { warns: warns.clone(), errors: errors.clone() };
+            let (status, Json(body)) = tracing::subscriber::with_default(sub, no_embedding_model_precheck_response);
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(body["success"], false);
+            assert_eq!(body["code"], "no_model_installed");
+            assert_eq!(body["mode"], "embedding");
+            assert_eq!(body["error"], "[I18N:EMBEDDING_MODEL_NOT_FOUND]");
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(errors.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
+
+        // 2. 全部 6 个缺模型键（含 .context() 包装）在 language / embedding 模式下均返回 422 + warn!（零 error!）
+        let cases = [
+            ("language", "[I18N:MODEL_NO_GGUF_IN_DIR]"),
+            ("language", "[I18N:MODEL_FILE_NOT_FOUND_BY_ID|model=foo]"),
+            ("language", "[I18N:MODEL_PATH_NOT_EXISTS|path=/tmp/a.gguf]"),
+            ("embedding", "[I18N:EMBEDDING_MODEL_NOT_FOUND]"),
+            ("embedding", "[I18N:EMBEDDING_MODEL_FILE_NOT_FOUND|model=bge]"),
+            ("embedding", "[I18N:EMBEDDING_MODEL_PATH_NOT_EXISTS|path=/tmp/b.gguf]"),
+        ];
+        for (mode, msg) in cases {
+            let warns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = LevelCountSubscriber { warns: warns.clone(), errors: errors.clone() };
+            let err = anyhow::anyhow!("{}", msg).context("worker precheck");
+            let (status, Json(body)) = tracing::subscriber::with_default(sub, || map_worker_start_error(mode, err));
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "mode={} msg={}", mode, msg);
+            assert_eq!(body["success"], false);
+            assert_eq!(body["code"], "no_model_installed");
+            assert_eq!(body["mode"], mode);
+            assert!(body["error"].as_str().is_some());
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(errors.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
+
+        // 3. 既有 check_no_engine 422 行为不被破坏
+        {
+            let warns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = LevelCountSubscriber { warns: warns.clone(), errors: errors.clone() };
+            let err: anyhow::Error = crate::engine::scheduler::SchedulerError::NoEngineInstalled.into();
+            let (status, Json(body)) = tracing::subscriber::with_default(sub, || map_worker_start_error("language", err));
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(body["success"], false);
+            assert_eq!(body["code"], "no_engine_installed");
+            assert_eq!(body["mode"], "language");
+            assert_eq!(body["error"], "[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]");
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(errors.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
+
+        // 4. AC-9 负向：OOM 仍映射为 HTTP 500 并记 error!
+        {
+            let warns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let errors = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let sub = LevelCountSubscriber { warns: warns.clone(), errors: errors.clone() };
+            let err = anyhow::anyhow!("[I18N:MODEL_LOAD_OOM]");
+            let (status, Json(body)) = tracing::subscriber::with_default(sub, || map_worker_start_error("language", err));
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(body["success"], false);
+            assert_eq!(body["mode"], "language");
+            assert!(body.get("code").is_none());
+            assert_eq!(body["error"], "[I18N:MODEL_LOAD_OOM]");
+            assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 0);
+            assert_eq!(errors.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
     }
 }
 
