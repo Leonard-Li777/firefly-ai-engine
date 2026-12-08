@@ -277,7 +277,7 @@
       "description": "智能最低，但能识图。",
       "source": "modelscope",
       "quantization": "Q4_K_XL",
-      "isMultiModal": false,
+      "isMultiModal": true,
       "contextLength": 131072,
       "capabilities": [
         "TEXT"
@@ -290,7 +290,7 @@
         "轻量",
         "支持CPU运行",
         "极速",
-        "仅文本"
+        "多模态"
       ],
       "recommendedConfig": {
         "numCtx": 8192,

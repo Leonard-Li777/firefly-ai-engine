@@ -277,7 +277,7 @@
       "description": "أقل نسبة ذكاء، لكنه يستطيع قراءة الصور.",
       "source": "modelscope",
       "quantization": "Q4_K_XL",
-      "isMultiModal": false,
+      "isMultiModal": true,
       "contextLength": 131072,
       "capabilities": [
         "TEXT"
@@ -290,7 +290,7 @@
         "خفيفة الوزن",
         "دعم تشغيل وحدة المعالجة المركزية",
         "فائق السرعة",
-        "النص فقط"
+        "الوسائط المتعددة"
       ],
       "recommendedConfig": {
         "numCtx": 8192,

@@ -277,7 +277,7 @@
       "description": "Самый низкий интеллект, но картинки читать умеет.",
       "source": "modelscope",
       "quantization": "Q4_K_XL",
-      "isMultiModal": false,
+      "isMultiModal": true,
       "contextLength": 131072,
       "capabilities": [
         "TEXT"
@@ -290,7 +290,7 @@
         "легкий",
         "Поддержка работы процессора",
         "Экспресс",
-        "только текст"
+        "мультимодальный"
       ],
       "recommendedConfig": {
         "numCtx": 8192,

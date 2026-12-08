@@ -277,7 +277,7 @@
       "description": "The lowest intelligence, but can read pictures.",
       "source": "modelscope",
       "quantization": "Q4_K_XL",
-      "isMultiModal": false,
+      "isMultiModal": true,
       "contextLength": 131072,
       "capabilities": [
         "TEXT"
@@ -290,7 +290,7 @@
         "Lightweight",
         "Support CPU operation",
         "Ultra Fast",
-        "Text only"
+        "Multimodal"
       ],
       "recommendedConfig": {
         "numCtx": 8192,

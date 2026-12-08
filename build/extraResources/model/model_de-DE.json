@@ -277,7 +277,7 @@
       "description": "Die geringste Intelligenz, kann aber Bilder lesen.",
       "source": "modelscope",
       "quantization": "Q4_K_XL",
-      "isMultiModal": false,
+      "isMultiModal": true,
       "contextLength": 131072,
       "capabilities": [
         "TEXT"
@@ -290,7 +290,7 @@
         "Leicht",
         "Unterstützt den CPU-Betrieb",
         "Blitzschnell",
-        "Nur Text"
+        "Multimodal"
       ],
       "recommendedConfig": {
         "numCtx": 8192,

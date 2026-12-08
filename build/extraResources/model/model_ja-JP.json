@@ -277,7 +277,7 @@
       "description": "知能は最低だが絵が読める。",
       "source": "modelscope",
       "quantization": "Q4_K_XL",
-      "isMultiModal": false,
+      "isMultiModal": true,
       "contextLength": 131072,
       "capabilities": [
         "TEXT"
@@ -290,7 +290,7 @@
         "軽量",
         "CPU動作をサポート",
         "超高速",
-        "テキストのみ"
+        "マルチモーダル"
       ],
       "recommendedConfig": {
         "numCtx": 8192,
