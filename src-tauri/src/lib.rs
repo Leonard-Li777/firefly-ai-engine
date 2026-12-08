@@ -18,9 +18,68 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, TrayIconEvent};
 use tauri::Manager;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use tokio::sync::Mutex;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
+
+/// 标记主窗口 WebView2 曾发生崩溃且尚未完成重载：
+/// 若自动重载因退避限流或瞬时内存不足未能立即生效，用户下次点击托盘唤起窗口时补做一次 reload。
+static WEBVIEW_NEEDS_RELOAD: AtomicBool = AtomicBool::new(false);
+
+/// WebView2 崩溃自动重载限流器：防止持续 OOM 场景下陷入无限高频重载死循环。
+///
+/// 策略：两次自动重载之间至少间隔 `cooldown_ms`（默认 3s），且滑动窗口 `window_ms`（默认 60s）内
+/// 最多自动重载 `max_reloads_in_window`（默认 5）次；超出后交由 `WEBVIEW_NEEDS_RELOAD` 在用户主动唤起时恢复。
+#[derive(Debug)]
+pub(crate) struct WebViewCrashRecoveryGate {
+    cooldown_ms: u64,
+    window_ms: u64,
+    max_reloads_in_window: usize,
+    recent_reloads_ms: Vec<u64>,
+}
+
+impl WebViewCrashRecoveryGate {
+    pub(crate) fn new(cooldown_ms: u64, window_ms: u64, max_reloads_in_window: usize) -> Self {
+        Self {
+            cooldown_ms,
+            window_ms,
+            max_reloads_in_window,
+            recent_reloads_ms: Vec::new(),
+        }
+    }
+
+    pub(crate) fn default_gate() -> Self {
+        Self::new(3_000, 60_000, 5)
+    }
+
+    /// 判断当前时刻 `now_ms` 是否允许执行自动重载；允许则记录本次时间戳并返回 `true`。
+    pub(crate) fn try_acquire(&mut self, now_ms: u64) -> bool {
+        self.recent_reloads_ms
+            .retain(|&ts| now_ms.saturating_sub(ts) <= self.window_ms);
+
+        if let Some(&last) = self.recent_reloads_ms.last() {
+            if now_ms.saturating_sub(last) < self.cooldown_ms {
+                return false;
+            }
+        }
+
+        if self.recent_reloads_ms.len() >= self.max_reloads_in_window {
+            return false;
+        }
+
+        self.recent_reloads_ms.push(now_ms);
+        true
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 /// 获取当前 Axum HTTP 服务实际绑定的端口
 #[tauri::command]
@@ -54,6 +113,13 @@ pub fn show_main_window(app: &tauri::AppHandle) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = app_handle.get_webview_window("main") {
+            if WEBVIEW_NEEDS_RELOAD.swap(false, Ordering::SeqCst) {
+                warn!("检测到主窗口 WebView 曾崩溃待恢复，唤起时触发 reload");
+                if let Err(e) = window.reload() {
+                    warn!("主窗口 reload 失败: {}", e);
+                    WEBVIEW_NEEDS_RELOAD.store(true, Ordering::SeqCst);
+                }
+            }
             let _ = window.unminimize();
             let _ = window.show();
             let _ = window.set_focus();
@@ -115,6 +181,130 @@ fn bring_window_to_front_windows(window: &tauri::WebviewWindow) {
             BringWindowToTop(raw_hwnd);
             SetForegroundWindow(raw_hwnd);
         }
+    }
+}
+
+/// 为 Windows 主窗口挂载 WebView2 `ProcessFailed` 崩溃自恢复监听。
+///
+/// 背景：大批量文件分析触发系统虚拟内存紧张时，`msedgewebview2.exe` 渲染进程可能因
+/// `STATUS_NO_MEMORY (0xe0000008)` 崩溃，而 Tauri Rust 宿主进程仍在运行，表现为窗口白屏/点击无响应。
+/// 监听 `ProcessFailed` 后立即记录崩溃类型并在限流保护下自动 `Reload()` 拉起新渲染进程。
+#[cfg(target_os = "windows")]
+fn attach_webview2_crash_recovery(window: &tauri::WebviewWindow, app_handle: tauri::AppHandle) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_PROCESS_FAILED_KIND,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE,
+    };
+    use webview2_com::ProcessFailedEventHandler;
+
+    let gate = Arc::new(StdMutex::new(WebViewCrashRecoveryGate::default_gate()));
+
+    let res = window.with_webview(move |platform_webview| {
+        let controller = platform_webview.controller();
+        let core_webview2 = match unsafe { controller.CoreWebView2() } {
+            Ok(wv) => wv,
+            Err(e) => {
+                warn!("获取 CoreWebView2 失败，跳过崩溃自恢复监听挂载: {:?}", e);
+                return;
+            }
+        };
+
+        let handler = ProcessFailedEventHandler::create(Box::new(move |sender, args| {
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(0);
+            if let Some(ref a) = args {
+                let _ = unsafe { a.ProcessFailedKind(&mut kind) };
+            }
+
+            let (kind_name, should_reload) = match kind {
+                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
+                    ("BrowserProcessExited", true)
+                }
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => {
+                    ("RenderProcessExited", true)
+                }
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => {
+                    ("RenderProcessUnresponsive", true)
+                }
+                COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED => {
+                    ("FrameRenderProcessExited", true)
+                }
+                COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED => {
+                    ("GpuProcessExited", false)
+                }
+                other => {
+                    error!("WebView2 发生未分类进程异常: kind={:?}", other.0);
+                    ("Other", false)
+                }
+            };
+
+            error!(
+                kind = kind_name,
+                raw_kind = kind.0,
+                "检测到 WebView2 进程崩溃或无响应（可能由系统虚拟内存不足/OOM 触发）"
+            );
+
+            if !should_reload {
+                return Ok(());
+            }
+
+            let allow_now = gate
+                .lock()
+                .map(|mut g| g.try_acquire(now_epoch_ms()))
+                .unwrap_or(false);
+
+            if !allow_now {
+                warn!(
+                    kind = kind_name,
+                    "WebView2 自动重载触发限流，已标记待用户唤起窗口时恢复"
+                );
+                WEBVIEW_NEEDS_RELOAD.store(true, Ordering::SeqCst);
+                return Ok(());
+            }
+
+            // 优先通过 WebView2 原生 sender.Reload() 恢复；若失败则回退到 Tauri 主线程 window.reload()
+            let reloaded = sender
+                .as_ref()
+                .map(|wv| unsafe { wv.Reload() }.is_ok())
+                .unwrap_or(false);
+
+            if reloaded {
+                WEBVIEW_NEEDS_RELOAD.store(false, Ordering::SeqCst);
+                info!(kind = kind_name, "WebView2 崩溃后已触发自动 Reload 恢复");
+            } else {
+                warn!(
+                    kind = kind_name,
+                    "WebView2 原生 Reload 失败，尝试通过 Tauri 主线程重新加载主窗口"
+                );
+                let ah = app_handle.clone();
+                let _ = app_handle.run_on_main_thread(move || {
+                    if let Some(win) = ah.get_webview_window("main") {
+                        if let Err(e) = win.reload() {
+                            warn!("Tauri 主窗口兜底 reload 失败: {}", e);
+                            WEBVIEW_NEEDS_RELOAD.store(true, Ordering::SeqCst);
+                        } else {
+                            WEBVIEW_NEEDS_RELOAD.store(false, Ordering::SeqCst);
+                        }
+                    }
+                });
+            }
+
+            Ok(())
+        }));
+
+        let mut token = 0i64;
+        if let Err(e) = unsafe { core_webview2.add_ProcessFailed(&handler, &mut token) } {
+            warn!("注册 WebView2 ProcessFailed 回调失败: {:?}", e);
+        } else {
+            debug!("已挂载 WebView2 ProcessFailed 崩溃自恢复监听 (token={})", token);
+        }
+    });
+
+    if let Err(e) = res {
+        warn!("挂载 WebView2 崩溃自恢复监听失败: {}", e);
     }
 }
 
@@ -341,6 +531,8 @@ pub fn run() {
             if let Some(window) = app_handle.get_webview_window("main") {
                 #[cfg(target_os = "windows")]
                 {
+                    attach_webview2_crash_recovery(&window, app_handle.clone());
+
                     // 为主窗口设置原生高清晰度图标（修复任务栏图标模糊问题）
                     if let Ok(hwnd) = window.hwnd() {
                         use windows_sys::Win32::Foundation::HWND;
@@ -472,5 +664,30 @@ mod acl_capability_tests {
                 .is_none(),
             "未声明的窗口 label 不应获得事件监听权限，能力声明可能缺少 windows 约束"
         );
+    }
+}
+
+#[cfg(test)]
+mod webview_crash_recovery_tests {
+    use super::WebViewCrashRecoveryGate;
+
+    #[test]
+    fn cooldown_blocks_rapid_reloads_and_allows_after_interval() {
+        let mut gate = WebViewCrashRecoveryGate::new(3_000, 60_000, 5);
+        assert!(gate.try_acquire(10_000));
+        assert!(!gate.try_acquire(11_000));
+        assert!(!gate.try_acquire(12_999));
+        assert!(gate.try_acquire(13_000));
+    }
+
+    #[test]
+    fn window_cap_stops_infinite_oom_loop_and_recovers_after_window() {
+        let mut gate = WebViewCrashRecoveryGate::new(3_000, 60_000, 2);
+        assert!(gate.try_acquire(10_000));
+        assert!(gate.try_acquire(15_000));
+        // 已达 60s 窗口内上限 2 次
+        assert!(!gate.try_acquire(20_000));
+        // 超过 60s 后旧记录滑出窗口，恢复允许
+        assert!(gate.try_acquire(75_000));
     }
 }

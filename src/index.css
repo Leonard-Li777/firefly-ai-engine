@@ -1,4 +1,5 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../src");
+@source "../index.html";
 @import "./i18n-layout.css";
 
 @custom-variant dark (&:is(.dark *));

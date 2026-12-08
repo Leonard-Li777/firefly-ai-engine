@@ -384,18 +384,28 @@ impl ProcessGuard {
                             };
                             let _ = tx.send(ProcessEvent::FatalError(proc_err));
                         }
-                    } else if (line.contains("error:") || line.contains("couldn't bind HTTP server socket") || line.contains("failed to bind"))
-                        && !shutting_down.load(Ordering::SeqCst)
-                    {
-                        warn!("检测到进程启动错误: {}", line);
-                        let friendly_msg = Self::friendly_error_message(&line);
-                        {
-                            let mut err = last_error.lock().await;
-                            *err = Some(friendly_msg);
-                        }
-                        {
-                            let mut s = status.lock().await;
-                            *s = ProcessStatus::Failed;
+                    } else if !shutting_down.load(Ordering::SeqCst) {
+                        let current_status = status.lock().await.clone();
+                        match classify_stderr_non_fatal_error(&line, current_status) {
+                            StderrErrorAction::StartupFailure => {
+                                warn!("检测到进程启动错误: {}", line);
+                                let friendly_msg = Self::friendly_error_message(&line);
+                                {
+                                    let mut err = last_error.lock().await;
+                                    *err = Some(friendly_msg);
+                                }
+                                {
+                                    let mut s = status.lock().await;
+                                    *s = ProcessStatus::Failed;
+                                }
+                            }
+                            StderrErrorAction::RuntimeRequestError => {
+                                warn!(
+                                    "检测到运行期单次推理错误（llama-server 仍在运行，保持 Running 状态）: {}",
+                                    line
+                                );
+                            }
+                            StderrErrorAction::Ignore => {}
                         }
                     }
                 }
@@ -712,6 +722,44 @@ impl Drop for ProcessGuard {
     }
 }
 
+/// 对 `stderr` 中未命中驱动合规致命规则的错误行进行状态敏感分类。
+///
+/// 背景：`llama-server` 运行期间单次推理失败（例如系统虚拟内存紧张时抛出
+/// `srv send_error: task id = 2774, error: got exception: bad allocation`）会包含 `"error:"`，
+/// 但进程本身并未退出。若不区分进程当前是否处于 `Starting`，会误把运行中的服务置为
+/// `ProcessStatus::Failed`，导致桌面端看到 `rawStatus="error"` 却不触发重启。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StderrErrorAction {
+    StartupFailure,
+    RuntimeRequestError,
+    Ignore,
+}
+
+pub(crate) fn classify_stderr_non_fatal_error(
+    line: &str,
+    current_status: ProcessStatus,
+) -> StderrErrorAction {
+    let is_bind_error =
+        line.contains("couldn't bind HTTP server socket") || line.contains("failed to bind");
+    let is_generic_error = line.contains("error:");
+
+    if !is_bind_error && !is_generic_error {
+        return StderrErrorAction::Ignore;
+    }
+
+    match current_status {
+        ProcessStatus::Starting => StderrErrorAction::StartupFailure,
+        ProcessStatus::Running => {
+            if is_bind_error {
+                StderrErrorAction::StartupFailure
+            } else {
+                StderrErrorAction::RuntimeRequestError
+            }
+        }
+        ProcessStatus::Stopped | ProcessStatus::Failed => StderrErrorAction::Ignore,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -826,6 +874,35 @@ mod tests {
 
         assert!(guard.stop().await.is_ok());
         assert_eq!(guard.status().await, ProcessStatus::Stopped);
+    }
+
+    /// 运行期单次推理报错（如 bad allocation）不应把 Running 进程误判为 StartupFailure。
+    #[test]
+    fn runtime_request_error_does_not_mark_running_process_failed() {
+        let runtime_line =
+            "3.43.960.416 E srv    send_error: task id = 2774, error: got exception: bad allocation";
+        assert_eq!(
+            classify_stderr_non_fatal_error(runtime_line, ProcessStatus::Running),
+            StderrErrorAction::RuntimeRequestError
+        );
+        // 启动阶段同类错误仍应判为启动失败
+        assert_eq!(
+            classify_stderr_non_fatal_error(runtime_line, ProcessStatus::Starting),
+            StderrErrorAction::StartupFailure
+        );
+        // 端口绑定失败无论阶段均属启动/监听失败
+        assert_eq!(
+            classify_stderr_non_fatal_error(
+                "couldn't bind HTTP server socket",
+                ProcessStatus::Running
+            ),
+            StderrErrorAction::StartupFailure
+        );
+        // 普通日志行忽略
+        assert_eq!(
+            classify_stderr_non_fatal_error("slot release: id 0", ProcessStatus::Starting),
+            StderrErrorAction::Ignore
+        );
     }
 }
 
