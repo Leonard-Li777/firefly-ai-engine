@@ -141,6 +141,18 @@ jobs:
             mkdir -p "$STAGE_DIR/build/extraResources"
             cp -r build/extraResources/* "$STAGE_DIR/build/extraResources/"
           fi
+          # 强制门禁：确保硬件探测与模型下载二进制完整随包落盘，杜绝空包发布
+          for req in \
+            "$STAGE_DIR/firefly-ai-engine" \
+            "$STAGE_DIR/build/extraResources/bin/fastfetch/fastfetch" \
+            "$STAGE_DIR/build/extraResources/bin/llama-model-download/llama-model-download" \
+            "$STAGE_DIR/build/extraResources/configs/resources.bom.json"; do
+            if [ ! -s "$req" ]; then
+              echo "::error::[stage-gate] 缺失或为空的关键运行时产物: $req"
+              find "$STAGE_DIR" -maxdepth 5 -ls || true
+              exit 1
+            fi
+          done
 
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v4
@@ -216,6 +228,20 @@ jobs:
           if (Test-Path "build/extraResources") {
             New-Item -ItemType Directory -Force -Path "$stage/build/extraResources"
             Copy-Item -Path "build/extraResources/*" -Destination "$stage/build/extraResources" -Recurse -Force
+          }
+          # 强制门禁：确保硬件探测与模型下载二进制完整随包落盘，杜绝空包发布
+          $requiredFiles = @(
+            "$stage/firefly-ai-engine.exe",
+            "$stage/build/extraResources/bin/fastfetch/fastfetch.exe",
+            "$stage/build/extraResources/bin/llama-model-download/llama-model-download.exe",
+            "$stage/build/extraResources/configs/resources.bom.json"
+          )
+          foreach ($req in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $req) -or (Get-Item -LiteralPath $req).Length -le 0) {
+              Write-Error "[stage-gate] 缺失或为空的关键运行时产物: $req"
+              Get-ChildItem -Path $stage -Recurse -Force | Select-Object FullName, Length | Format-Table -AutoSize
+              exit 1
+            }
           }
 
       - name: Upload Windows Artifacts
@@ -309,6 +335,18 @@ jobs:
             mkdir -p "$STAGE_DIR/build/extraResources"
             cp -r build/extraResources/* "$STAGE_DIR/build/extraResources/"
           fi
+          # 强制门禁：确保硬件探测与模型下载二进制完整随包落盘，杜绝空包发布
+          for req in \
+            "$STAGE_DIR/firefly-ai-engine" \
+            "$STAGE_DIR/build/extraResources/bin/fastfetch/fastfetch" \
+            "$STAGE_DIR/build/extraResources/bin/llama-model-download/llama-model-download" \
+            "$STAGE_DIR/build/extraResources/configs/resources.bom.json"; do
+            if [ ! -s "$req" ]; then
+              echo "::error::[stage-gate] 缺失或为空的关键运行时产物: $req"
+              find "$STAGE_DIR" -maxdepth 5 -ls || true
+              exit 1
+            fi
+          done
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4

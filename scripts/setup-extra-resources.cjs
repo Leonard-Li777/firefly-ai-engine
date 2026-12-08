@@ -61,8 +61,11 @@ async function main() {
     arch,
     dryRun: args.dryRun
   })
+  const fileSummary = Object.entries(result.manifests || {})
+    .map(([dir, m]) => `${dir}=${(m.files || []).length}`)
+    .join(', ')
   console.log(
-    `✅ [engine-setup] 装配完成 (skipped=${result.skipped.length}, cleaned=${Object.keys(result.cleanedExtraFiles).length})`
+    `✅ [engine-setup] 装配完成 (skipped=${result.skipped.length}, cleaned=${Object.keys(result.cleanedExtraFiles).length}${fileSummary ? `, files: ${fileSummary}` : ''})`
   )
 }
 
