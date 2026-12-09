@@ -2,10 +2,11 @@ import React from 'react'
 import { Languages } from 'lucide-react'
 import { i18nScope, t } from '../../languages'
 import { SUPPORTED_LANGUAGES, SupportedLanguage } from '../../lib/language'
+import { syncEngineLanguage } from '../../lib/language-sync'
 import { useEngineStore } from '../../stores/engine-store'
 
 export const LanguageSelector: React.FC = () => {
-  const { fetchModels } = useEngineStore()
+  const { fetchModels, fetchEngineStatus } = useEngineStore()
 
   const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const lang = e.target.value as SupportedLanguage
@@ -13,6 +14,12 @@ export const LanguageSelector: React.FC = () => {
     // （借 fetchModels 的 store 更新触发全局重渲染，使界面文案同步为新语言）
     i18nScope.change(lang).finally(() => {
       fetchModels()
+    })
+    // 静默同步语言偏好到后端（300ms debounce + 递增 requestSeq 门控丢弃乱序响应，失败仅记日志不阻塞 UI）
+    syncEngineLanguage(lang, {
+      onSynced: () => {
+        void fetchEngineStatus()
+      }
     })
   }
 

@@ -151,6 +151,14 @@ class FallbackEngineApiClient implements IEngineApiClient {
     return this.inner.setThinkingMode(enableThinking)
   }
 
+  setEngineLanguage(language: string) {
+    return this.withFallback(
+      'setEngineLanguage',
+      () => this.inner.setEngineLanguage(language),
+      () => mockApiClient.setEngineLanguage(language)
+    )
+  }
+
   saveModelParams(modelId: string, params: any) {
     return this.withFallback(
       'saveModelParams',

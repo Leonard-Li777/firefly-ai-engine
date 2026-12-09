@@ -39,6 +39,7 @@ import {
 import { useEngineStore } from './stores/engine-store'
 import { useModelDownloadStore } from './stores/model-download-store'
 import { i18nScope, t } from './languages'
+import { syncEngineLanguage } from './lib/language-sync'
 import { getEngineApiClient, isMockMode } from './api/provider'
 
 export const App: React.FC = () => {
@@ -129,6 +130,14 @@ export const App: React.FC = () => {
     const initApp = async () => {
       // Tauri 环境下先绑定真实动态端口（浏览器/mock 模式无端口概念，getEngineStatus 内部会自动跳过）
       await getEngineApiClient().ensureReady?.()
+
+      // 初始化时静默同步前端当前语言到后端引擎（失败仅记日志，不阻塞启动流程）
+      syncEngineLanguage(i18nScope.activeLanguage, {
+        immediate: true,
+        onSynced: () => {
+          void fetchEngineStatus()
+        }
+      })
 
       await Promise.allSettled([
         fetchEngineStatus(),

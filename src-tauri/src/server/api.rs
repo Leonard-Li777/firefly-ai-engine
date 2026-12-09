@@ -442,25 +442,18 @@ pub(crate) fn lookup_model_quantization(
         }
     }
 
-    // 2. 查官方预设模型列表中的 quantization 字段
-    for dir in meta_dirs {
-        for entry in ["model_zh-CN.json", "model_zh.json", "model_en-US.json", "model_en.json"] {
-            let meta_file = dir.join(entry);
-            if let Ok(content) = std::fs::read_to_string(&meta_file) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                    let list = val.get("models").and_then(|m| m.as_array())
-                        .or_else(|| val.as_array());
-                    if let Some(models) = list {
-                        for m in models {
-                            let mid = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                            if mid.eq_ignore_ascii_case(id_clean) {
-                                if let Some(q) = m.get("quantization").and_then(|v| v.as_str()) {
-                                    let q_trim = q.trim();
-                                    if !q_trim.is_empty() {
-                                        return Some(q_trim.to_string());
-                                    }
-                                }
-                            }
+    // 2. 查官方预设模型列表中的 quantization 字段（统一走安全 Locale 候选清单读取）
+    for val in crate::engine::iter_model_meta_jsons(meta_dirs, None) {
+        let list = val.get("models").and_then(|m| m.as_array())
+            .or_else(|| val.as_array());
+        if let Some(models) = list {
+            for m in models {
+                let mid = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                if mid.eq_ignore_ascii_case(id_clean) {
+                    if let Some(q) = m.get("quantization").and_then(|v| v.as_str()) {
+                        let q_trim = q.trim();
+                        if !q_trim.is_empty() {
+                            return Some(q_trim.to_string());
                         }
                     }
                 }
@@ -1003,11 +996,82 @@ pub fn resolve_model_downloader(install_bin_dirs: &[PathBuf]) -> PathBuf {
 
 // ─────────────────────── 路由 Handler ───────────────────────
 
-/// GET /api/engine/status
-/// 返回引擎当前状态（主程序用于感知 Tier 2 是否就绪）
-async fn engine_status(State(state): State<AppState>) -> impl IntoResponse {
-    let status = state.coordinator.get_status().await;
+#[derive(Debug, Deserialize, Default)]
+pub struct EngineStatusQuery {
+    pub lang: Option<String>,
+}
+
+/// GET /api/engine/status?lang=<locale>
+/// 返回引擎当前状态（主程序用于感知 Tier 2 是否就绪；支持可选 ?lang= 按请求覆盖展示名，非法/未支持值软回退不返 400）
+async fn engine_status(
+    State(state): State<AppState>,
+    Query(query): Query<EngineStatusQuery>,
+) -> impl IntoResponse {
+    let status = state.coordinator.get_status_for_lang(query.lang.as_deref()).await;
     Json(status)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetEngineLanguageReq {
+    pub language: String,
+}
+
+/// POST /api/engine/language
+/// 校验并持久化引擎界面语言：
+/// - 非白名单/非法输入返回 400 `{ "ok": false, "error": "invalid_language" }`
+/// - 规范化后与当前语种一致则幂等直返 200
+/// - 先执行原子磁盘持久化，失败直返 500 且零内存副作用；成功后再更新内存并广播状态
+async fn set_engine_language(
+    State(state): State<AppState>,
+    Json(payload): Json<SetEngineLanguageReq>,
+) -> impl IntoResponse {
+    let Some(locale) = crate::engine::normalize_locale(payload.language.trim()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "invalid_language" })),
+        )
+            .into_response();
+    };
+    let normalized = locale.as_str().to_string();
+
+    let mut candidate_config = {
+        let config = state.coordinator.config.lock().await;
+        let current_norm = config
+            .language
+            .as_deref()
+            .and_then(crate::engine::normalize_locale)
+            .map(|l| l.as_str());
+        if current_norm == Some(normalized.as_str()) {
+            return (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "language": normalized })),
+            )
+                .into_response();
+        }
+        config.clone()
+    };
+
+    candidate_config.language = Some(normalized.clone());
+    if let Err(e) = candidate_config.save_to_disk() {
+        warn!("持久化引擎语言配置失败: {}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": "persist_failed" })),
+        )
+            .into_response();
+    }
+
+    {
+        let mut config = state.coordinator.config.lock().await;
+        config.language = Some(normalized.clone());
+    }
+    state.coordinator.notify_status_changed().await;
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "language": normalized })),
+    )
+        .into_response()
 }
 
 /// 构造引擎状态 SSE 帧流（返回原始 JSON 文本帧，供路由 handler 与单元测试共用）：
@@ -1094,9 +1158,15 @@ pub(crate) async fn build_engine_status_json_stream(
                     }
                     recv = rx.recv() => {
                         match recv {
-                            Ok(status) => {
+                            Ok(mut status) => {
                                 if status.revision > last_sent_revision {
                                     last_sent_revision = status.revision;
+                                    if status.current_model.is_some() {
+                                        // 实时读取当前 config.language 并执行 O(1) 纯内存查表，零磁盘 I/O
+                                        status.current_model_name = coordinator
+                                            .resolve_current_model_name_in_memory(None)
+                                            .await;
+                                    }
                                     let is_stopping = status.status == "stopping";
                                     let data = serde_json::to_string(&status).unwrap_or_default();
                                     return Some((
@@ -4013,13 +4083,36 @@ async fn switch_model(
 
     let current_model = model_path.clone().unwrap_or_else(|| payload.model_id.clone());
 
-    // 更新活跃模型内存锁
+    // 在锁外一次性预计算 10 语种不可变展示名快照，随后短持锁原子换指针；
+    // 同时保留既有 active_model_name 供 api.rs:4439 精确匹配。
+    let precomputed_snapshot = if let Some(ref mp) = model_path {
+        let custom_models = state.coordinator.config.lock().await.custom_models.clone();
+        let meta_dirs = if state.model_meta_dirs.is_empty() {
+            crate::resource_scope::allowed_install_model_meta_dirs(None)
+        } else {
+            state.model_meta_dirs.as_ref().clone()
+        };
+        let path_buf = PathBuf::from(mp);
+        Some(Arc::new(crate::engine::ModelNamesSnapshot::precompute(
+            &path_buf,
+            payload.model_name.as_deref(),
+            &custom_models,
+            &meta_dirs,
+        )))
+    } else {
+        None
+    };
+
+    // 更新活跃模型内存锁（短持锁原子替换）
     {
         let mut active_model = state.coordinator.active_model.lock().await;
         *active_model = model_path.clone();
 
         let mut active_model_name = state.coordinator.active_model_name.lock().await;
         *active_model_name = payload.model_name.clone();
+
+        let mut active_model_names = state.coordinator.active_model_names.lock().await;
+        *active_model_names = precomputed_snapshot;
     }
 
     // 判断是否为嵌入向量模型（如 WeMM）
@@ -5200,6 +5293,7 @@ async fn engine_metrics(State(state): State<AppState>) -> impl IntoResponse {
 pub fn management_routes() -> Router<AppState> {
     Router::new()
         .route("/api/engine/status", get(engine_status))
+        .route("/api/engine/language", post(set_engine_language))
         .route("/api/engine/events", get(engine_status_events))
         .route("/api/engine/start", post(start_engine_service))
         .route("/api/engine/stop", post(stop_engine_service))
@@ -6153,6 +6247,174 @@ mod tests {
             assert_eq!(warns.load(std::sync::atomic::Ordering::SeqCst), 0);
             assert_eq!(errors.load(std::sync::atomic::Ordering::SeqCst), 1);
         }
+    }
+
+    /// #221：验证 POST /api/engine/language (200/400/500 零副作用) 与 GET /api/engine/status?lang= 零磁盘 I/O 查表
+    #[tokio::test]
+    async fn test_resolve_model_name_post_engine_language_200_400_500_contract() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let meta_dir = tmp.path().join("meta");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::write(
+            meta_dir.join("model_zh-CN.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 中文","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            meta_dir.join("model_en-US.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 English","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            meta_dir.join("model_ja-JP.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 日本語","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+
+        let mut cfg = crate::config::EngineConfig::default();
+        cfg.data_dir = tmp.path().to_path_buf();
+        cfg.models_dir = tmp.path().join("models");
+        let config = Arc::new(tokio::sync::Mutex::new(cfg));
+        let hardware = Arc::new(crate::hardware::HardwareDetector::new(vec![]));
+        let compliance = crate::hardware::DriverComplianceService::new();
+        let proxy_state = crate::server::proxy::ProxyState::new();
+        let coordinator = crate::engine::EngineCoordinator::new(
+            hardware,
+            compliance,
+            vec![],
+            config.clone(),
+            proxy_state,
+        );
+
+        // 预计算 10 语种不可变快照，同时保留规范 active_model_name 供 api.rs:4439 精确匹配
+        let snapshot = Arc::new(crate::engine::ModelNamesSnapshot::precompute(
+            std::path::Path::new("MiniCPM5-1B-heretic-Q4_K_M.gguf"),
+            Some("zensignGG/MiniCPM5-1B-heretic-GGUF"),
+            &[],
+            &[meta_dir.clone()],
+        ));
+        *coordinator.active_model_name.lock().await =
+            Some("zensignGG/MiniCPM5-1B-heretic-GGUF".to_string());
+        *coordinator.active_model_names.lock().await = Some(snapshot);
+        *coordinator.running_model.lock().await =
+            Some("MiniCPM5-1B-heretic-Q4_K_M.gguf".to_string());
+        coordinator.guard.mark_running().await;
+
+        // 物理删除元数据目录，验证后续所有 status 查询均 100% 零磁盘 I/O
+        std::fs::remove_dir_all(&meta_dir).unwrap();
+
+        let state = AppState {
+            coordinator: coordinator.clone(),
+            download_tasks: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            active_child_pids: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            model_downloader_path: Arc::new(PathBuf::new()),
+            model_meta_dirs: Arc::new(vec![]),
+            app_handle: None,
+            ui_intent: Arc::new(tokio::sync::Mutex::new(None)),
+        };
+        let app = management_routes().with_state(state);
+
+        // 1. 400：非法/路径穿越/非白名单语言
+        for bad in ["../etc/passwd", "xx-YY", ""] {
+            let req = Request::builder()
+                .method("POST")
+                .uri("/api/engine/language")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "language": bad }).to_string()))
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "非法语言 {} 必须返 400", bad);
+            let bytes = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["ok"], false);
+            assert_eq!(body["error"], "invalid_language");
+        }
+        assert_eq!(config.lock().await.language, None, "400 失败不得污染内存 language");
+
+        // 2. 200：合法语言 en_US 归一为 en-US 并持久化
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/engine/language")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "language": "en_US" }).to_string()))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 65536).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["language"], "en-US");
+        assert_eq!(config.lock().await.language.as_deref(), Some("en-US"));
+
+        // 3. 200 幂等：规范化后同语种直返 200
+        let req_idem = Request::builder()
+            .method("POST")
+            .uri("/api/engine/language")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "language": "en-US" }).to_string()))
+            .unwrap();
+        let resp_idem = app.clone().oneshot(req_idem).await.unwrap();
+        assert_eq!(resp_idem.status(), StatusCode::OK);
+
+        // 4. GET /api/engine/status 与 ?lang= 覆盖 & 非法值软回退（且 0 磁盘 I/O）
+        let resp_default = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/engine/status").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp_default.status(), StatusCode::OK);
+        let st_default: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp_default.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(st_default["current_model_name"], "MiniCPM5 English");
+
+        let resp_ja = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/engine/status?lang=ja-JP").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp_ja.status(), StatusCode::OK);
+        let st_ja: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp_ja.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(st_ja["current_model_name"], "MiniCPM5 日本語");
+
+        let resp_bad_query = app
+            .clone()
+            .oneshot(Request::builder().uri("/api/engine/status?lang=../invalid").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp_bad_query.status(), StatusCode::OK, "非法 ?lang= 必须软回退不得返 400");
+        let st_bad: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(resp_bad_query.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(st_bad["current_model_name"], "MiniCPM5 English");
+
+        // 5. active_model_name 仍保留规范模型 ID，不因多语言快照被破坏
+        assert_eq!(
+            coordinator.active_model_name.lock().await.as_deref(),
+            Some("zensignGG/MiniCPM5-1B-heretic-GGUF")
+        );
+
+        // 6. 500 零内存副作用：将 data_dir 指向普通文件模拟持久化失败
+        let blocker_file = tmp.path().join("not-a-dir");
+        std::fs::write(&blocker_file, "blocker").unwrap();
+        config.lock().await.data_dir = blocker_file;
+
+        let req_fail = Request::builder()
+            .method("POST")
+            .uri("/api/engine/language")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "language": "ja-JP" }).to_string()))
+            .unwrap();
+        let resp_fail = app.clone().oneshot(req_fail).await.unwrap();
+        assert_eq!(resp_fail.status(), StatusCode::INTERNAL_SERVER_ERROR, "持久化失败必须直返 500");
+        assert_eq!(
+            config.lock().await.language.as_deref(),
+            Some("en-US"),
+            "持久化失败时必须保持零内存副作用，原 language 不得被改写为 ja-JP"
+        );
     }
 }
 

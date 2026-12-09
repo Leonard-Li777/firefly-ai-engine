@@ -1,3 +1,9 @@
+/*
+ * 防回归守卫（#222）：严禁移除下方 `source("../src")` 扫描边界声明。
+ * 原因：@tailwindcss/vite@4.1.18 的 Oxide 扫描器在默认裸 `@import "tailwindcss";` 下会越界扫描
+ * `src-tauri/`、`build/` 等目录中的二进制/非 UTF-8 产物，触发 `Invalid code point 11256099` (0xabc123 > 0x10FFFF)
+ * 导致生产构建崩溃。必须显式限定扫描根目录为 `../src` 并通过 `@source "../index.html"` 纳入入口 HTML。
+ */
 @import "tailwindcss" source("../src");
 @source "../index.html";
 @import "./i18n-layout.css";

@@ -66,9 +66,28 @@ pub struct EngineConfig {
     #[serde(default)]
     pub custom_models: Vec<CustomModelEntry>,
 
+    /// 用户界面语言偏好（规范化后的 10 语种代码，如 "zh-CN" / "en-US"；None 或空串默认优先 zh-CN）
+    #[serde(default, deserialize_with = "deserialize_optional_non_empty_string")]
+    pub language: Option<String>,
+
     /// 数据目录（由系统设置，不可用户修改）
     #[serde(skip)]
     pub data_dir: PathBuf,
+}
+
+fn deserialize_optional_non_empty_string<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    Ok(opt.and_then(|s| {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }))
 }
 
 impl EngineConfig {
@@ -229,6 +248,7 @@ impl Default for EngineConfig {
             preferred_backend: None,
             model_custom_params: std::collections::HashMap::new(),
             custom_models: Vec::new(),
+            language: None,
             data_dir: PathBuf::new(),
         }
     }
@@ -326,18 +346,29 @@ impl ConfigStore {
         Ok(config)
     }
 
-    /// 保存配置
+    /// 原子保存配置（先写同目录临时文件再 rename 替换，避免半写损坏）
     pub fn save(&self, config: &EngineConfig) -> Result<()> {
         // 确保目录存在
-        if let Some(parent) = self.config_path.parent() {
-            std::fs::create_dir_all(parent).context("创建配置目录失败")?;
-        }
+        let parent = self
+            .config_path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("配置路径缺少父目录: {:?}", self.config_path))?;
+        std::fs::create_dir_all(parent).context("创建配置目录失败")?;
 
         let content = serde_json::to_string_pretty(config)
             .context("序列化配置失败")?;
 
-        std::fs::write(&self.config_path, content)
-            .context("写入配置文件失败")?;
+        let tmp_name = format!(
+            ".config.{}.{}.tmp",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let tmp_path = parent.join(tmp_name);
+        std::fs::write(&tmp_path, content).context("写入临时配置文件失败")?;
+        if let Err(e) = std::fs::rename(&tmp_path, &self.config_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e).context("原子替换配置文件失败");
+        }
 
         debug!("配置已保存: {:?}", self.config_path);
         Ok(())

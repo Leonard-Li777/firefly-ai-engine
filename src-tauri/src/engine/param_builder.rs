@@ -265,6 +265,14 @@ pub enum MemoryPoolKind {
     Cpu,
 }
 
+/// Step B1 混合卸载层数守卫决策（#211）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StepB1Decision {
+    KeepFullOffload,
+    PartialOffload(i32),
+    CutToCpu,
+}
+
 /// 预算计划输入载体
 pub struct BudgetPlan {
     pub pool: MemoryPoolKind,
@@ -300,6 +308,21 @@ impl ParamBuilder {
             Some(gpu) => {
                 Self::dgpu_params(resources, model, gpu.memory_mb, backend)
             }
+        }
+    }
+
+    /// Step B1 混合卸载层数防越界/防 panic 守卫（#211）：
+    /// - `total_layers == 0`、`total_layers <= min_partial_layers` 或 `ngl_partial >= total_layers` 时保持全量卸载 `-1`；
+    /// - 否则若 `ngl_partial >= min_partial_layers`，安全钳制在 `[min_partial_layers, total_layers - 1]`；
+    /// - 若低于 25% 保底层数，切纯 CPU。
+    pub(crate) fn decide_step_b1_layers(total_layers: u32, ngl_partial: i32) -> StepB1Decision {
+        let min_partial_layers = ((total_layers as f64) * 0.25).ceil() as i32;
+        if total_layers == 0 || (total_layers as i32) <= min_partial_layers || ngl_partial >= total_layers as i32 {
+            StepB1Decision::KeepFullOffload
+        } else if ngl_partial >= min_partial_layers {
+            StepB1Decision::PartialOffload(ngl_partial.clamp(min_partial_layers, total_layers as i32 - 1))
+        } else {
+            StepB1Decision::CutToCpu
         }
     }
 
@@ -473,8 +496,8 @@ impl ParamBuilder {
         };
 
         // 渐进式 Pre-clamp 降级梯度状态机（梯次卸载与混合卸载）
-        // 若可用预算不足 2048 或固定开销超标，按物理梯度平滑收缩
-        if budget_tokens < 2048 || plan.usable_memory_gb < fixed_overhead_gb {
+        // 若可用预算不足 2048（仅在 bytes_per_token > 0 时有效，避免无 GGUF 元数据误触发）或固定开销超标，按物理梯度平滑收缩
+        if (bytes_per_token > 0 && budget_tokens < 2048) || plan.usable_memory_gb < fixed_overhead_gb {
             // Step 0: 精度降级（若当前为 f16 且用户未显式锁定）
             if user_specified_k.is_none() && cache_k == "f16" {
                 cache_k = "q8_0".to_string();
@@ -489,7 +512,7 @@ impl ParamBuilder {
             }
 
             // Step A: 关停伴随草稿模型（若仍不足 2048 且草稿处于开启状态）
-            if (budget_tokens < 2048 || plan.usable_memory_gb < fixed_overhead_gb) && effective_enable_draft {
+            if ((bytes_per_token > 0 && budget_tokens < 2048) || plan.usable_memory_gb < fixed_overhead_gb) && effective_enable_draft {
                 effective_enable_draft = false;
                 draft_weights_gb = 0.0;
                 compute_buf = plan.base_compute_buf_gb;
@@ -507,7 +530,7 @@ impl ParamBuilder {
 
             // Step B1 & Step B2: GPU 混合卸载回退 或 切纯 CPU
             let mut cut_to_cpu = false;
-            if (budget_tokens < 2048 || plan.usable_memory_gb < fixed_overhead_gb) && !is_cpu_pool && model.force_gpu_layers.is_none() {
+            if ((bytes_per_token > 0 && budget_tokens < 2048) || plan.usable_memory_gb < fixed_overhead_gb) && !is_cpu_pool && model.force_gpu_layers.is_none() {
                 let bytes_per_layer = model.gguf_meta.as_ref().map(|meta| {
                     let n_kv_head = if meta.n_kv_head > 0 { meta.n_kv_head } else { 8 };
                     let head_dim = if meta.head_dim > 0 { meta.head_dim } else { 128 };
@@ -520,19 +543,32 @@ impl ParamBuilder {
                 if available_for_weights > 0.0 && model_size_gb > 0.0 {
                     let ngl_partial = ((total_layers as f64) * (available_for_weights / model_size_gb)).floor() as i32;
                     let min_partial_layers = ((total_layers as f64) * 0.25).ceil() as i32;
-                    if ngl_partial >= min_partial_layers {
-                        final_gpu_layers = ngl_partial;
-                        budget_tokens = 4096;
-                        weights_on_gpu_gb = model_size_gb * (ngl_partial as f64 / total_layers.max(1) as f64);
-                        fixed_overhead_gb = weights_on_gpu_gb + draft_weights_gb + mmproj_gb + compute_buf;
-                        debug!(
-                            ngl_partial,
-                            min_partial_layers,
-                            "显存不足全量卸载，触发 Step B1 混合卸载线性回退，锁定 4096 ctx 并卸载 {} 层",
-                            ngl_partial
-                        );
-                    } else {
-                        cut_to_cpu = true;
+                    match Self::decide_step_b1_layers(total_layers, ngl_partial) {
+                        StepB1Decision::KeepFullOffload => {
+                            final_gpu_layers = -1;
+                            budget_tokens = 4096;
+                            debug!(
+                                total_layers,
+                                ngl_partial,
+                                min_partial_layers,
+                                "Step B1 守卫命中（无/畸形层数元数据或估算层数覆盖全量），保持全量卸载 -1"
+                            );
+                        }
+                        StepB1Decision::PartialOffload(clamped_layers) => {
+                            final_gpu_layers = clamped_layers;
+                            budget_tokens = 4096;
+                            weights_on_gpu_gb = model_size_gb * (clamped_layers as f64 / total_layers.max(1) as f64);
+                            fixed_overhead_gb = weights_on_gpu_gb + draft_weights_gb + mmproj_gb + compute_buf;
+                            debug!(
+                                ngl_partial = clamped_layers,
+                                min_partial_layers,
+                                "显存不足全量卸载，触发 Step B1 混合卸载线性回退，锁定 4096 ctx 并卸载 {} 层",
+                                clamped_layers
+                            );
+                        }
+                        StepB1Decision::CutToCpu => {
+                            cut_to_cpu = true;
+                        }
                     }
                 } else {
                     cut_to_cpu = true;
@@ -563,7 +599,7 @@ impl ParamBuilder {
 
         // 可观测性红线：物理预算不足以容纳下限时，必须显式告警，不得静默地
         // 「预算说装不下，却按下限加载」——否则识图请求 400 将无从归因。
-        if budget_tokens < ctx_floor {
+        if bytes_per_token > 0 && budget_tokens < ctx_floor {
             warn!(
                 budget_tokens,
                 granted = ctx_floor,
@@ -1447,9 +1483,10 @@ mod tests {
         // 验证绝对不能注入 --mmproj 参数
         assert!(!args.contains(&"--mmproj".to_string()), "非多模态模型即使有投影文件也不应注入 --mmproj");
 
-        // 当多模态模型且有投影路径时，才应该注入
+        // 当多模态模型且有投影路径时，才应该注入（修改模型能力标记后需重新求解参数）
         model.is_multimodal = true;
-        let args_mm = ParamBuilder::to_args(&params, 38400, "D:\\models\\vl-model.gguf", "vl-model", Some(&model));
+        let params_mm = ParamBuilder::compute(&resources, &model, "cuda");
+        let args_mm = ParamBuilder::to_args(&params_mm, 38400, "D:\\models\\vl-model.gguf", "vl-model", Some(&model));
         assert!(args_mm.contains(&"--mmproj".to_string()), "多模态模型且存在投影文件时应注入 --mmproj");
     }
 
@@ -1473,7 +1510,8 @@ mod tests {
         model.enable_vision = true;
         model.enable_draft = true;
         model.draft_max_tokens = Some(7);
-        let args_enabled = ParamBuilder::to_args(&params, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
+        let params_enabled = ParamBuilder::compute(&resources, &model, "cuda");
+        let args_enabled = ParamBuilder::to_args(&params_enabled, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
 
         assert!(args_enabled.contains(&"--mmproj".to_string()), "用户开启识图后应注入 --mmproj");
         assert!(args_enabled.contains(&"--model-draft".to_string()), "用户开启加速后应注入 --model-draft");
@@ -1484,14 +1522,72 @@ mod tests {
 
         // 用户配置更高时透传
         model.draft_max_tokens = Some(20);
-        let args_higher = ParamBuilder::to_args(&params, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
+        let args_higher = ParamBuilder::to_args(&params_enabled, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
         let nmax_idx2 = args_higher.iter().position(|r| r == "--spec-draft-n-max").unwrap();
         assert_eq!(args_higher[nmax_idx2 + 1], "20", "DSpark n-max 应透传用户配置");
 
         // 未配置时默认取甜点值 6（对齐草稿平均命中长度 2.4~4.15，砍掉 15 的无效猜测）
         model.draft_max_tokens = None;
-        let args_default = ParamBuilder::to_args(&params, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
+        let args_default = ParamBuilder::to_args(&params_enabled, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
         let nmax_idx3 = args_default.iter().position(|r| r == "--spec-draft-n-max").unwrap();
         assert_eq!(args_default[nmax_idx3 + 1], "6", "DSpark 未配置 n-max 时应默认 6");
+    }
+
+    #[test]
+    fn test_no_gguf_meta_ample_vram_keeps_full_offload() {
+        let resources = make_resources_with_dgpu(12 * 1024);
+        let mut model = make_model(7.0, 4.3);
+        model.gguf_meta = None;
+
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+        assert_eq!(params.gpu_layers, -1, "无 GGUF 元数据且显存充足时不得误触发 Step B1 覆写全量卸载 -1");
+        assert_eq!(params.cache_type_k, "f16", "无 GGUF 元数据且显存充足时不得误触发 Step 0 精度降级");
+    }
+
+    #[test]
+    fn test_no_gguf_meta_physical_deficit_triggers_degradation() {
+        let resources = make_resources_with_dgpu(4 * 1024);
+        let mut model = make_model(7.0, 5.5);
+        model.gguf_meta = None;
+
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+        assert_ne!(params.gpu_layers, -1, "无 GGUF 元数据但存在物理显存赤字时必须仍正常触发降级");
+    }
+
+    #[test]
+    fn test_step_b1_zero_or_tiny_total_layers_keeps_full_offload_without_panic() {
+        assert_eq!(
+            ParamBuilder::decide_step_b1_layers(0, 0),
+            StepB1Decision::KeepFullOffload,
+            "total_layers == 0 时必须保持全量卸载 -1 且不 panic"
+        );
+        assert_eq!(
+            ParamBuilder::decide_step_b1_layers(1, 0),
+            StepB1Decision::KeepFullOffload,
+            "total_layers <= min_partial_layers (1 <= 1) 时必须保持全量卸载 -1 且不 panic"
+        );
+        assert_eq!(
+            ParamBuilder::decide_step_b1_layers(32, 70),
+            StepB1Decision::KeepFullOffload,
+            "ngl_partial >= total_layers 时必须保持全量卸载 -1"
+        );
+        assert_eq!(
+            ParamBuilder::decide_step_b1_layers(32, 20),
+            StepB1Decision::PartialOffload(20),
+            "正常部分卸载层数应钳制在 [min_partial_layers, total_layers - 1]"
+        );
+
+        // 端到端验证：n_layer = 1 触发 KV 预算紧张时不 panic 且保持 -1
+        let resources = make_resources_with_dgpu(6 * 1024);
+        let mut model = make_model(1.0, 4.0);
+        model.gguf_meta = Some(crate::engine::gguf_parser::GgufMetadata {
+            n_layer: 1,
+            n_kv_head: 64,
+            head_dim: 256,
+            train_ctx: 8192,
+            ..Default::default()
+        });
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+        assert_eq!(params.gpu_layers, -1, "极小层数模型在 Step B1 守卫下应保持全量卸载 -1");
     }
 }

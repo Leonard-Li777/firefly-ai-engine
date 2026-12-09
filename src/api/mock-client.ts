@@ -426,6 +426,12 @@ export class MockApiClient implements IEngineApiClient {
     return { success: true, enableThinking }
   }
 
+  async setEngineLanguage(
+    language: string
+  ): Promise<{ ok: boolean; language?: string; error?: string }> {
+    return { ok: true, language }
+  }
+
   private mockModelCustomParams = new Map<string, RuntimeParams>()
 
   async saveModelParams(modelId: string, params: RuntimeParams): Promise<{ success: boolean }> {

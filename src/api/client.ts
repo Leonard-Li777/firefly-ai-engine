@@ -115,6 +115,11 @@ export interface IEngineApiClient {
   setThinkingMode(enableThinking: boolean): Promise<{ success: boolean; enableThinking: boolean }>
 
   /**
+   * 同步后端引擎界面语言偏好（持久化至 config.json，用于状态与 SSE 模型展示名国际化）
+   */
+  setEngineLanguage(language: string): Promise<{ ok: boolean; language?: string; error?: string }>
+
+  /**
    * 持久化保存模型专属启动参数到后端 config.json
    */
   saveModelParams(modelId: string, params: RuntimeParams): Promise<{ success: boolean }>
@@ -432,6 +437,17 @@ export class HttpEngineApiClient implements IEngineApiClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enableThinking })
+    })
+  }
+
+  async setEngineLanguage(
+    language: string
+  ): Promise<{ ok: boolean; language?: string; error?: string }> {
+    await this.ensureReady()
+    return this.requestJson('/api/engine/language', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language })
     })
   }
 

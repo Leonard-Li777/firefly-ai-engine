@@ -155,8 +155,10 @@ pub struct EngineCoordinator {
     pub active_model: Arc<Mutex<Option<String>>>,
     /// 当前实际在子进程中运行的模型绝对路径
     pub running_model: Arc<Mutex<Option<String>>>,
-    /// 当前加载的模型配置名（用于 --alias 等）
+    /// 当前加载的模型配置名（用于 --alias 与 api.rs:4439 精确匹配，严禁被多语言展示名覆盖破坏）
     pub active_model_name: Arc<Mutex<Option<String>>>,
+    /// 当前运行模型的 10 语种不可变展示名快照（切换/加载时锁外预计算，热路径 O(1) 零磁盘 I/O 查表）
+    pub active_model_names: Arc<Mutex<Option<Arc<ModelNamesSnapshot>>>>,
     /// 安装目录下的 bin 搜索目录（资源查找白名单）
     pub install_bin_dirs: Vec<PathBuf>,
     /// 操作互斥锁（防止并发启动、停止或模型热切换导致多进程竞态）
@@ -251,6 +253,7 @@ impl EngineCoordinator {
             active_model: Arc::new(Mutex::new(None)),
             running_model: Arc::new(Mutex::new(None)),
             active_model_name: Arc::new(Mutex::new(None)),
+            active_model_names: Arc::new(Mutex::new(None)),
             install_bin_dirs: bin_dirs,
             operation_lock: Arc::new(Mutex::new(())),
             active_requests: Arc::new(AtomicUsize::new(0)),
@@ -457,8 +460,29 @@ impl EngineCoordinator {
         }
     }
 
-    /// 获取当前引擎状态（用于 /api/engine/status 端点）
+    /// 纯内存 O(1) 解析当前运行模型的本地化展示名（零磁盘 I/O）
+    /// 优先级：`query_lang`（合法时）> `config.language`（合法时）> `zh-CN` 默认回退链
+    pub async fn resolve_current_model_name_in_memory(&self, query_lang: Option<&str>) -> Option<String> {
+        let config_lang = self.config.lock().await.language.clone();
+        let effective_locale = query_lang
+            .and_then(normalize_locale)
+            .or_else(|| config_lang.as_deref().and_then(normalize_locale));
+        let snapshot_opt = self.active_model_names.lock().await.clone();
+        if let Some(snapshot) = snapshot_opt {
+            if let Some(name) = snapshot.resolve(effective_locale) {
+                return Some(name);
+            }
+        }
+        self.active_model_name.lock().await.clone()
+    }
+
+    /// 获取当前引擎状态（用于 /api/engine/status 默认端点与 SSE 广播）
     pub async fn get_status(&self) -> EngineStatus {
+        self.get_status_for_lang(None).await
+    }
+
+    /// 获取指定语言的当前引擎状态（用于 GET /api/engine/status?lang=<locale>；非法或未支持 lang 软回退，100% 零磁盘 I/O）
+    pub async fn get_status_for_lang(&self, query_lang: Option<&str>) -> EngineStatus {
         let proc_status = self.guard.status().await;
         let status_str = if self.is_shutting_down() {
             "stopping"
@@ -482,6 +506,7 @@ impl EngineCoordinator {
         let preferred_backend = config.preferred_backend.clone();
         let active_language_model = config.active_language_model.clone();
         let active_embedding_model = config.active_embedding_model.clone();
+        let config_language = config.language.clone();
         drop(config);
 
         // 获取硬件信息（best_tier 仅供前端展示"最佳适配"，不参与当前引擎判定）
@@ -616,16 +641,16 @@ impl EngineCoordinator {
         };
 
         let current_model_name = if is_model_lifecycle {
-            let active_name = self.active_model_name.lock().await.clone();
-            if active_name.is_some() {
-                active_name
-            } else if let Some(ref m_path_str) = current_model {
-                let m_path = std::path::PathBuf::from(m_path_str);
-                let meta_dirs = crate::resource_scope::allowed_install_model_meta_dirs(None);
-                let custom_models = self.config.lock().await.custom_models.clone();
-                resolve_model_name_by_path(&m_path, None, &custom_models, &meta_dirs)
+            let effective_locale = query_lang
+                .and_then(normalize_locale)
+                .or_else(|| config_language.as_deref().and_then(normalize_locale));
+            let snapshot_opt = self.active_model_names.lock().await.clone();
+            if let Some(snapshot) = snapshot_opt {
+                snapshot
+                    .resolve(effective_locale)
+                    .or_else(|| None)
             } else {
-                None
+                self.active_model_name.lock().await.clone()
             }
         } else {
             None
@@ -787,12 +812,16 @@ impl EngineCoordinator {
             .to_string();
 
         let model_meta_dirs = crate::resource_scope::allowed_install_model_meta_dirs(None);
-        let resolved_model_name = resolve_model_name_by_path(
+        // 锁外一次性预计算 10 语种不可变展示名快照，随后短持锁原子换指针（捍卫探活热路径零磁盘 I/O）
+        let precomputed_names = Arc::new(ModelNamesSnapshot::precompute(
             &model_path,
             active_name_lock.as_deref(),
             &custom_models,
             &model_meta_dirs,
-        );
+        ));
+        *self.active_model_names.lock().await = Some(precomputed_names.clone());
+
+        let resolved_model_name = precomputed_names.resolve(None);
         let model_alias = resolved_model_name
             .clone()
             .unwrap_or_else(|| active_name_lock.clone().unwrap_or_else(|| fallback_stem.clone()));
@@ -878,6 +907,7 @@ impl EngineCoordinator {
                 // 发生错误停止子进程
                 let _ = self.guard.stop().await;
                 *self.running_model.lock().await = None;
+                *self.active_model_names.lock().await = None;
                 Err(anyhow::anyhow!("{}", err_msg))
             }
         }
@@ -888,6 +918,7 @@ impl EngineCoordinator {
         let _op_lock = self.operation_lock.lock().await;
         self.guard.stop().await?;
         *self.running_model.lock().await = None;
+        *self.active_model_names.lock().await = None;
         let _ = self.stop_embedding_worker().await;
         let _ = self.diffusion_guard.stop().await;
         let _ = self.audio_guard.stop().await;
@@ -916,6 +947,7 @@ impl EngineCoordinator {
             // 模型不一致需要切换，仅停止语言 Worker，绝对不触碰 Embedding Worker
             let _ = self.guard.stop().await;
             *self.running_model.lock().await = None;
+            *self.active_model_names.lock().await = None;
         }
 
         self.ensure_crash_watchdog();
@@ -1522,54 +1554,47 @@ pub fn resolve_model_multimodal_declaration(
         }
     }
 
-    // 2. 检查预设模型元数据
+    // 2. 检查预设模型元数据（统一走安全 Locale 候选清单读取，防符号链接逃逸）
     let file_quant = crate::server::api::extract_quant_tag_from_name(&name_lower);
-    for dir in meta_dirs {
-        for entry in ["model_zh-CN.json", "model_zh.json", "model_en-US.json", "model_en.json"] {
-            let meta_file = dir.join(entry);
-            if let Ok(content) = std::fs::read_to_string(&meta_file) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if let Some(models) = val.get("models").and_then(|m| m.as_array()) {
-                        for m in models {
-                            let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                            let id_lower = id.to_lowercase();
-                            let expected_quant = m.get("quantization").and_then(|v| v.as_str());
-                            let tag_clean = expected_quant
-                                .map(|q| q.trim_start_matches("UD-").to_lowercase());
+    for val in iter_model_meta_jsons(meta_dirs, None) {
+        if let Some(models) = val.get("models").and_then(|m| m.as_array()) {
+            for m in models {
+                let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let id_lower = id.to_lowercase();
+                let expected_quant = m.get("quantization").and_then(|v| v.as_str());
+                let tag_clean = expected_quant
+                    .map(|q| q.trim_start_matches("UD-").to_lowercase());
 
-                            let tag_ok = match (&tag_clean, &file_quant) {
-                                (Some(expected), Some(actual)) => expected == actual,
-                                (Some(expected), None) => name_lower.contains(expected.as_str()),
-                                (None, _) => true,
-                            };
+                let tag_ok = match (&tag_clean, &file_quant) {
+                    (Some(expected), Some(actual)) => expected == actual,
+                    (Some(expected), None) => name_lower.contains(expected.as_str()),
+                    (None, _) => true,
+                };
 
-                            let id_tail = id_lower.split('/').last().unwrap_or(&id_lower);
-                            let id_matched = active_id
-                                .map(|aid| {
-                                    let aid_lower = aid.to_lowercase();
-                                    aid_lower == id_lower
-                                        || aid_lower.starts_with(&id_lower)
-                                        || id_lower.starts_with(&aid_lower)
-                                        || aid_lower.contains(id_tail)
-                                })
-                                .unwrap_or(false);
+                let id_tail = id_lower.split('/').last().unwrap_or(&id_lower);
+                let id_matched = active_id
+                    .map(|aid| {
+                        let aid_lower = aid.to_lowercase();
+                        aid_lower == id_lower
+                            || aid_lower.starts_with(&id_lower)
+                            || id_lower.starts_with(&aid_lower)
+                            || aid_lower.contains(id_tail)
+                    })
+                    .unwrap_or(false);
 
-                            let name_matched = active_name
-                                .and_then(|an| m.get("name").and_then(|v| v.as_str()).map(|mn| an.eq_ignore_ascii_case(mn)))
-                                .unwrap_or(false);
+                let name_matched = active_name
+                    .and_then(|an| m.get("name").and_then(|v| v.as_str()).map(|mn| an.eq_ignore_ascii_case(mn)))
+                    .unwrap_or(false);
 
-                            if id_matched
-                                || name_matched
-                                || (tag_ok
-                                    && (name_lower.contains(id_tail)
-                                        || name_lower.replace(".gguf", "").contains(&id_tail.replace("-gguf", ""))))
-                            {
-                                return Some(
-                                    m.get("isMultiModal").and_then(|v| v.as_bool()).unwrap_or(false),
-                                );
-                            }
-                        }
-                    }
+                if id_matched
+                    || name_matched
+                    || (tag_ok
+                        && (name_lower.contains(id_tail)
+                            || name_lower.replace(".gguf", "").contains(&id_tail.replace("-gguf", ""))))
+                {
+                    return Some(
+                        m.get("isMultiModal").and_then(|v| v.as_bool()).unwrap_or(false),
+                    );
                 }
             }
         }
@@ -1680,12 +1705,230 @@ pub fn file_size_gb(path: &str) -> Option<f64> {
         .map(|m| m.len() as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
-/// 根据模型物理路径反查规范的模型中文/展示名称（优先从自定义模型和预设模型元数据中检索）
+/// 受支持的 10 语种白名单枚举（#221）：仅允许 `Locale::as_str()` 拼入元数据文件名与内存表键
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Locale {
+    ZhCn,
+    EnUs,
+    JaJp,
+    KoKr,
+    FrFr,
+    DeDe,
+    EsEs,
+    RuRu,
+    PtPt,
+    ArEg,
+}
+
+impl Locale {
+    pub const ALL: [Locale; 10] = [
+        Locale::ZhCn,
+        Locale::EnUs,
+        Locale::JaJp,
+        Locale::KoKr,
+        Locale::FrFr,
+        Locale::DeDe,
+        Locale::EsEs,
+        Locale::RuRu,
+        Locale::PtPt,
+        Locale::ArEg,
+    ];
+
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Locale::ZhCn => "zh-CN",
+            Locale::EnUs => "en-US",
+            Locale::JaJp => "ja-JP",
+            Locale::KoKr => "ko-KR",
+            Locale::FrFr => "fr-FR",
+            Locale::DeDe => "de-DE",
+            Locale::EsEs => "es-ES",
+            Locale::RuRu => "ru-RU",
+            Locale::PtPt => "pt-PT",
+            Locale::ArEg => "ar-EG",
+        }
+    }
+
+    pub fn meta_filename(&self) -> String {
+        format!("model_{}.json", self.as_str())
+    }
+
+    /// 决策 D3 回退链：
+    /// - `Some(lang)`：`model_<lang>.json` → `model_en-US.json` → `model_zh-CN.json`（去重保序）
+    /// - `None`（存量默认）：`model_zh-CN.json` → `model_en-US.json`
+    pub fn fallback_chain(preferred: Option<Locale>) -> Vec<Locale> {
+        let mut chain = Vec::with_capacity(3);
+        let candidates: &[Locale] = match preferred {
+            Some(loc) => &[loc, Locale::EnUs, Locale::ZhCn],
+            None => &[Locale::ZhCn, Locale::EnUs],
+        };
+        for &c in candidates {
+            if !chain.contains(&c) {
+                chain.push(c);
+            }
+        }
+        chain
+    }
+}
+
+/// 统一 Locale 规范化与白名单校验（#221）：
+/// - 长度限定 `1..=35` 字节，且严格匹配 `^[a-zA-Z0-9_-]{1,35}$`（天然阻断 `../`、路径分隔符与控制字符）
+/// - 将 `_` 归并为 `-` 并大小写折叠后映射至 10 语种枚举 `Locale`
+pub fn normalize_locale(raw: &str) -> Option<Locale> {
+    if raw.is_empty() || raw.len() > 35 {
+        return None;
+    }
+    if !raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return None;
+    }
+    let folded = raw.replace('_', "-").to_ascii_lowercase();
+    if folded == "zh" || folded.starts_with("zh-") {
+        Some(Locale::ZhCn)
+    } else if folded == "en" || folded.starts_with("en-") {
+        Some(Locale::EnUs)
+    } else if folded == "ja" || folded.starts_with("ja-") {
+        Some(Locale::JaJp)
+    } else if folded == "ko" || folded.starts_with("ko-") {
+        Some(Locale::KoKr)
+    } else if folded == "fr" || folded.starts_with("fr-") {
+        Some(Locale::FrFr)
+    } else if folded == "de" || folded.starts_with("de-") {
+        Some(Locale::DeDe)
+    } else if folded == "es" || folded.starts_with("es-") {
+        Some(Locale::EsEs)
+    } else if folded == "ru" || folded.starts_with("ru-") {
+        Some(Locale::RuRu)
+    } else if folded == "pt" || folded.starts_with("pt-") {
+        Some(Locale::PtPt)
+    } else if folded == "ar" || folded.starts_with("ar-") {
+        Some(Locale::ArEg)
+    } else {
+        None
+    }
+}
+
+/// 安全读取白名单目录内的 `model_<lang>.json`（读盘前经 `canonicalize().starts_with(&canonical_dir)` 防符号链接逃逸）
+pub(crate) fn read_model_meta_json_safely(
+    dir: &std::path::Path,
+    locale: Locale,
+) -> Option<serde_json::Value> {
+    let canonical_dir = std::fs::canonicalize(dir).ok()?;
+    let candidate = dir.join(locale.meta_filename());
+    let canonical_file = std::fs::canonicalize(&candidate).ok()?;
+    if !canonical_file.starts_with(&canonical_dir) {
+        tracing::warn!(
+            dir = %canonical_dir.display(),
+            target = %canonical_file.display(),
+            "拒绝读取越界/符号链接逃逸的模型元数据文件"
+        );
+        return None;
+    }
+    if !canonical_file.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&canonical_file).ok()?;
+    serde_json::from_str::<serde_json::Value>(&content).ok()
+}
+
+/// 按决策 D3 回退链收集白名单目录内的模型元数据 JSON（供名称反查、多模态判定、量化查表统一复用）
+pub(crate) fn iter_model_meta_jsons(
+    meta_dirs: &[std::path::PathBuf],
+    preferred: Option<Locale>,
+) -> Vec<serde_json::Value> {
+    let chain = Locale::fallback_chain(preferred);
+    let mut results = Vec::new();
+    for locale in chain {
+        for dir in meta_dirs {
+            if let Some(val) = read_model_meta_json_safely(dir, locale) {
+                results.push(val);
+            }
+        }
+    }
+    results
+}
+
+/// 当前运行模型的 10 语种不可变展示名快照（#221）
+/// 在 `switch_model` / 模型加载完成时于锁外一次性预解析全部 10 语种，
+/// 供 `GET /api/engine/status?lang=` 与 SSE 推送执行 O(1) 纯内存查表（零磁盘 I/O）。
+#[derive(Debug, Clone)]
+pub struct ModelNamesSnapshot {
+    pub names: std::collections::HashMap<Locale, String>,
+}
+
+impl ModelNamesSnapshot {
+    /// 锁外一次性预计算 10 语种展示名
+    pub fn precompute(
+        model_path: &std::path::Path,
+        fallback_name: Option<&str>,
+        custom_models: &[crate::config::CustomModelEntry],
+        meta_dirs: &[std::path::PathBuf],
+    ) -> Self {
+        let mut names = std::collections::HashMap::with_capacity(Locale::ALL.len());
+        let fallback_clean = fallback_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        for locale in Locale::ALL {
+            let resolved = resolve_model_name_by_path_for_locale(
+                model_path,
+                None,
+                custom_models,
+                meta_dirs,
+                Some(locale),
+            )
+            .or_else(|| fallback_clean.map(|s| s.to_string()));
+
+            if let Some(name) = resolved {
+                names.insert(locale, name);
+            }
+        }
+
+        Self { names }
+    }
+
+    /// O(1) 纯内存查表，遵循 D3 回退链（`preferred == None` 时默认优先 `zh-CN`）
+    pub fn resolve(&self, preferred: Option<Locale>) -> Option<String> {
+        for locale in Locale::fallback_chain(preferred) {
+            if let Some(name) = self.names.get(&locale) {
+                return Some(name.clone());
+            }
+        }
+        None
+    }
+}
+
+/// 根据模型物理路径反查规范的模型展示名称（默认遵循 D3 存量兼容回退链：优先 `zh-CN`，其次 `en-US`）
 pub fn resolve_model_name_by_path(
     model_path: &std::path::Path,
     active_name: Option<&str>,
     custom_models: &[crate::config::CustomModelEntry],
     meta_dirs: &[std::path::PathBuf],
+) -> Option<String> {
+    resolve_model_name_by_path_for_locale(model_path, active_name, custom_models, meta_dirs, None)
+}
+
+/// 根据模型物理路径与外部语言字符串反查规范的模型本地化展示名称（经 `normalize_locale` 规范化，非法/空串软回退至默认链）
+pub fn resolve_model_name_by_path_with_locale(
+    model_path: &std::path::Path,
+    active_name: Option<&str>,
+    custom_models: &[crate::config::CustomModelEntry],
+    meta_dirs: &[std::path::PathBuf],
+    preferred_lang: Option<&str>,
+) -> Option<String> {
+    let locale = preferred_lang.and_then(normalize_locale);
+    resolve_model_name_by_path_for_locale(model_path, active_name, custom_models, meta_dirs, locale)
+}
+
+/// 根据模型物理路径与白名单 `Locale` 反查规范的模型本地化展示名称
+pub fn resolve_model_name_by_path_for_locale(
+    model_path: &std::path::Path,
+    active_name: Option<&str>,
+    custom_models: &[crate::config::CustomModelEntry],
+    meta_dirs: &[std::path::PathBuf],
+    preferred_locale: Option<Locale>,
 ) -> Option<String> {
     if let Some(name) = active_name {
         if !name.trim().is_empty() {
@@ -1707,51 +1950,44 @@ pub fn resolve_model_name_by_path(
         }
     }
 
-    // 2. 检查预设模型元数据
+    // 2. 检查预设模型元数据（按 D3 回退链安全读取，防符号链接逃逸）
     let file_quant = crate::server::api::extract_quant_tag_from_name(&name_lower);
-    for dir in meta_dirs {
-        for entry in ["model_zh-CN.json", "model_zh.json", "model_en-US.json", "model_en.json"] {
-            let meta_file = dir.join(entry);
-            if let Ok(content) = std::fs::read_to_string(&meta_file) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                    if let Some(models) = val.get("models").and_then(|m| m.as_array()) {
-                        for m in models {
-                            let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                            let id_lower = id.to_lowercase();
-                            let model_name = m.get("name").and_then(|v| v.as_str());
+    for val in iter_model_meta_jsons(meta_dirs, preferred_locale) {
+        if let Some(models) = val.get("models").and_then(|m| m.as_array()) {
+            for m in models {
+                let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let id_lower = id.to_lowercase();
+                let model_name = m.get("name").and_then(|v| v.as_str());
 
-                            // 检查文件路径是否包含 repo id 片段（例如 zensignGG/MiniCPM5-1B...）
-                            let id_tail = id_lower.split('/').last().unwrap_or(&id_lower);
-                            let id_tail_clean = id_tail.replace("-gguf", "");
-                            let repo_match = path_str_lower.contains(&id_lower)
-                                || path_str_lower.contains(id_tail)
-                                || path_str_lower.contains(&id_lower.replace('/', "\\"))
-                                || path_str_lower.contains(&id_lower.replace('/', "--"));
+                // 检查文件路径是否包含 repo id 片段（例如 zensignGG/MiniCPM5-1B...）
+                let id_tail = id_lower.split('/').last().unwrap_or(&id_lower);
+                let id_tail_clean = id_tail.replace("-gguf", "");
+                let repo_match = path_str_lower.contains(&id_lower)
+                    || path_str_lower.contains(id_tail)
+                    || path_str_lower.contains(&id_lower.replace('/', "\\"))
+                    || path_str_lower.contains(&id_lower.replace('/', "--"));
 
-                            let expected_quant = m.get("quantization").and_then(|v| v.as_str());
-                            let tag_clean = expected_quant
-                                .map(|q| q.trim_start_matches("UD-").to_lowercase());
+                let expected_quant = m.get("quantization").and_then(|v| v.as_str());
+                let tag_clean = expected_quant
+                    .map(|q| q.trim_start_matches("UD-").to_lowercase());
 
-                            let tag_ok = match (&tag_clean, &file_quant) {
-                                (Some(expected), Some(actual)) => expected == actual,
-                                (Some(expected), None) => name_lower.contains(expected.as_str()),
-                                (None, _) => true,
-                            };
+                let tag_ok = match (&tag_clean, &file_quant) {
+                    (Some(expected), Some(actual)) => expected == actual,
+                    (Some(expected), None) => name_lower.contains(expected.as_str()),
+                    (None, _) => true,
+                };
 
-                            let file_match = name_lower.contains(id_tail)
-                                || name_lower.contains(&id_tail_clean)
-                                || (tag_ok && (
-                                    (name_lower.contains("minicpm5") && id_lower.contains("minicpm5") && (name_lower.contains("1b") == id_lower.contains("1b")))
-                                    || (name_lower.contains("qwen") && id_lower.contains("qwen"))
-                                    || (name_lower.contains("nanbeige") && id_lower.contains("nanbeige"))
-                                ));
+                let file_match = name_lower.contains(id_tail)
+                    || name_lower.contains(&id_tail_clean)
+                    || (tag_ok && (
+                        (name_lower.contains("minicpm5") && id_lower.contains("minicpm5") && (name_lower.contains("1b") == id_lower.contains("1b")))
+                        || (name_lower.contains("qwen") && id_lower.contains("qwen"))
+                        || (name_lower.contains("nanbeige") && id_lower.contains("nanbeige"))
+                    ));
 
-                            if (repo_match || file_match) && tag_ok {
-                                if let Some(nm) = model_name {
-                                    return Some(nm.to_string());
-                                }
-                            }
-                        }
+                if (repo_match || file_match) && tag_ok {
+                    if let Some(nm) = model_name {
+                        return Some(nm.to_string());
                     }
                 }
             }
@@ -1865,9 +2101,141 @@ mod tests {
 
         // 验证即使 meta_dirs 为空，兜底逻辑也能正确识别
         let fallback_resolved = resolve_model_name_by_path(&model_path, None, &[], &[]);
-        assert_eq!(fallback_resolved, Some("MiniCPM5 1B（较好•越狱）".to_string()), "必须由语义兜底识别出 MiniCPM5 1B");
+        assert_eq!(fallback_resolved, Some("MiniCPM5 1B".to_string()), "空元数据兜底应返回中立模型名称 MiniCPM5 1B");
     }
 
+    #[test]
+    fn test_resolve_model_name_i18n_en_us_ja_jp_and_underscore_normalization() {
+        let model_path = PathBuf::from("C:\\Users\\test\\models\\zensignGG\\MiniCPM5-1B-Claude-Opus-Fable5-V2-Thinking-heretic-GGUF\\minicpm5_1b_heretic_q4km.gguf");
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let meta_dirs = vec![manifest_dir.join("../build/extraResources/model")];
+
+        let zh = resolve_model_name_by_path_with_locale(&model_path, None, &[], &meta_dirs, Some("zh_cn"));
+        let en = resolve_model_name_by_path_with_locale(&model_path, None, &[], &meta_dirs, Some("en-US"));
+        let ja = resolve_model_name_by_path_with_locale(&model_path, None, &[], &meta_dirs, Some("ja-JP"));
+
+        assert_eq!(zh, Some("MiniCPM5 1B（较好•越狱）".to_string()), "zh_cn 归一后应返回中文展示名");
+        assert!(en.is_some() && en != zh, "en-US 应返回英文展示名而非中文: {:?}", en);
+        assert!(ja.is_some() && ja != zh, "ja-JP 应返回日文展示名而非中文: {:?}", ja);
+
+        // 验证各类短码与下划线归一
+        assert_eq!(normalize_locale("zh_cn"), Some(Locale::ZhCn));
+        assert_eq!(normalize_locale("zh"), Some(Locale::ZhCn));
+        assert_eq!(normalize_locale("en_GB"), Some(Locale::EnUs));
+        assert_eq!(normalize_locale("pt-BR"), Some(Locale::PtPt));
+        assert_eq!(normalize_locale("JA_jp"), Some(Locale::JaJp));
+    }
+
+    #[test]
+    fn test_resolve_model_name_none_empty_fallback_and_config_deser() {
+        // 1. EngineConfig 空串反序列化归为 None
+        let cfg_empty: EngineConfig = serde_json::from_str(r#"{"language": ""}"#).unwrap();
+        assert_eq!(cfg_empty.language, None, "空串 language 必须反序列化为 None");
+        let cfg_ws: EngineConfig = serde_json::from_str(r#"{"language": "   "}"#).unwrap();
+        assert_eq!(cfg_ws.language, None, "纯空白 language 必须反序列化为 None");
+        let cfg_valid: EngineConfig = serde_json::from_str(r#"{"language": "ja-JP"}"#).unwrap();
+        assert_eq!(cfg_valid.language.as_deref(), Some("ja-JP"));
+
+        // 2. 回退链：缺失 model_ja-JP.json 时应回退 model_en-US.json，缺失 en-US 再回退 zh-CN
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("model_en-US.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 1B (EN)","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join("model_zh-CN.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 1B (ZH)","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+        let model_path = PathBuf::from("MiniCPM5-1B-heretic-Q4_K_M.gguf");
+        let meta_dirs = vec![tmp.path().to_path_buf()];
+
+        assert_eq!(
+            resolve_model_name_by_path_with_locale(&model_path, None, &[], &meta_dirs, Some("ja-JP")),
+            Some("MiniCPM5 1B (EN)".to_string()),
+            "缺失 model_ja-JP.json 应回退 model_en-US.json"
+        );
+        assert_eq!(
+            resolve_model_name_by_path_with_locale(&model_path, None, &[], &meta_dirs, None),
+            Some("MiniCPM5 1B (ZH)".to_string()),
+            "None 默认优先 zh-CN"
+        );
+        assert_eq!(
+            resolve_model_name_by_path_with_locale(&model_path, None, &[], &meta_dirs, Some("")),
+            Some("MiniCPM5 1B (ZH)".to_string()),
+            "空串软回退默认优先 zh-CN"
+        );
+    }
+
+    #[test]
+    fn test_resolve_model_name_path_traversal_and_symlink_blocked() {
+        // 路径穿越、非法字符、超长字符串与未知语种均必须被 normalize_locale 拒绝
+        assert_eq!(normalize_locale(""), None);
+        assert_eq!(normalize_locale("../etc/passwd"), None);
+        assert_eq!(normalize_locale("..\\model_zh-CN"), None);
+        assert_eq!(normalize_locale("en-US/../../secret"), None);
+        assert_eq!(normalize_locale("xx-YY"), None);
+        assert_eq!(normalize_locale(&"a".repeat(36)), None);
+
+        // 符号链接逃逸校验：若目录内 model_en-US.json 指向目录外文件，必须被 canonicalize 拦截
+        let outer = tempfile::tempdir().unwrap();
+        let inner = tempfile::tempdir().unwrap();
+        let outside_file = outer.path().join("secret.json");
+        std::fs::write(
+            &outside_file,
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"ESCAPED","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+
+        let link_path = inner.path().join("model_en-US.json");
+        #[cfg(unix)]
+        let symlink_res = std::os::unix::fs::symlink(&outside_file, &link_path);
+        #[cfg(windows)]
+        let symlink_res = std::os::windows::fs::symlink_file(&outside_file, &link_path);
+
+        if symlink_res.is_ok() {
+            let loaded = read_model_meta_json_safely(inner.path(), Locale::EnUs);
+            assert!(loaded.is_none(), "指向白名单目录外部的符号链接必须被 canonicalize 拦截");
+        }
+    }
+
+    #[test]
+    fn test_resolve_model_name_snapshot_zero_disk_io() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("model_zh-CN.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 中文快照","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join("model_en-US.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 EN Snapshot","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join("model_ja-JP.json"),
+            r#"{"models":[{"id":"zensignGG/MiniCPM5-1B-heretic-GGUF","name":"MiniCPM5 JA スナップショット","quantization":"Q4_K_M"}]}"#,
+        )
+        .unwrap();
+
+        let model_path = PathBuf::from("MiniCPM5-1B-heretic-Q4_K_M.gguf");
+        let snapshot = Arc::new(ModelNamesSnapshot::precompute(
+            &model_path,
+            None,
+            &[],
+            &[tmp.path().to_path_buf()],
+        ));
+
+        // 彻底删除磁盘元数据目录，证明后续 O(1) 查表 100% 零磁盘 I/O
+        drop(tmp);
+
+        assert_eq!(snapshot.resolve(None), Some("MiniCPM5 中文快照".to_string()));
+        assert_eq!(snapshot.resolve(Some(Locale::EnUs)), Some("MiniCPM5 EN Snapshot".to_string()));
+        assert_eq!(snapshot.resolve(Some(Locale::JaJp)), Some("MiniCPM5 JA スナップショット".to_string()));
+        // 未提供 model_ko-KR.json 时按 D3 预计算已回退 en-US
+        assert_eq!(snapshot.resolve(Some(Locale::KoKr)), Some("MiniCPM5 EN Snapshot".to_string()));
+    }
 }
 
 /// 临时图片受控目录 500MB LRU 淘汰清理器 (Issue 06 AC 2)
