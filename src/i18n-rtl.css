@@ -55,6 +55,12 @@
     direction: rtl;
     text-align: start;
   }
+
+  /* 开关控件（role="switch"）：direction: ltr + scaleX(-1) 整体水平镜像，防止正向 translate-x-* 溢出轨道 */
+  :where([role='switch']):dir(rtl) {
+    direction: ltr;
+    transform: scaleX(-1);
+  }
 }
 
 @layer utilities {
