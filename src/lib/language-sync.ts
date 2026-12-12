@@ -1,7 +1,39 @@
 import { getEngineApiClient, isTauriEnvironment } from '../api/provider'
-import { normalizeSupportedLanguage, type SupportedLanguage } from './language'
+import {
+  normalizeSupportedLanguage,
+  SUPPORTED_LANGUAGES,
+  type SupportedLanguage
+} from './language'
 
 export const ENGINE_LANGUAGE_CHANGED_EVENT = 'engine:language-changed'
+
+const LATIN_EXPAND_LANGS = new Set(['es-ES', 'fr-FR', 'de-DE', 'pt-PT', 'ru-RU'])
+const CYRILLIC_LANGS = new Set(['ru-RU'])
+
+/**
+ * 将当前语言同步到 HTML 根元素的 lang / dir / data-lang-family 属性，
+ * 使 Portal 浮层、全局弹窗与 CSS 逻辑属性在阿拉伯语（ar-EG）下同步生效。
+ */
+export function applyDocumentLanguageDirection(language: string): void {
+  if (typeof document === 'undefined' || !document.documentElement || !language) {
+    return
+  }
+  const normalized = language.trim()
+  const matched = SUPPORTED_LANGUAGES.find(item => item.code === normalized)
+  const isRtl = matched?.dir === 'rtl' || /^ar(?:[-_]|$)/i.test(normalized)
+  const root = document.documentElement
+  root.lang = normalized
+  root.dir = isRtl ? 'rtl' : 'ltr'
+  if (LATIN_EXPAND_LANGS.has(normalized)) {
+    root.dataset.langFamily = CYRILLIC_LANGS.has(normalized)
+      ? 'latin-expand-cyrillic'
+      : 'latin-expand'
+  } else if (isRtl) {
+    root.dataset.langFamily = 'rtl'
+  } else {
+    delete root.dataset.langFamily
+  }
+}
 
 const LANGUAGE_SYNC_DEBOUNCE_MS = 300
 
@@ -28,6 +60,9 @@ export function syncEngineLanguage(
   if (!language || !language.trim()) {
     return
   }
+
+  // 立即更新根文档方向与语言分组属性（不等待后端 300ms debounce）
+  applyDocumentLanguageDirection(language)
 
   if (debounceTimer !== null) {
     clearTimeout(debounceTimer)

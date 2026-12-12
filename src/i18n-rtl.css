@@ -1,0 +1,80 @@
+/* ==========================================================================
+ * 阿拉伯语（RTL）零侵入语义微调、图标镜像与 BiDi 保护层（同步自 desktop 端）
+ * 全部基于 :dir(rtl) 匹配（自动尊重局部 dir="ltr" 子树）并归入标准 @layer，
+ * 对其余 9 种 LTR 语言零影响。
+ * ========================================================================== */
+
+@layer base {
+  /* 1. 阿拉伯语字体栈、行高与连笔保护 */
+  :root[dir='rtl'] :where(body) {
+    font-family: 'Segoe UI', 'Noto Sans Arabic', system-ui, 'Tahoma', 'Arial', sans-serif;
+    letter-spacing: 0;
+    line-height: 1.6;
+  }
+}
+
+@layer components {
+  /* 2. 方向性 Lucide 图标白名单镜像 */
+  :where(
+      svg.lucide-chevron-right,
+      svg.lucide-chevron-left,
+      svg.lucide-chevrons-right,
+      svg.lucide-chevrons-left,
+      svg.lucide-arrow-right,
+      svg.lucide-arrow-left,
+      svg.lucide-log-out,
+      svg.lucide-log-in,
+      svg.lucide-forward,
+      svg.lucide-reply
+    ):dir(rtl) {
+    transform: scaleX(-1);
+  }
+
+  /* 3. BiDi 混合文本隔离（保护模型路径、命令行日志、端口号与等宽指标） */
+  :where(
+      code,
+      pre,
+      kbd,
+      samp,
+      .font-mono,
+      input[type='url'],
+      input[type='email'],
+      input[type='tel'],
+      input[type='number']
+    ):dir(rtl) {
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  :where(
+      input[type='url'],
+      input[type='email'],
+      input[type='tel'],
+      input[type='number']
+    ):dir(rtl):placeholder-shown {
+    direction: rtl;
+    text-align: start;
+  }
+}
+
+@layer utilities {
+  /* 4. 展开态 .rotate-90 补偿 */
+  :where(svg.lucide-chevron-right, svg.lucide-chevron-left):dir(rtl).rotate-90 {
+    rotate: -90deg;
+  }
+}
+
+/* 5. 抽屉滑入动效 RTL 方向反向 */
+@keyframes drawer-slide-in-from-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* 与 index.css 中的无层 .drawer-slide-in-from-left 同处无层，凭借 :dir(rtl) 优先级 (0,2,0) > (0,1,0) 稳定覆写 */
+.drawer-slide-in-from-left:dir(rtl) {
+  animation-name: drawer-slide-in-from-right;
+}
