@@ -147,16 +147,45 @@ impl DriverComplianceService {
             return Some(DowngradeReason::GpuDriverOutdated);
         }
 
-        // DLL / 依赖缺失
-        if lower.contains("cannot find")
+        // DLL / 依赖缺失：必须同时命中「缺失/加载失败语义」与「动态库/CUDA 运行库标识」，
+        // 严禁把 llama-server 正常的 `load_backend: loaded ... backend from ...\ggml-*.dll` 信息日志误判为 DllMissing
+        let has_missing_or_load_error = lower.contains("cannot find")
             || lower.contains("not found")
-            || lower.contains("dll")
-            || lower.contains("shared library")
-            || lower.contains("libcuda")
-            || lower.contains("cublas")
-        {
-            // 只有在包含路径或库名时才视为 DLL 缺失
-            if lower.contains(".dll") || lower.contains(".so") || lower.contains("cuda") {
+            || lower.contains("not be found")
+            || lower.contains("no such file")
+            || lower.contains("cannot open shared object")
+            || lower.contains("failed to load")
+            || lower.contains("could not load")
+            || lower.contains("error loading")
+            || lower.contains("error while loading")
+            || lower.contains("unable to load")
+            || lower.contains("library not loaded")
+            || lower.contains("loadlibrary failed")
+            || lower.contains("error 126")
+            || lower.contains("missing")
+            || lower.contains("0xc0000135")
+            || lower.contains("status_dll_not_found")
+            || lower.contains("0xc0000139")
+            || lower.contains("status_entrypoint_not_found")
+            || lower.contains("找不到指定的模块")
+            || lower.contains("无法继续执行代码")
+            || lower.contains("找不到");
+        if has_missing_or_load_error {
+            let has_library_token = has_library_extension(&lower, ".dll")
+                || has_library_extension(&lower, ".so")
+                || has_library_extension(&lower, ".dylib")
+                || lower.contains("shared library")
+                || lower.contains("shared libraries")
+                || lower.contains("shared object")
+                || lower.contains("libcuda")
+                || lower.contains("cublas")
+                || lower.contains("cudart")
+                || lower.contains("nvcuda")
+                || lower.contains("0xc0000135")
+                || lower.contains("status_dll_not_found")
+                || lower.contains("0xc0000139")
+                || lower.contains("status_entrypoint_not_found");
+            if has_library_token {
                 return Some(DowngradeReason::DllMissing);
             }
         }
@@ -389,6 +418,23 @@ fn normalize_path(path: &str) -> String {
         .to_string()
 }
 
+/// 词边界校验动态库扩展名（`.dll` / `.so` / `.dylib`），防止 `.source` / `.socket` 等普通文件名误命中 `.so`
+fn has_library_extension(text: &str, ext: &str) -> bool {
+    let mut rest = text;
+    while let Some(idx) = rest.find(ext) {
+        let after = &rest[idx + ext.len()..];
+        let next_char = after.chars().next();
+        if match next_char {
+            None => true,
+            Some(c) => !c.is_ascii_alphanumeric() && c != '_',
+        } {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 /// 判断 tier 序列中的降级顺序
 /// CUDA -> Vulkan -> CPU
 pub fn get_fallback_tier(current: &AccelerationTier) -> Option<AccelerationTier> {
@@ -461,9 +507,70 @@ mod tests {
             DriverComplianceService::classify_error("The specified module could not be found. nvcuda.dll"),
             Some(DowngradeReason::DllMissing)
         );
-            assert_eq!(
+        assert_eq!(
             DriverComplianceService::classify_error("cannot find shared library libcublas.so.12"),
             Some(DowngradeReason::DllMissing)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "The code execution cannot proceed because cudart64_12.dll was not found."
+            ),
+            Some(DowngradeReason::DllMissing)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "error while loading shared libraries: libcudart.so.12: cannot open shared object file: No such file or directory"
+            ),
+            Some(DowngradeReason::DllMissing)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "dyld: Library not loaded: @rpath/libggml-metal.dylib"
+            ),
+            Some(DowngradeReason::DllMissing)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "Process exited with code 0xC0000135 (STATUS_DLL_NOT_FOUND)"
+            ),
+            Some(DowngradeReason::DllMissing)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "由于找不到 cudart64_12.dll，无法继续执行代码。"
+            ),
+            Some(DowngradeReason::DllMissing)
+        );
+    }
+
+    /// 正常加载后端 DLL 的信息日志及非动态库扩展名（如 .source）严禁误判为 DllMissing
+    #[test]
+    fn classify_normal_dll_load_logs_returns_none() {
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "0.00.128.995 I load_backend: loaded CUDA backend from C:\\Users\\test\\AppData\\Roaming\\com.firefly.ai-engine\\engines\\llama-b13111-bin-win-cuda-13.5-x64\\ggml-cuda.dll"
+            ),
+            None
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "0.00.132.431 I load_backend: loaded RPC backend from C:\\engines\\ggml-rpc.dll"
+            ),
+            None
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "0.00.146.060 I load_backend: loaded CPU backend from C:\\engines\\ggml-cpu-alderlake.dll"
+            ),
+            None
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error("ggml_cuda_init: found 1 CUDA devices"),
+            None
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error("failed to load app.source: not found"),
+            None
         );
     }
 

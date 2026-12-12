@@ -4,11 +4,10 @@ import { mockApiClient } from './mock-client'
 
 /**
  * 回退装饰器（FallbackDecorator）：
- * 包装一个真实 HTTP 客户端，当 HTTP 调用失败时降级到 mock 并记录告警日志。
- * 回退策略集中在此单点 —— 调用方不再需要感知"这次结果是真数据还是兜底数据"，
- * 但通过日志可以显式感知降级发生（不静默伪装成功）。
+ * 包装一个真实 HTTP 客户端：仅只读查询接口在 HTTP 失败时降级到 mock 并记录告警日志；
+ * 所有写操作与服务控制类接口一律直透真实错误，严禁静默回退 mock 伪装成功。
  */
-class FallbackEngineApiClient implements IEngineApiClient {
+export class FallbackEngineApiClient implements IEngineApiClient {
   constructor(private inner: IEngineApiClient) {}
 
   private async withFallback<T>(
@@ -33,11 +32,8 @@ class FallbackEngineApiClient implements IEngineApiClient {
   }
 
   switchEngine(backend: string) {
-    return this.withFallback(
-      'switchEngine',
-      () => this.inner.switchEngine(backend),
-      () => mockApiClient.switchEngine(backend)
-    )
+    // 写操作不走 mock 回退：切换引擎失败必须显式透出，避免伪装成功
+    return this.inner.switchEngine(backend)
   }
 
   getEngineList() {
@@ -49,19 +45,13 @@ class FallbackEngineApiClient implements IEngineApiClient {
   }
 
   deleteEngine(backend: string) {
-    return this.withFallback(
-      'deleteEngine',
-      () => this.inner.deleteEngine(backend),
-      () => mockApiClient.deleteEngine(backend)
-    )
+    // 写操作不走 mock 回退：删除引擎为不可逆磁盘操作，失败必须显式透出
+    return this.inner.deleteEngine(backend)
   }
 
   downloadEngine(backend: string, onProgress?: (p: any) => void) {
-    return this.withFallback(
-      'downloadEngine',
-      () => this.inner.downloadEngine(backend, onProgress),
-      () => mockApiClient.downloadEngine(backend, onProgress)
-    )
+    // 写操作不走 mock 回退：引擎下载失败不得伪造假进度与完成态
+    return this.inner.downloadEngine(backend, onProgress)
   }
 
   pollEngineDownloadTask(taskId: string, backend: string, onProgress?: (p: any) => void) {
@@ -152,19 +142,13 @@ class FallbackEngineApiClient implements IEngineApiClient {
   }
 
   setEngineLanguage(language: string) {
-    return this.withFallback(
-      'setEngineLanguage',
-      () => this.inner.setEngineLanguage(language),
-      () => mockApiClient.setEngineLanguage(language)
-    )
+    // 写操作不走 mock 回退：语言配置持久化失败必须显式透出
+    return this.inner.setEngineLanguage(language)
   }
 
   saveModelParams(modelId: string, params: any) {
-    return this.withFallback(
-      'saveModelParams',
-      () => this.inner.saveModelParams(modelId, params),
-      () => mockApiClient.saveModelParams(modelId, params)
-    )
+    // 写操作不走 mock 回退：模型参数持久化失败必须显式透出
+    return this.inner.saveModelParams(modelId, params)
   }
 
   async getModelParams(modelId: string): Promise<ModelParamsResponse> {
@@ -182,35 +166,24 @@ class FallbackEngineApiClient implements IEngineApiClient {
     modelName?: string,
     isEmbedding?: boolean
   ) {
-    return this.withFallback(
-      'switchModel',
-      () => this.inner.switchModel(modelId, source, localPath, modelName, isEmbedding),
-      () => mockApiClient.switchModel(modelId, source, localPath, modelName)
-    )
+    // 写操作不走 mock 回退：模型切换失败必须显式透出，避免前后端激活模型漂移
+    return this.inner.switchModel(modelId, source, localPath, modelName, isEmbedding)
   }
 
   resetDowngrade() {
-    return this.withFallback(
-      'resetDowngrade',
-      () => this.inner.resetDowngrade(),
-      () => mockApiClient.resetDowngrade()
-    )
+    // 写操作不走 mock 回退：清除降级/不合规缓存失败不得伪装成功
+    return this.inner.resetDowngrade()
   }
 
   startEngine(options?: { mode?: 'language' | 'embedding'; modelId?: string }) {
-    return this.withFallback(
-      'startEngine',
-      () => this.inner.startEngine(options),
-      () => mockApiClient.startEngine()
-    )
+    // 控制写操作严禁走 mock 回退：真实后端返回 422/500 时回退 mock 会返回 { success: true }，
+    // 导致前端弹出「AI 推理服务已成功启动！」但实际进程仍为 stopped
+    return this.inner.startEngine(options)
   }
 
   stopEngine() {
-    return this.withFallback(
-      'stopEngine',
-      () => this.inner.stopEngine(),
-      () => mockApiClient.stopEngine()
-    )
+    // 控制写操作严禁走 mock 回退：停止服务失败必须显式透出
+    return this.inner.stopEngine()
   }
 
   getEngineLogs() {
@@ -222,11 +195,8 @@ class FallbackEngineApiClient implements IEngineApiClient {
   }
 
   clearEngineLogs() {
-    return this.withFallback(
-      'clearEngineLogs',
-      () => this.inner.clearEngineLogs(),
-      () => mockApiClient.clearEngineLogs()
-    )
+    // 写操作不走 mock 回退：清空日志失败应显式透出
+    return this.inner.clearEngineLogs()
   }
 
   addCustomModel(url: string) {

@@ -230,11 +230,47 @@ export class HttpEngineApiClient implements IEngineApiClient {
   }
 
   /**
-   * 统一的 JSON 请求助手：错误直接向上抛出，由调用方决定处理策略
+   * 统一的 JSON 请求助手：
+   * 优先透出后端 JSON 错误字段（error / error.message / message / detail）或纯文本错误体，
+   * 否则抛出含状态码与路径的错误，并在错误对象上附加 status/path 供上层诊断。
    */
   private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(`${this.baseUrl}${path}`, init)
-    if (!res.ok) throw new Error(`HTTP ${res.status} ${path}`)
+    if (!res.ok) {
+      const rawText = await res.text().catch(() => '')
+      let detail: string | null = null
+      if (rawText.trim()) {
+        try {
+          const errBody = JSON.parse(rawText)
+          const candidate =
+            typeof errBody?.error === 'string'
+              ? errBody.error
+              : typeof errBody?.error?.message === 'string'
+                ? errBody.error.message
+                : typeof errBody?.message === 'string'
+                  ? errBody.message
+                  : typeof errBody?.detail === 'string'
+                    ? errBody.detail
+                    : null
+          if (candidate && candidate.trim()) {
+            detail = candidate.trim()
+          }
+        } catch {
+          const trimmed = rawText.trim()
+          // 排除整页 HTML 错误页，仅透出简短纯文本错误
+          if (!/^<!doctype html|^<html/i.test(trimmed)) {
+            detail = trimmed.slice(0, 300)
+          }
+        }
+      }
+      const err = new Error(detail || `HTTP ${res.status} ${path}`) as Error & {
+        status?: number
+        path?: string
+      }
+      err.status = res.status
+      err.path = path
+      throw err
+    }
     return await res.json()
   }
 

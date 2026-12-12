@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { HttpEngineApiClient } from '../src/api/client'
-import { getEngineApiClient, setEngineApiClient, isMockMode } from '../src/api/provider'
+import {
+  FallbackEngineApiClient,
+  getEngineApiClient,
+  setEngineApiClient,
+  isMockMode
+} from '../src/api/provider'
+import { mockApiClient } from '../src/api/mock-client'
 import type { IEngineApiClient } from '../src/api/client'
 
 // ---------------------------------------------------------------------------
@@ -72,6 +78,33 @@ describe('HttpEngineApiClient 纯 HTTP 分支测试', () => {
     await expect(client.startEngine()).rejects.toThrow(/HTTP 500 .*\/api\/engine\/start/)
   })
 
+  it('HTTP 422 含后端 error 字段时直接透出真实错误信息并附带 status/path', async () => {
+    stub.on('/api/engine/start', () => ({
+      status: 422,
+      body: { success: false, error: '没有任何与当前硬件指令集兼容的可用引擎' }
+    }))
+
+    await expect(client.startEngine()).rejects.toMatchObject({
+      message: '没有任何与当前硬件指令集兼容的可用引擎',
+      status: 422,
+      path: '/api/engine/start'
+    })
+  })
+
+  it('非 2xx 响应支持 message / error.message / text/plain 及空白 error 兜底', async () => {
+    stub.on('/api/engine/start', () => ({ status: 400, body: { error: '   ' } }))
+    await expect(client.startEngine()).rejects.toThrow(/HTTP 400 .*\/api\/engine\/start/)
+
+    stub.on('/api/engine/start', () => ({ status: 422, body: { message: '模型未就绪' } }))
+    await expect(client.startEngine()).rejects.toThrow('模型未就绪')
+
+    stub.on('/api/engine/start', () => ({ status: 500, body: { error: { message: '嵌套错误' } } }))
+    await expect(client.startEngine()).rejects.toThrow('嵌套错误')
+
+    stub.on('/api/engine/start', () => ({ status: 502, body: 'Bad Gateway from upstream' }))
+    await expect(client.startEngine()).rejects.toThrow('Bad Gateway from upstream')
+  })
+
   it('switchModel 请求体包含 modelId/source/localPath/modelName', async () => {
     stub.on('/api/models/switch', () => ({ body: { success: true, currentModel: 'm' } }))
 
@@ -141,5 +174,59 @@ describe('Provider 注入 seam 测试', () => {
 
     setEngineApiClient(null)
     expect(isMockMode()).toBe(true)
+  })
+})
+
+describe('FallbackEngineApiClient 写操作禁止回退 mock 回归测试', () => {
+  let stub: ReturnType<typeof installFetchStub>
+  let client: FallbackEngineApiClient
+
+  beforeEach(() => {
+    stub = installFetchStub()
+    client = new FallbackEngineApiClient(new HttpEngineApiClient('http://127.0.0.1:38400'))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('startEngine 遇到 HTTP 422 或网络异常时直接抛错，严禁回退 mock 返回 success: true', async () => {
+    const mockStartSpy = vi.spyOn(mockApiClient, 'startEngine')
+    stub.on('/api/engine/start', () => ({
+      status: 422,
+      body: { success: false, error: '没有任何与当前硬件指令集兼容的可用引擎' }
+    }))
+
+    await expect(client.startEngine()).rejects.toThrow('没有任何与当前硬件指令集兼容的可用引擎')
+    expect(mockStartSpy).not.toHaveBeenCalled()
+
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new Error('ECONNREFUSED')
+    }))
+    await expect(client.startEngine()).rejects.toThrow('ECONNREFUSED')
+    expect(mockStartSpy).not.toHaveBeenCalled()
+  })
+
+  it('其余写操作失败时直接抛错不走 mock 回退', async () => {
+    stub.on('/api/engine/stop', () => ({ status: 500, body: { error: '停止失败' } }))
+    stub.on('/api/engine/switch', () => ({ status: 422, body: { error: '引擎未安装' } }))
+    stub.on('/api/engine/delete', () => ({ status: 400, body: { error: '不能删除当前引擎' } }))
+    stub.on('/api/engine/download/start', () => ({ status: 500, body: { error: '下载启动失败' } }))
+    stub.on('/api/engine/reset-downgrade', () => ({ status: 500, body: { error: '重置降级失败' } }))
+    stub.on('/api/engine/language', () => ({ status: 500, body: { error: '语言保存失败' } }))
+    stub.on('/api/engine/logs/clear', () => ({ status: 500, body: { error: '清空日志失败' } }))
+    stub.on('/api/models/switch', () => ({ status: 404, body: { error: '模型不存在' } }))
+    stub.on('/api/models/params', () => ({ status: 500, body: { error: '参数保存失败' } }))
+
+    await expect(client.stopEngine()).rejects.toThrow('停止失败')
+    await expect(client.switchEngine('vulkan')).rejects.toThrow('引擎未安装')
+    await expect(client.deleteEngine('cuda134')).rejects.toThrow('不能删除当前引擎')
+    await expect(client.downloadEngine('cuda')).rejects.toThrow('下载启动失败')
+    await expect(client.resetDowngrade()).rejects.toThrow('重置降级失败')
+    await expect(client.setEngineLanguage('zh-CN')).rejects.toThrow('语言保存失败')
+    await expect(client.clearEngineLogs()).rejects.toThrow('清空日志失败')
+    await expect(client.switchModel('missing-model')).rejects.toThrow('模型不存在')
+    await expect(client.saveModelParams('m1', { ctx_size: 4096 })).rejects.toThrow('参数保存失败')
   })
 })
