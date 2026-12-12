@@ -39,6 +39,126 @@ pub struct InstalledEngine {
     pub build_num: Option<String>,
 }
 
+impl InstalledEngine {
+    /// 返回与前端 / API 契约一致的规范后端标识（严格区分 `cuda134` 与 `cuda` 12.4）
+    pub fn backend_id(&self) -> String {
+        match self.tier {
+            AccelerationTier::Cuda => {
+                if self.dir_name.to_lowercase().contains("cuda-13") {
+                    "cuda134".to_string()
+                } else {
+                    "cuda".to_string()
+                }
+            }
+            AccelerationTier::Rocm | AccelerationTier::Hip => "hip".to_string(),
+            _ => self.tier.as_str().to_string(),
+        }
+    }
+}
+
+/// 精确判定指定 `backend` 标识在已安装引擎列表中是否实际落盘。
+///
+/// 严格区分 `cuda134`/`cuda13`（CUDA 13.x）与 `cuda`/`cuda12`（CUDA 12.4），
+/// 杜绝仅安装了 CUDA 13.x 时误判 CUDA 12.4 已安装。
+pub fn is_exact_backend_installed(installed: &[InstalledEngine], backend: &str) -> bool {
+    match backend.to_lowercase().as_str() {
+        "cuda134" | "cuda13" => installed.iter().any(|e| {
+            e.tier == AccelerationTier::Cuda && e.dir_name.to_lowercase().contains("cuda-13")
+        }),
+        "cuda" | "cuda12" => installed.iter().any(|e| {
+            e.tier == AccelerationTier::Cuda && !e.dir_name.to_lowercase().contains("cuda-13")
+        }),
+        "hip" | "rocm" => installed
+            .iter()
+            .any(|e| matches!(e.tier, AccelerationTier::Hip | AccelerationTier::Rocm)),
+        "vulkan" | "vulkan-compat" => installed
+            .iter()
+            .any(|e| e.tier == AccelerationTier::Vulkan),
+        "sycl" => installed
+            .iter()
+            .any(|e| e.tier == AccelerationTier::Sycl),
+        "metal" => installed
+            .iter()
+            .any(|e| e.tier == AccelerationTier::Metal),
+        "cpu" | "cpu-avx" | "cpu-avx2" | "cpu-noavx" => installed
+            .iter()
+            .any(|e| e.tier == AccelerationTier::Cpu),
+        _ => false,
+    }
+}
+
+/// 同一层级内比较两个已安装引擎的优先级：CUDA 层级优先 `cuda-13`，其次按构建号降序。
+fn compare_same_tier_engine_preference(
+    a: &InstalledEngine,
+    b: &InstalledEngine,
+) -> std::cmp::Ordering {
+    if a.tier == AccelerationTier::Cuda && b.tier == AccelerationTier::Cuda {
+        let a_is_13 = a.dir_name.to_lowercase().contains("cuda-13");
+        let b_is_13 = b.dir_name.to_lowercase().contains("cuda-13");
+        if a_is_13 != b_is_13 {
+            return if a_is_13 {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+    }
+    let a_bn = a.build_num.as_deref().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let b_bn = b.build_num.as_deref().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    b_bn.cmp(&a_bn)
+}
+
+/// 在给定层级下挑选已安装的最高优先级引擎（CUDA 层级优先 `cuda-13` 再按构建号降序）。
+fn pick_best_installed_in_tier<'a>(
+    installed: &'a [InstalledEngine],
+    tier: &AccelerationTier,
+) -> Option<&'a InstalledEngine> {
+    let mut candidates: Vec<&InstalledEngine> = installed
+        .iter()
+        .filter(|e| e.tier == *tier)
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    candidates.sort_by(|a, b| compare_same_tier_engine_preference(a, b));
+    candidates.into_iter().next()
+}
+
+/// 从硬件最佳层级沿降级链推导「已下载引擎中的最佳后端标识」。
+///
+/// 若降级链未命中但磁盘上仍有其他已安装引擎（例如硬件探针异常降级为 CPU 但已装 CUDA），
+/// 则按层级优先级兜底返回最高优先级的已安装引擎；仅当一个引擎都未下载时返回空串。
+pub fn resolve_best_installed_backend_id(
+    installed: &[InstalledEngine],
+    best_tier: &AccelerationTier,
+) -> String {
+    if installed.is_empty() {
+        return String::new();
+    }
+    let mut tier = best_tier.clone();
+    loop {
+        if let Some(best) = pick_best_installed_in_tier(installed, &tier) {
+            return best.backend_id();
+        }
+        match get_fallback_tier(&tier) {
+            Some(next) => tier = next,
+            None => break,
+        }
+    }
+    // 兜底：硬件最佳层级低于已安装层级时，仍优先返回已安装的最高优先级引擎
+    let mut all: Vec<&InstalledEngine> = installed.iter().collect();
+    all.sort_by(|a, b| {
+        a.tier
+            .priority()
+            .cmp(&b.tier.priority())
+            .then_with(|| compare_same_tier_engine_preference(a, b))
+    });
+    all.into_iter()
+        .next()
+        .map(|e| e.backend_id())
+        .unwrap_or_default()
+}
+
 /// 已安装引擎扫描结果的缓存有效期
 ///
 /// 背景（2026-10-22 引擎进程崩溃）：desktop 每 3s 轮询 `GET /api/engine/list`，
@@ -265,8 +385,22 @@ impl EngineScheduler {
             return Err(SchedulerError::NoEngineInstalled.into());
         }
 
-        // 若指定了偏好后端，优先从偏好层级开始调度
-        let initial_tier = if let Some(pref) = preferred_backend {
+        // 若指定了偏好后端，仅当该精确后端确实已安装时才以其为起始层级；
+        // 否则（如偏好指向未安装的 cuda/vulkan/cpu，但已下载最佳引擎 cuda134）自动从硬件最佳层级起步，
+        // 避免被困在未安装的低层级而错过更高层级的已安装引擎。
+        let effective_preferred = preferred_backend.filter(|pref| {
+            if is_exact_backend_installed(&installed, pref) {
+                true
+            } else {
+                warn!(
+                    "首选后端 '{}' 当前未安装，自动从硬件最佳层级 ({:?}) 重新选择已安装引擎",
+                    pref, resources.best_acceleration_tier
+                );
+                false
+            }
+        });
+
+        let initial_tier = if let Some(pref) = effective_preferred {
             match pref.to_lowercase().as_str() {
                 "cuda" | "cuda12" | "cuda13" | "cuda134" => AccelerationTier::Cuda,
                 "vulkan" => AccelerationTier::Vulkan,
@@ -339,15 +473,19 @@ impl EngineScheduler {
 
                     matched_engines.sort_by(|a, b| {
                         if candidate_tier == AccelerationTier::Cuda {
-                            let is_cuda13_pref = preferred_backend.map(|p| p.contains("13")).unwrap_or(false);
-                            let is_cuda12_pref = preferred_backend.map(|p| p == "cuda" || p.contains("12")).unwrap_or(false);
-                            let a_is_13 = a.dir_name.contains("cuda-13");
-                            let b_is_13 = b.dir_name.contains("cuda-13");
+                            let is_cuda13_pref = effective_preferred.map(|p| p.contains("13")).unwrap_or(false);
+                            let is_cuda12_pref = effective_preferred.map(|p| p == "cuda" || p.contains("12")).unwrap_or(false);
+                            let a_is_13 = a.dir_name.to_lowercase().contains("cuda-13");
+                            let b_is_13 = b.dir_name.to_lowercase().contains("cuda-13");
                             if is_cuda13_pref && (a_is_13 != b_is_13) {
                                 return if a_is_13 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
                             }
                             if is_cuda12_pref && (a_is_13 != b_is_13) {
                                 return if !a_is_13 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+                            }
+                            // 无显式版本偏好时默认优先最新 CUDA 13.x
+                            if !is_cuda12_pref && (a_is_13 != b_is_13) {
+                                return if a_is_13 { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
                             }
                         }
                         // 优先选择构建版本号更高（最新版）的引擎
@@ -415,28 +553,46 @@ impl EngineScheduler {
             .map(|g| g.name.clone())
             .unwrap_or_else(|| "未知 GPU".to_string());
 
-        let fallback_tier = get_fallback_tier(&failed_engine.tier);
-        if let Some(ref next_tier) = fallback_tier {
-            let message = DriverComplianceService::make_downgrade_message(
-                &reason,
-                failed_engine.tier.as_str(),
-                next_tier.as_str(),
-            );
-            self.compliance
-                .set_downgrade_info(DowngradeInfo {
-                    downgraded: true,
-                    gpu_name: gpu_name.clone(),
-                    best_tier: failed_engine.tier.as_str().to_string(),
-                    current_tier: next_tier.as_str().to_string(),
-                    reason,
-                    message,
-                })
-                .await;
+        // 检查同一层级内是否仍有其他合规备选引擎（例如 cuda134 失败但已安装 cuda 12.4）
+        let installed = self.scan_installed_engines().await;
+        let mut has_same_tier_alternative = false;
+        for eng in installed.iter().filter(|e| e.tier == failed_engine.tier) {
+            let eng_bin = eng.binary_path.to_string_lossy().to_string();
+            if eng_bin != binary_str && !self.compliance.is_non_compliant(&eng_bin).await {
+                if eng.tier != AccelerationTier::Cpu
+                    || Self::is_cpu_engine_compatible(&eng.dir_name, &resources.cpu)
+                {
+                    has_same_tier_alternative = true;
+                    break;
+                }
+            }
+        }
 
-            // 更新已降级层级记录（防止死循环重启）
-            {
-                let mut guard = self.degraded_tier.lock().await;
-                *guard = Some(failed_engine.tier.clone());
+        // 仅当同层级再无可用备选引擎时，才将该层级整体标记为已降级
+        if !has_same_tier_alternative {
+            let fallback_tier = get_fallback_tier(&failed_engine.tier);
+            if let Some(ref next_tier) = fallback_tier {
+                let message = DriverComplianceService::make_downgrade_message(
+                    &reason,
+                    failed_engine.tier.as_str(),
+                    next_tier.as_str(),
+                );
+                self.compliance
+                    .set_downgrade_info(DowngradeInfo {
+                        downgraded: true,
+                        gpu_name: gpu_name.clone(),
+                        best_tier: failed_engine.tier.as_str().to_string(),
+                        current_tier: next_tier.as_str().to_string(),
+                        reason,
+                        message,
+                    })
+                    .await;
+
+                // 更新已降级层级记录（防止死循环重启）
+                {
+                    let mut guard = self.degraded_tier.lock().await;
+                    *guard = Some(failed_engine.tier.clone());
+                }
             }
         }
 
@@ -985,5 +1141,143 @@ mod tests {
             .map(|se| matches!(se, SchedulerError::NoEngineInstalled))
             .unwrap_or(false);
         assert!(is_no_engine, "空 bin 目录必须精准返回 NoEngineInstalled 错误变体");
+    }
+
+    /// 精确区分 cuda134 与 cuda 12.4，仅安装 CUDA 13.x 时绝不可误判 CUDA 12.4 已安装
+    #[test]
+    fn test_exact_backend_match_and_best_installed_backend_id() {
+        let cuda13 = InstalledEngine {
+            dir_name: "llama-b11095-bin-win-cuda-13.4-x64".to_string(),
+            binary_path: PathBuf::from("/tmp/llama-b11095-bin-win-cuda-13.4-x64/llama-server.exe"),
+            tier: AccelerationTier::Cuda,
+            build_num: Some("11095".to_string()),
+        };
+        let cuda12 = InstalledEngine {
+            dir_name: "llama-b11095-bin-win-cuda-12.4-x64".to_string(),
+            binary_path: PathBuf::from("/tmp/llama-b11095-bin-win-cuda-12.4-x64/llama-server.exe"),
+            tier: AccelerationTier::Cuda,
+            build_num: Some("11095".to_string()),
+        };
+
+        assert_eq!(cuda13.backend_id(), "cuda134");
+        assert_eq!(cuda12.backend_id(), "cuda");
+
+        // 仅安装 CUDA 13.x 时：cuda134 精确命中，cuda (12.4) 必须为 false
+        let only_cuda13 = vec![cuda13.clone()];
+        assert!(is_exact_backend_installed(&only_cuda13, "cuda134"));
+        assert!(!is_exact_backend_installed(&only_cuda13, "cuda"));
+        assert_eq!(
+            resolve_best_installed_backend_id(&only_cuda13, &AccelerationTier::Cuda),
+            "cuda134",
+            "仅装 CUDA 13.x 时默认当前引擎必须返回 cuda134，严禁回落为未安装的 cuda"
+        );
+
+        // 同时安装 CUDA 13.x 与 CUDA 12.4 时，无偏好优先返回 cuda134
+        let both_cuda = vec![cuda12, cuda13];
+        assert_eq!(
+            resolve_best_installed_backend_id(&both_cuda, &AccelerationTier::Cuda),
+            "cuda134"
+        );
+    }
+
+    /// 首选后端未安装（如偏好 cpu/vulkan/cuda 12.4）但磁盘已装 cuda134 时，调度器必须主动选中 cuda134
+    #[tokio::test]
+    async fn test_select_engine_recovers_from_uninstalled_preferred_backend() {
+        use crate::hardware::{CpuInfo, GpuInfo, GpuVendor, MemoryInfo};
+
+        let temp = tempfile::tempdir().unwrap();
+        let cuda13_dir = temp.path().join("llama-b11095-bin-win-cuda-13.4-x64");
+        std::fs::create_dir_all(&cuda13_dir).unwrap();
+        let bin_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        std::fs::write(cuda13_dir.join(bin_name), b"stub").unwrap();
+
+        let compliance = DriverComplianceService::new();
+        let scheduler = EngineScheduler::new(vec![temp.path().to_path_buf()], compliance);
+        let resources = SystemResources {
+            cpu: CpuInfo {
+                model: "Test CPU".to_string(),
+                cores: 6,
+                threads: 12,
+                speed_mhz: 3600,
+                has_avx2: true,
+                has_avx: true,
+                has_fma: true,
+            },
+            memory: MemoryInfo { total_mb: 16384, available_mb: 8192 },
+            gpus: vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 3060".to_string(),
+                memory_mb: 12288,
+                memory_free_mb: Some(11800),
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: true,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            }],
+            best_acceleration_tier: AccelerationTier::Cuda,
+        };
+
+        // 即使偏好指向未安装的 cpu / vulkan / cuda(12.4)，也必须主动选中已安装的 cuda134
+        for stale_pref in ["cpu", "vulkan", "cuda"] {
+            let selected = scheduler
+                .select_engine(&resources, Some(stale_pref))
+                .await
+                .expect("存在已安装 cuda134 时绝不可因失效偏好而报错");
+            assert_eq!(selected.backend_id(), "cuda134");
+        }
+    }
+
+    /// CUDA 13.x 启动失败时，若同层级已安装 CUDA 12.4，handle_engine_failure 应降级切换到 CUDA 12.4
+    #[tokio::test]
+    async fn test_handle_engine_failure_falls_back_from_cuda134_to_cuda12() {
+        use crate::hardware::{CpuInfo, GpuInfo, GpuVendor, MemoryInfo};
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        let cuda13_dir = temp.path().join("llama-b11095-bin-win-cuda-13.4-x64");
+        let cuda12_dir = temp.path().join("llama-b11095-bin-win-cuda-12.4-x64");
+        std::fs::create_dir_all(&cuda13_dir).unwrap();
+        std::fs::create_dir_all(&cuda12_dir).unwrap();
+        std::fs::write(cuda13_dir.join(bin_name), b"stub13").unwrap();
+        std::fs::write(cuda12_dir.join(bin_name), b"stub12").unwrap();
+
+        let compliance = DriverComplianceService::new();
+        let scheduler = EngineScheduler::new(vec![temp.path().to_path_buf()], compliance);
+        let resources = SystemResources {
+            cpu: CpuInfo {
+                model: "Test CPU".to_string(),
+                cores: 6,
+                threads: 12,
+                speed_mhz: 3600,
+                has_avx2: true,
+                has_avx: true,
+                has_fma: true,
+            },
+            memory: MemoryInfo { total_mb: 16384, available_mb: 8192 },
+            gpus: vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 3060".to_string(),
+                memory_mb: 12288,
+                memory_free_mb: Some(11800),
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: true,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            }],
+            best_acceleration_tier: AccelerationTier::Cuda,
+        };
+
+        let first = scheduler.select_engine(&resources, None).await.unwrap();
+        assert_eq!(first.backend_id(), "cuda134");
+
+        let fallback = scheduler
+            .handle_engine_failure(&first, DowngradeReason::GpuDriverOutdated, &resources)
+            .await
+            .expect("cuda134 失败后必须自动回退到同层级已安装的 cuda 12.4");
+        assert_eq!(fallback.backend_id(), "cuda");
     }
 }

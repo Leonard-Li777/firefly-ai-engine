@@ -1721,8 +1721,9 @@ async fn switch_engine(
             })),
         )
     } else {
-        // 未在运行，清除活跃引擎缓存，下次启动时读取最新配置
+        // 未在运行，清除活跃引擎缓存与历史启动失败残态，下次启动时读取最新配置
         *state.coordinator.active_engine.lock().await = None;
+        state.coordinator.guard.reset_failed_to_stopped().await;
         info!("首选引擎已切换为: {}（将在启动服务时生效）", payload.backend);
         (
             StatusCode::OK,
@@ -2131,10 +2132,35 @@ pub(crate) async fn spawn_engine_download_task(
 pub(crate) async fn ensure_best_engine_on_startup(state: AppState) -> Option<String> {
     let resolution = resolve_best_engine_for_state(&state).await;
     if resolution.is_installed {
-        info!(
-            "[启动引擎自检] 硬件最佳引擎 {} 已安装，跳过自动下载",
-            resolution.backend
-        );
+        // 若配置的首选后端为空或指向未安装的旧引擎，主动对齐到已安装的硬件最佳引擎
+        let installed = state.coordinator.scheduler.scan_installed_engines().await;
+        let should_align = {
+            let config = state.coordinator.config.lock().await;
+            config
+                .preferred_backend
+                .as_deref()
+                .map(|pref| !crate::engine::scheduler::is_exact_backend_installed(&installed, pref))
+                .unwrap_or(true)
+        };
+        if should_align {
+            {
+                let mut config = state.coordinator.config.lock().await;
+                config.preferred_backend = Some(resolution.backend.clone());
+                if let Err(e) = config.save_to_disk() {
+                    warn!("[启动引擎自检] 持久化首选最佳引擎失败: {}", e);
+                }
+            }
+            state.coordinator.notify_status_changed().await;
+            info!(
+                "[启动引擎自检] 硬件最佳引擎 {} 已安装，已自动对齐首选引擎",
+                resolution.backend
+            );
+        } else {
+            info!(
+                "[启动引擎自检] 硬件最佳引擎 {} 已安装，跳过自动下载",
+                resolution.backend
+            );
+        }
         return None;
     }
 
@@ -3378,11 +3404,14 @@ async fn run_engine_download(
         }
     }
 
-    // 6. 若更新的正是当前正在运行的引擎，优雅停止旧服务 -> 热重启新版本 -> 清理旧目录
+    // 6. 先刷新已安装引擎扫描缓存（绕过 30s TTL），再决策热重启或自动切换
+    let installed_after_extract = app_state.coordinator.scheduler.refresh_installed_engines().await;
     let status = app_state.coordinator.get_status().await;
     let proc_status = app_state.coordinator.guard.status().await;
     let is_running = proc_status == crate::engine::ProcessStatus::Running || proc_status == crate::engine::ProcessStatus::Starting;
+    let is_failed = proc_status == crate::engine::ProcessStatus::Failed;
     let is_current_backend = status.active_backend == backend;
+    let mut should_recover_start = false;
 
     if is_running && is_current_backend {
         debug!("[引擎更新] 当前更新的后端 {} 正在运行，执行热切换流程...", backend);
@@ -3417,12 +3446,55 @@ async fn run_engine_download(
             }
         }
     } else {
-        // 当前未运行该引擎，直接清理历史旧版本目录
+        // 当前未运行该引擎，先清理历史旧版本目录
         debug!("[引擎更新] 当前未运行后端 {}，清理历史旧版本目录", backend);
         for old_dir in old_dirs_to_clean {
             debug!("[引擎更新] 清理旧版本引擎目录: {:?}", old_dir);
             if let Err(e) = remove_engine_dir_with_retry(&old_dir).await {
                 warn!("[引擎更新] 清理旧引擎目录失败: {:?}", e);
+            }
+        }
+
+        // 未运行且满足以下任一条件时，主动切换到刚下载部署的新引擎：
+        // 1. 从未设置过首选后端（首次安装 / 启动自动下载最佳引擎）；
+        // 2. 当前首选后端实际未安装（历史失效配置，如仅装了 cuda134 但偏好仍是 cuda）；
+        // 3. 引擎处于启动失败态（Failed），自动切到新引擎消除报错并尝试恢复启动。
+        let should_auto_switch = if is_running {
+            false
+        } else {
+            let config = app_state.coordinator.config.lock().await;
+            match config.preferred_backend.as_deref() {
+                None => true,
+                Some(pref) => {
+                    is_failed
+                        || !crate::engine::scheduler::is_exact_backend_installed(
+                            &installed_after_extract,
+                            pref,
+                        )
+                }
+            }
+        };
+
+        if should_auto_switch {
+            info!(
+                "[引擎下载] 自动切换首选引擎至新下载的 {} (原状态: {:?})",
+                backend, proc_status
+            );
+            {
+                let mut config = app_state.coordinator.config.lock().await;
+                config.preferred_backend = Some(backend.clone());
+                if let Err(e) = config.save_to_disk() {
+                    warn!("[引擎下载] 自动切换持久化配置失败: {}", e);
+                }
+            }
+            *app_state.coordinator.active_engine.lock().await = None;
+            app_state.coordinator.scheduler.reset_degradation().await;
+
+            // 若先前处于启动失败态，先复位错误并登记在下载任务标记完成后异步恢复启动，
+            // 避免同步等待大模型加载阻塞下载终态上报。
+            if is_failed {
+                app_state.coordinator.guard.reset_failed_to_stopped().await;
+                should_recover_start = true;
             }
         }
     }
@@ -3441,6 +3513,22 @@ async fn run_engine_download(
     let _ = app_state.coordinator.scheduler.refresh_installed_engines().await;
     // 通知所有 SSE 订阅者（如 Desktop engine-bridge）新引擎已安装就绪，触发自动拉起推理服务
     app_state.coordinator.notify_status_changed().await;
+
+    // 异步恢复启动：不阻塞下载进度条完结
+    if should_recover_start {
+        let coordinator = app_state.coordinator.clone();
+        let backend_name = backend.clone();
+        tokio::spawn(async move {
+            if let Err(e) = coordinator.start_service().await {
+                if !check_no_model(&e) {
+                    warn!("[引擎下载] 自动切换至 {} 后尝试恢复启动失败: {}", backend_name, e);
+                }
+            } else {
+                info!("[引擎下载] 自动切换至 {} 并恢复启动成功！", backend_name);
+            }
+            coordinator.notify_status_changed().await;
+        });
+    }
     info!("[引擎下载] 任务 {} 全部执行完成！引擎已就绪部署。", task_id);
 }
 

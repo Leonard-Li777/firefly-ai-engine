@@ -620,47 +620,33 @@ impl EngineCoordinator {
         let active_backend = if proc_status == ProcessStatus::Running || proc_status == ProcessStatus::Starting {
             active_engine
                 .as_ref()
-                .map(|e| {
-                    if e.tier == crate::hardware::gpu_info::AccelerationTier::Cuda {
-                        if e.dir_name.contains("cuda-13") {
-                            "cuda134".to_string()
-                        } else {
-                            "cuda".to_string()
-                        }
-                    } else {
-                        e.tier.as_str().to_string()
-                    }
-                })
+                .map(|e| e.backend_id())
                 .unwrap_or_default()
         } else {
             let installed = self.scheduler.scan_installed_engines().await;
-            let tier_installed = |tier: &crate::hardware::gpu_info::AccelerationTier| -> bool {
-                installed.iter().any(|e| e.tier == *tier)
-            };
 
-            let preferred_matches = preferred_backend
-                .as_deref()
-                .map(|pref| {
-                    let tier = crate::hardware::gpu_info::AccelerationTier::from_str(pref);
-                    // "cpu" 等未知变体一律解析为 Cpu，直接按层级比对已安装引擎
-                    tier_installed(&tier)
-                })
-                .unwrap_or(false);
-
-            if preferred_matches {
-                preferred_backend.unwrap_or_default()
-            } else {
-                // 无有效用户偏好：沿降级链默认选中已下载的最佳引擎
-                let mut tier = hardware.best_tier_parsed();
-                loop {
-                    if tier_installed(&tier) {
-                        break tier.as_str().to_string();
-                    }
-                    match crate::hardware::driver_compliance::get_fallback_tier(&tier) {
-                        Some(next) => tier = next,
-                        None => break String::new(), // 一个引擎都没下载
-                    }
+            // 仅当用户首选后端在磁盘上「精确已安装」（严格区分 cuda134 与 cuda 12.4）时才采纳；
+            // 否则自动回落到已下载引擎中的最佳引擎，杜绝把未安装的引擎标为「当前引擎」。
+            let resolved_preferred = preferred_backend.as_deref().and_then(|pref| {
+                if crate::engine::scheduler::is_exact_backend_installed(&installed, pref) {
+                    Some(match pref.to_lowercase().as_str() {
+                        "cuda13" | "cuda134" => "cuda134".to_string(),
+                        "cuda" | "cuda12" => "cuda".to_string(),
+                        "rocm" | "hip" => "hip".to_string(),
+                        _ => pref.to_string(),
+                    })
+                } else {
+                    None
                 }
+            });
+
+            if let Some(pref_id) = resolved_preferred {
+                pref_id
+            } else {
+                crate::engine::scheduler::resolve_best_installed_backend_id(
+                    &installed,
+                    &hardware.best_tier_parsed(),
+                )
             }
         };
 
@@ -819,7 +805,31 @@ impl EngineCoordinator {
             )
         };
 
-        let selected_engine = self.scheduler.select_engine(&resources, preferred_backend.as_deref()).await?;
+        let mut selected_engine = self.scheduler.select_engine(&resources, preferred_backend.as_deref()).await?;
+
+        // 若未配置首选后端或首选后端已不在磁盘上，主动将实际选中的已安装引擎持久化为首选后端
+        {
+            let installed = self.scheduler.scan_installed_engines().await;
+            let pref_valid = preferred_backend
+                .as_deref()
+                .map(|pref| crate::engine::scheduler::is_exact_backend_installed(&installed, pref))
+                .unwrap_or(false);
+            if !pref_valid {
+                let resolved_id = selected_engine.backend_id();
+                let mut config = self.config.lock().await;
+                if config.preferred_backend.as_deref() != Some(resolved_id.as_str()) {
+                    tracing::info!(
+                        "首选后端 ({:?}) 未安装或未设置，自动切换并持久化为已安装引擎: {}",
+                        config.preferred_backend,
+                        resolved_id
+                    );
+                    config.preferred_backend = Some(resolved_id);
+                    if let Err(e) = config.save_to_disk() {
+                        tracing::warn!("自动持久化首选引擎配置失败: {}", e);
+                    }
+                }
+            }
+        }
 
         // 2. 确定模型文件（优先使用当前运行指定或持久化的主语言模型）
         let active_model_lock = self.active_model.lock().await.clone()
@@ -901,14 +911,8 @@ impl EngineCoordinator {
             }
         });
 
-        // 4. 解析 ModelInfo 并注入 server_flags
-        let mut model_info = self.resolve_model_info(&model_str).await?;
-        let server_flags = Some(crate::engine::FlagDetector::detect(&selected_engine.binary_path).await);
-        model_info.server_flags = server_flags;
-        model_info.force_cpu = selected_engine.tier == crate::hardware::gpu_info::AccelerationTier::Cpu;
-
-        let backend_str = selected_engine.tier.as_str();
-        let mut params = ParamBuilder::compute(&resources, &model_info, backend_str);
+        // 4. 解析基础 ModelInfo（引擎切换重试时仅刷新 server_flags / force_cpu 与运行参数）
+        let base_model_info = self.resolve_model_info(&model_str).await?;
 
         // 如果用户配置了线程数，覆盖 ParamBuilder 计算的 threads
         let user_threads = {
@@ -918,46 +922,118 @@ impl EngineCoordinator {
                 .or_else(|| config.model_custom_params.get(&fallback_stem))
                 .and_then(|p| if p.threads > 0 { Some(p.threads) } else { None })
         };
-        if let Some(ut) = user_threads {
-            params.threads = ut;
-        }
 
-        // 端口隔离：llama-server 使用独立内部端口，避免与 Axum HTTP 网关冲突
-        let gateway_port = self.active_port.lock().await.unwrap_or(38400);
-        let llama_internal_port = find_available_port(gateway_port + 1).await;
+        // 5. 启动子进程并等待就绪；若当前引擎启动/探活失败且磁盘上仍有其他兼容已安装引擎，
+        //    自动标记失败引擎不合规并按降级链切换到备选引擎重试（有界重试，杜绝死循环）。
+        const MAX_ENGINE_FALLBACK_ATTEMPTS: usize = 4;
+        for attempt in 0..MAX_ENGINE_FALLBACK_ATTEMPTS {
+            let mut model_info = base_model_info.clone();
+            let server_flags = Some(crate::engine::FlagDetector::detect(&selected_engine.binary_path).await);
+            model_info.server_flags = server_flags;
+            model_info.force_cpu = selected_engine.tier == crate::hardware::gpu_info::AccelerationTier::Cpu;
 
-        let args = ParamBuilder::to_args(&params, llama_internal_port, &model_str, &model_alias, Some(&model_info));
-
-        // 记录活跃引擎
-        *self.active_engine.lock().await = Some(selected_engine.clone());
-
-        // 启动子进程
-        if let Err(e) = self.guard.start(&selected_engine, &args, &[]).await {
-            tracing::error!("启动子进程失败: {}", e);
-            return Err(e);
-        }
-
-        // 等待服务内部端口可达（预算见 LLAMA_READY_TIMEOUT_SECS；子进程中途退出会提前失败）
-        match self.guard.wait_ready(llama_internal_port, LLAMA_READY_TIMEOUT_SECS).await {
-            Ok(_) => {
-                // 成功就绪：向反向代理注册内部目标端口，并标记进程状态为 Running
-                self.proxy_state.set_target_port(llama_internal_port).await;
-                self.guard.mark_running().await;
-                *self.running_model.lock().await = Some(model_str.clone());
-                *self.last_runtime_params.lock().await = Some(params.clone());
-                tracing::info!("引擎服务启动并反代就绪: backend={}, internal_port={}, gateway_port={}", backend_str, llama_internal_port, gateway_port);
-                Ok(())
+            let backend_str = selected_engine.tier.as_str();
+            let mut params = ParamBuilder::compute(&resources, &model_info, backend_str);
+            if let Some(ut) = user_threads {
+                params.threads = ut;
             }
-            Err(e) => {
-                let err_msg = self.guard.last_error().await.unwrap_or_else(|| e.to_string());
-                tracing::error!("引擎就绪探测失败: {}", err_msg);
-                // 发生错误停止子进程
-                let _ = self.guard.stop().await;
-                *self.running_model.lock().await = None;
-                *self.active_model_names.lock().await = None;
-                Err(anyhow::anyhow!("{}", err_msg))
+
+            // 端口隔离：llama-server 使用独立内部端口，避免与 Axum HTTP 网关冲突
+            let gateway_port = self.active_port.lock().await.unwrap_or(38400);
+            let llama_internal_port = find_available_port(gateway_port + 1).await;
+
+            let args = ParamBuilder::to_args(&params, llama_internal_port, &model_str, &model_alias, Some(&model_info));
+
+            // 记录活跃引擎
+            *self.active_engine.lock().await = Some(selected_engine.clone());
+
+            // 启动子进程并等待就绪
+            let start_err = match self.guard.start(&selected_engine, &args, &[]).await {
+                Ok(()) => match self.guard.wait_ready(llama_internal_port, LLAMA_READY_TIMEOUT_SECS).await {
+                    Ok(_) => {
+                        // 成功就绪：向反向代理注册内部目标端口，并标记进程状态为 Running
+                        self.proxy_state.set_target_port(llama_internal_port).await;
+                        self.guard.mark_running().await;
+                        *self.running_model.lock().await = Some(model_str.clone());
+                        *self.last_runtime_params.lock().await = Some(params.clone());
+                        tracing::info!(
+                            "引擎服务启动并反代就绪: backend={}, dir={}, internal_port={}, gateway_port={}",
+                            selected_engine.backend_id(),
+                            selected_engine.dir_name,
+                            llama_internal_port,
+                            gateway_port
+                        );
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        let err_msg = self.guard.last_error().await.unwrap_or_else(|| e.to_string());
+                        tracing::error!("引擎 {} 就绪探测失败: {}", selected_engine.dir_name, err_msg);
+                        let _ = self.guard.stop().await;
+                        err_msg
+                    }
+                },
+                Err(e) => {
+                    tracing::error!("引擎 {} 启动子进程失败: {}", selected_engine.dir_name, e);
+                    e.to_string()
+                }
+            };
+
+            // 尝试自动切换至其他已安装备选引擎（如 cuda134 → cuda → vulkan → cpu）
+            if attempt + 1 < MAX_ENGINE_FALLBACK_ATTEMPTS {
+                let err_lower = start_err.to_lowercase();
+                let reason = if err_lower.contains("driver") || err_lower.contains("cuda") {
+                    crate::hardware::DowngradeReason::GpuDriverOutdated
+                } else if err_lower.contains("oom") || err_lower.contains("out of memory") {
+                    crate::hardware::DowngradeReason::GpuOom
+                } else if err_lower.contains("missing_dll")
+                    || err_lower.contains(".dll")
+                    || err_lower.contains("cannot find")
+                {
+                    crate::hardware::DowngradeReason::DllMissing
+                } else if err_lower.contains("illegal_instruction")
+                    || err_lower.contains("0xc000001d")
+                {
+                    crate::hardware::DowngradeReason::CpuInstructionUnsupported
+                } else {
+                    crate::hardware::DowngradeReason::Unknown
+                };
+
+                if let Some(fallback_engine) = self
+                    .scheduler
+                    .handle_engine_failure(&selected_engine, reason, &resources)
+                    .await
+                {
+                    if fallback_engine.binary_path != selected_engine.binary_path {
+                        let next_backend_id = fallback_engine.backend_id();
+                        tracing::warn!(
+                            "引擎 {} 启动失败，自动切换至备选已安装引擎 {} ({}) 重试（第 {} 次回退）",
+                            selected_engine.dir_name,
+                            next_backend_id,
+                            fallback_engine.dir_name,
+                            attempt + 1
+                        );
+                        {
+                            let mut config = self.config.lock().await;
+                            config.preferred_backend = Some(next_backend_id);
+                            if let Err(e) = config.save_to_disk() {
+                                tracing::warn!("自动回退引擎时持久化首选配置失败: {}", e);
+                            }
+                        }
+                        self.guard.clear_last_error().await;
+                        selected_engine = fallback_engine;
+                        continue;
+                    }
+                }
             }
+
+            *self.running_model.lock().await = None;
+            *self.active_model_names.lock().await = None;
+            return Err(anyhow::anyhow!("{}", start_err));
         }
+
+        *self.running_model.lock().await = None;
+        *self.active_model_names.lock().await = None;
+        Err(anyhow::anyhow!("[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"))
     }
 
     /// 停止引擎子进程服务

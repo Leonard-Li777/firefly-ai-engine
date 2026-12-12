@@ -544,6 +544,22 @@ impl ProcessGuard {
         *err = None;
     }
 
+    /// 当进程处于 [`ProcessStatus::Failed`] 时，清除错误并复位回 [`ProcessStatus::Stopped`]
+    ///
+    /// 供「新引擎下载完成自动切换 / 用户手动切换引擎」场景消除历史启动失败残态，
+    /// 锁顺序与 [`Self::set_last_error`] / [`Self::mark_running`] 保持一致（status → last_error）。
+    pub async fn reset_failed_to_stopped(&self) -> bool {
+        let mut status = self.status.lock().await;
+        if *status != ProcessStatus::Failed {
+            return false;
+        }
+        *status = ProcessStatus::Stopped;
+        let mut err = self.last_error.lock().await;
+        *err = None;
+        self.crashed.store(false, Ordering::SeqCst);
+        true
+    }
+
     /// 记录最近一次错误，并把进程状态置为 [`ProcessStatus::Failed`]
     ///
     /// 供**启动前的校验类失败**使用（如未检测到 GGUF 模型、引擎二进制缺失、
@@ -852,6 +868,20 @@ mod tests {
 
         assert!(guard.last_error().await.is_none());
         assert_eq!(guard.status().await, ProcessStatus::Failed);
+    }
+
+    /// reset_failed_to_stopped 应仅在 Failed 态下复位为 Stopped 并清除错误
+    #[tokio::test]
+    async fn reset_failed_to_stopped_clears_error_and_restores_stopped() {
+        let guard = make_guard();
+        assert!(!guard.reset_failed_to_stopped().await);
+
+        guard.set_last_error("未检测到计算引擎").await;
+        assert_eq!(guard.status().await, ProcessStatus::Failed);
+
+        assert!(guard.reset_failed_to_stopped().await);
+        assert_eq!(guard.status().await, ProcessStatus::Stopped);
+        assert!(guard.last_error().await.is_none());
     }
 
     /// 孤儿清理函数必须幂等且不 panic（测试排除自身 PID 的正常调用）
