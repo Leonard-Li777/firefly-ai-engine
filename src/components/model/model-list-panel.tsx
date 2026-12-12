@@ -39,6 +39,7 @@ import { useModelDownloadStore } from '../../stores/model-download-store'
 import { ModelItem, ModelSource } from '../../api/types'
 import { formatFileSize, formatSpeed, calculateRemainingTime } from '../../lib/utils'
 import { t } from '../../languages'
+import { formatBackendLabel } from '../../lib/backend-i18n'
 import { sortModels, EnrichedModelItem } from '../../lib/model-sorting'
 import { getDisplayRelativeModelPath } from '../../lib/path-utils'
 import { ModelResolver, matchEngineModel } from '../../lib/model-resolver'
@@ -1517,7 +1518,7 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
                 <span className="truncate">
                   {t('正在同步下载并部署硬件适配 AI 引擎（{backend}）：{progress}%{speed}', {
-                    backend: engineDownloadState.currentBackend || 'llama.cpp',
+                    backend: formatBackendLabel(engineDownloadState.currentBackend) || 'llama.cpp',
                     progress: engineDownloadState.progress,
                     speed:
                       engineDownloadState.speedBps > 0

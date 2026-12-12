@@ -4,6 +4,7 @@ import { Card } from '../ui/card'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { useEngineStore } from '../../stores/engine-store'
+import { formatBackendLabel } from '../../lib/backend-i18n'
 import { t } from '../../languages'
 
 export const HardwareCard: React.FC = () => {
@@ -39,12 +40,12 @@ export const HardwareCard: React.FC = () => {
   // 如果当前尚未启动或回退为 cpu，但检测到了显卡最佳加速层级（如 cuda / vulkan），则展示推荐层级
   const formatActiveBackend = (active?: string, best?: string) => {
     if (active && active.toLowerCase() !== 'cpu') {
-      return active.toUpperCase()
+      return formatBackendLabel(active).toUpperCase()
     }
     if (best && best.toLowerCase() !== 'cpu') {
-      return t('{backend} (待命)', { backend: best.toUpperCase() })
+      return t('{backend} (待命)', { backend: formatBackendLabel(best).toUpperCase() })
     }
-    return active ? active.toUpperCase() : 'CPU'
+    return active ? formatBackendLabel(active).toUpperCase() : 'CPU'
   }
 
   return (

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useEngineStore } from '../../stores/engine-store'
 import { t } from '../../languages'
+import { formatBackendLabel } from '../../lib/backend-i18n'
 import { resolveDisplayModel } from '../../lib/model-resolver'
 import pkg from '../../../package.json'
 
@@ -107,7 +108,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
 
   const rawStatus = engineStatus?.status || 'stopped'
   // 当前引擎：后端未上报（如从未下载任何引擎）时为空串，不硬编码兜底
-  const activeBackend = (engineStatus?.active_backend || '').toUpperCase()
+  const activeBackend = formatBackendLabel(engineStatus?.active_backend).toUpperCase()
   const port = engineStatus?.port || 38400
   const hw = engineStatus?.hardware
   const lastError = engineStatus?.last_error || storeError
@@ -172,8 +173,8 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
   const showAiError = rawStatus === 'error' || Boolean(lastError)
 
   // 次级提示 2：最佳引擎升级警告
-  const bestTier = hw?.best_tier?.toUpperCase() || ''
-  const currentTier = (hw?.current_tier || engineStatus?.active_backend || '').toUpperCase()
+  const bestTier = formatBackendLabel(hw?.best_tier).toUpperCase()
+  const currentTier = formatBackendLabel(hw?.current_tier || engineStatus?.active_backend).toUpperCase()
   const isDowngraded = Boolean(engineStatus?.downgrade_info?.downgraded)
   const accelerationBelowBest = Boolean(
     bestTier && currentTier && bestTier !== currentTier && (isDowngraded || currentTier === 'CPU')

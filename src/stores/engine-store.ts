@@ -269,10 +269,13 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         status.runtime_params && !isRuntimeParamsEqual(status.runtime_params, prevRuntimeParams)
           ? status.runtime_params
           : prevRuntimeParams
+      const shouldClearStaleError =
+        !status.last_error && (status.status === 'ready' || status.status === 'starting')
       set({
         engineStatus: status,
         modelsDir: resolvedDir,
         runtimeParams: nextRuntimeParams,
+        ...(shouldClearStaleError ? { error: null } : {}),
         ...(silent ? {} : { loading: false })
       })
 
@@ -370,6 +373,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
       if (res.success) {
         set({
+          error: null,
           engineDownloadState: {
             isDownloading: false,
             progress: 100,
@@ -477,6 +481,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
               )
               if (res.success) {
                 set({
+                  error: null,
                   engineDownloadState: {
                     isDownloading: false,
                     progress: 100,

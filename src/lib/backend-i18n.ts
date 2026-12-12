@@ -11,6 +11,30 @@ import { t } from '../languages'
 import type { DowngradeInfo, EngineItem } from '../api/types'
 
 /**
+ * 将后端内部标识格式化为用户可读文案
+ * （API/配置/目录契约仍保持 `cuda134` 以兼容旧客户端与清单，仅展示层转义为 `cuda13.4`）
+ */
+export function formatBackendLabel(backend?: string | null): string {
+  if (!backend) return ''
+  const trimmed = backend.trim()
+  const lower = trimmed.toLowerCase()
+  if (lower === 'cuda134' || lower === 'cuda13') {
+    return trimmed === trimmed.toUpperCase() ? 'CUDA13.4' : 'cuda13.4'
+  }
+  return trimmed
+}
+
+/**
+ * 兜底替换透传文案中可能残留的独立 `cuda134` 标识为 `cuda13.4`（保留原大小写）
+ */
+function sanitizeBackendTokens(text: string): string {
+  if (!text) return ''
+  return text.replace(/\bcuda134\b/gi, match =>
+    match === match.toUpperCase() ? 'CUDA13.4' : 'cuda13.4'
+  )
+}
+
+/**
  * 格式化引擎显示名称（对含中文后缀的后端做 UI 侧本地化，纯英文品牌名如 CUDA/Metal 原样保留）
  */
 export function formatEngineDisplayName(item: Pick<EngineItem, 'backend' | 'name' | 'nameCode'>): string {
@@ -138,8 +162,8 @@ export function formatDownloadStage(currentFileName?: string): string | undefine
  */
 export function formatDowngradeMessage(info?: DowngradeInfo): string {
   if (!info) return ''
-  const from = info.from_backend || ''
-  const to = info.to_backend || ''
+  const from = formatBackendLabel(info.from_backend)
+  const to = formatBackendLabel(info.to_backend)
   switch (info.reason) {
     case 'driver_outdated':
       return from && to
@@ -217,24 +241,24 @@ export function formatBackendMessage(
     }
   }
 
-  if (!code) return raw || ''
+  if (!code) return sanitizeBackendTokens(raw || '')
 
   switch (code) {
     // ── 引擎管理 (api.rs) ──
     case 'ENGINE_BACKEND_NOT_INSTALLED':
       return t('未找到计算后端 {backend} 对应的已安装引擎，请先下载安装', {
-        backend: params.backend || ''
+        backend: formatBackendLabel(params.backend)
       })
     case 'ENGINE_SWITCH_START_FAILED':
       return t('切换引擎后启动服务失败: {detail}', { detail: params.detail || '' })
     case 'ENGINE_SWITCHED_RESTARTED':
-      return t('已成功切换并重启至 {backend} 引擎', { backend: params.backend || '' })
+      return t('已成功切换并重启至 {backend} 引擎', { backend: formatBackendLabel(params.backend) })
     case 'ENGINE_SWITCHED_PENDING':
-      return t('首选引擎已切换为 {backend}，启动服务后生效', { backend: params.backend || '' })
+      return t('首选引擎已切换为 {backend}，启动服务后生效', { backend: formatBackendLabel(params.backend) })
     case 'ENGINE_DELETE_ACTIVE_FORBIDDEN':
       return t('无法删除当前正在激活运行的引擎，请先切换至其他引擎')
     case 'ENGINE_DIR_NOT_FOUND_FOR_BACKEND':
-      return t('未找到计算后端 {backend} 对应的已安装引擎目录', { backend: params.backend || '' })
+      return t('未找到计算后端 {backend} 对应的已安装引擎目录', { backend: formatBackendLabel(params.backend) })
     case 'ENGINE_DIR_NOT_EXISTS':
       return t('目标引擎目录不存在')
     case 'ENGINE_DELETE_NON_LLAMA_FORBIDDEN':
@@ -242,7 +266,7 @@ export function formatBackendMessage(
     case 'ENGINE_DELETE_FAILED':
       return t('删除引擎目录失败: {detail}', { detail: params.detail || '' })
     case 'ENGINE_BACKEND_UNSUPPORTED':
-      return t('当前系统暂不支持计算引擎后端: {backend}', { backend: params.backend || '' })
+      return t('当前系统暂不支持计算引擎后端: {backend}', { backend: formatBackendLabel(params.backend) })
     case 'ENGINE_EXTRACT_FAILED':
       return t('解压部署引擎失败: {detail}', { detail: params.detail || '' })
     case 'ENGINE_EXTRACT_INCOMPLETE':
@@ -333,27 +357,27 @@ export function formatBackendMessage(
     case 'DOWNGRADE_DRIVER_OUTDATED':
       return t(
         'NVIDIA 显卡驱动版本过低，已自动降级至 {to} 引擎运行。建议前往官网更新驱动以启用最高性能 {from} 加速。',
-        { from: params.from || '', to: params.to || '' }
+        { from: formatBackendLabel(params.from), to: formatBackendLabel(params.to) }
       )
     case 'DOWNGRADE_GPU_OOM':
       return t(
         '显存不足（OOM），已自动从 {from} 降级至 {to} 引擎运行。如需更高性能，请减少其他 GPU 占用进程。',
-        { from: params.from || '', to: params.to || '' }
+        { from: formatBackendLabel(params.from), to: formatBackendLabel(params.to) }
       )
     case 'DOWNGRADE_DLL_MISSING':
       return t('缺少 {from} 必要的运行库（DLL/SO），已自动降级至 {to} 引擎。请重新安装对应引擎包。', {
-        from: params.from || '',
-        to: params.to || ''
+        from: formatBackendLabel(params.from),
+        to: formatBackendLabel(params.to)
       })
     case 'DOWNGRADE_CPU_INSTRUCTION':
       return t(
         '当前 CPU 缺少该引擎所需的高级指令集（如 AVX2），已自动从 {from} 降级至兼容性更好的 {to} 引擎运行。',
-        { from: params.from || '', to: params.to || '' }
+        { from: formatBackendLabel(params.from), to: formatBackendLabel(params.to) }
       )
     case 'DOWNGRADE_UNKNOWN':
       return t('引擎启动异常，已自动从 {from} 降级至 {to} 引擎运行。', {
-        from: params.from || '',
-        to: params.to || ''
+        from: formatBackendLabel(params.from),
+        to: formatBackendLabel(params.to)
       })
 
     // ── 进程守护与启动诊断 (process_guard.rs) ──
@@ -384,6 +408,6 @@ export function formatBackendMessage(
       return t('llama-server 子进程已退出，端口 {port} 无法就绪', { port: params.port || '' })
 
     default:
-      return raw || ''
+      return sanitizeBackendTokens(raw || '')
   }
 }

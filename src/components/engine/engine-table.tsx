@@ -9,6 +9,7 @@ import { useEngineStore } from '../../stores/engine-store'
 import { useEngineDownload } from '../../hooks/use-engine-download'
 import { formatSpeed } from '../../lib/utils'
 import {
+  formatBackendLabel,
   formatDownloadSource,
   formatEngineDisplayName,
   formatEngineMatchText,
@@ -143,7 +144,8 @@ export const EngineTable: React.FC = () => {
               </tr>
             ) : (
               safeEngineList.map(item => {
-                const isCurrent = item.backend === currentBackend
+                // 未安装的引擎绝不可标记为「当前引擎」，与后端精确安装态对齐
+                const isCurrent = item.isInstalled && item.backend === currentBackend
                 const isSwitching = switchingBackend === item.backend
                 const isDownloadingThis = downloadState.isDownloading && downloadState.currentBackend === item.backend
                 const isRecommended = item.isRecommended ?? (item.matchType === 'best')
@@ -183,7 +185,7 @@ export const EngineTable: React.FC = () => {
                             )}
                           </div>
                           <span className="text-[10px] text-muted-foreground/70 font-mono">
-                            backend: {item.backend}
+                            backend: {formatBackendLabel(item.backend)}
                           </span>
                         </div>
                       </div>

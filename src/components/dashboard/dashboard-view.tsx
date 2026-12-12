@@ -27,6 +27,7 @@ import { toast } from '../common/Toast'
 import { useEngineStore } from '../../stores/engine-store'
 import { useModelDownloadStore } from '../../stores/model-download-store'
 import { t } from '../../languages'
+import { formatBackendLabel } from '../../lib/backend-i18n'
 import { getModelCustomParams } from '../../lib/model-param-storage'
 import { resolveDisplayModel } from '../../lib/model-resolver'
 
@@ -89,7 +90,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
   const isStarting = rawStatus === 'starting'
 
   // 当前引擎：后端未上报（如从未下载任何引擎）时显示占位符，不硬编码兜底
-  const activeBackend = engineStatus?.active_backend || t('未选定')
+  const activeBackend = formatBackendLabel(engineStatus?.active_backend) || t('未选定')
 
   // 解析当前界面展示模型与专属启动参数
   // 严格优先级：启动模型 (实际运行态) > 激活模型 (语言模型 > embedding模型) > 兜底可用模型
