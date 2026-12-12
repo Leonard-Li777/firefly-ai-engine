@@ -330,50 +330,79 @@ fn attach_webview2_crash_recovery(window: &tauri::WebviewWindow, app_handle: tau
     }
 }
 
-/// 给托盘图标挂载「打开 / 退出」菜单并绑定事件。
-///
-/// `tauri.conf.json` 的 `trayIcon` 只负责图标与 tooltip，菜单项必须在运行时组装，
-/// 否则托盘点开是空菜单。
-/// 同时绑定左键双击直接唤起主窗口（menuOnLeftClick=false，避免单击弹菜单抢走双击）。
-fn setup_tray_menu(app: &tauri::AppHandle) {
-    let open_item = match MenuItem::with_id(app, "open", "打开", true, None::<&str>) {
+/// 按引擎权威语言返回系统托盘菜单「打开 / 退出」本地化文案（覆盖 10 语种白名单，未配置默认中文）
+pub(crate) fn tray_menu_labels(locale: Option<engine::Locale>) -> (&'static str, &'static str) {
+    match locale {
+        Some(engine::Locale::EnUs) => ("Open", "Quit"),
+        Some(engine::Locale::JaJp) => ("開く", "終了"),
+        Some(engine::Locale::KoKr) => ("열기", "종료"),
+        Some(engine::Locale::FrFr) => ("Ouvrir", "Quitter"),
+        Some(engine::Locale::DeDe) => ("Öffnen", "Beenden"),
+        Some(engine::Locale::EsEs) => ("Abrir", "Salir"),
+        Some(engine::Locale::RuRu) => ("Открыть", "Выход"),
+        Some(engine::Locale::PtPt) => ("Abrir", "Sair"),
+        Some(engine::Locale::ArEg) => ("فتح", "خروج"),
+        Some(engine::Locale::ZhCn) | None => ("打开", "退出"),
+    }
+}
+
+/// 按指定语言刷新系统托盘右键菜单文案（启动期初始化与运行态 POST /api/engine/language 复用）
+pub(crate) fn refresh_tray_menu(app: &tauri::AppHandle, locale: Option<engine::Locale>) -> bool {
+    let (open_label, quit_label) = tray_menu_labels(locale);
+    let open_item = match MenuItem::with_id(app, "open", open_label, true, None::<&str>) {
         Ok(item) => item,
         Err(e) => {
-            warn!("创建托盘菜单项「打开」失败: {}", e);
-            return;
+            warn!("创建托盘菜单项「{}」失败: {}", open_label, e);
+            return false;
         }
     };
     let separator = match PredefinedMenuItem::separator(app) {
         Ok(item) => item,
         Err(e) => {
             warn!("创建托盘菜单分隔线失败: {}", e);
-            return;
+            return false;
         }
     };
-    let quit_item = match MenuItem::with_id(app, "quit", "退出", true, None::<&str>) {
+    let quit_item = match MenuItem::with_id(app, "quit", quit_label, true, None::<&str>) {
         Ok(item) => item,
         Err(e) => {
-            warn!("创建托盘菜单项「退出」失败: {}", e);
-            return;
+            warn!("创建托盘菜单项「{}」失败: {}", quit_label, e);
+            return false;
         }
     };
     let menu = match Menu::with_items(app, &[&open_item, &separator, &quit_item]) {
         Ok(menu) => menu,
         Err(e) => {
             warn!("组装托盘菜单失败: {}", e);
-            return;
+            return false;
         }
     };
 
     let Some(tray) = app.tray_by_id("firefly-ai-engine-tray") else {
         warn!("未找到托盘图标（id=firefly-ai-engine-tray），跳过菜单挂载");
-        return;
+        return false;
     };
 
     if let Err(e) = tray.set_menu(Some(menu)) {
         warn!("挂载托盘菜单失败: {}", e);
+        return false;
+    }
+    true
+}
+
+/// 给托盘图标挂载「打开 / 退出」菜单并绑定事件。
+///
+/// `tauri.conf.json` 的 `trayIcon` 只负责图标与 tooltip，菜单项必须在运行时组装，
+/// 否则托盘点开是空菜单。
+/// 同时绑定左键双击直接唤起主窗口（menuOnLeftClick=false，避免单击弹菜单抢走双击）。
+fn setup_tray_menu(app: &tauri::AppHandle, locale: Option<engine::Locale>) {
+    if !refresh_tray_menu(app, locale) {
         return;
     }
+
+    let Some(tray) = app.tray_by_id("firefly-ai-engine-tray") else {
+        return;
+    };
 
     // 菜单点击：打开主窗口 / 优雅退出
     let app_handle = app.clone();
@@ -504,6 +533,10 @@ pub fn run() {
 
             let base_port = loaded_config.base_port;
             let models_dir = loaded_config.models_dir.clone();
+            let initial_tray_locale = loaded_config
+                .language
+                .as_deref()
+                .and_then(engine::normalize_locale);
 
             // 确保模型目录存在
             std::fs::create_dir_all(&models_dir).ok();
@@ -632,9 +665,9 @@ pub fn run() {
                 }
             }
 
-            // 托盘右键/左键菜单：打开主窗口 / 退出
+            // 托盘右键/左键菜单：打开主窗口 / 退出（按启动权威语言本地化）
             // （tauri.conf.json 仅声明托盘图标，菜单项需在此挂载并绑定事件）
-            setup_tray_menu(app.handle());
+            setup_tray_menu(app.handle(), initial_tray_locale);
 
             Ok(())
         })
@@ -735,5 +768,26 @@ mod webview_crash_recovery_tests {
         assert!(!gate.try_acquire(20_000));
         // 超过 60s 后旧记录滑出窗口，恢复允许
         assert!(gate.try_acquire(75_000));
+    }
+}
+
+#[cfg(test)]
+mod tray_menu_i18n_tests {
+    use super::tray_menu_labels;
+    use crate::engine::Locale;
+
+    #[test]
+    fn tray_menu_labels_covers_all_locales_and_fallback() {
+        assert_eq!(tray_menu_labels(None), ("打开", "退出"));
+        assert_eq!(tray_menu_labels(Some(Locale::ZhCn)), ("打开", "退出"));
+        assert_eq!(tray_menu_labels(Some(Locale::EnUs)), ("Open", "Quit"));
+        assert_eq!(tray_menu_labels(Some(Locale::JaJp)), ("開く", "終了"));
+        assert_eq!(tray_menu_labels(Some(Locale::KoKr)), ("열기", "종료"));
+        assert_eq!(tray_menu_labels(Some(Locale::FrFr)), ("Ouvrir", "Quitter"));
+        assert_eq!(tray_menu_labels(Some(Locale::DeDe)), ("Öffnen", "Beenden"));
+        assert_eq!(tray_menu_labels(Some(Locale::EsEs)), ("Abrir", "Salir"));
+        assert_eq!(tray_menu_labels(Some(Locale::RuRu)), ("Открыть", "Выход"));
+        assert_eq!(tray_menu_labels(Some(Locale::PtPt)), ("Abrir", "Sair"));
+        assert_eq!(tray_menu_labels(Some(Locale::ArEg)), ("فتح", "خروج"));
     }
 }

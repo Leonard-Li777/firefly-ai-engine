@@ -50,6 +50,12 @@ export const App: React.FC = () => {
   const langSyncSeqRef = useRef(0)
   // 阿拉伯语为 RTL 书写方向，其余语言均为 LTR
   const dir: 'ltr' | 'rtl' = activeLang === 'ar-EG' ? 'rtl' : 'ltr'
+
+  // 同步文档根节点 dir/lang，确保挂载在 document.body 下的 Portal/Modal/Tooltip 同步翻转方向（#243）
+  useEffect(() => {
+    document.documentElement.dir = dir
+    document.documentElement.lang = activeLang
+  }, [dir, activeLang])
   const activeDownloadsCount = useModelDownloadStore(s => s.activeDownloadsCount)
   // 细粒度订阅：App 是整棵组件树的根，若整取 store，引擎状态轮询（每 2.5s 一次）会让
   // 整个应用树无条件重渲染一次，正在进行的交互（如参数抽屉里的勾选、滑块拖拽）会排队等待，

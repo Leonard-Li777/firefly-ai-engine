@@ -1067,8 +1067,9 @@ async fn set_engine_language(
     }
     state.coordinator.notify_status_changed().await;
 
-    // 通知已挂载的 Tauri 前端窗口实时切换界面语言（Desktop 侧切换语言同步到已运行引擎时生效）
+    // 通知已挂载的 Tauri 前端窗口实时切换界面语言，并同步刷新系统托盘菜单文案（#244）
     if let Some(app_handle) = state.app_handle.as_ref() {
+        crate::refresh_tray_menu(app_handle, Some(locale));
         use tauri::{Emitter, Manager};
         if let Some(window) = app_handle.get_webview_window("main") {
             if let Err(e) = window.emit(
