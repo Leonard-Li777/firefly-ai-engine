@@ -82,4 +82,17 @@ describe('posthog.ts 初始化参数测试', () => {
       })
     )
   })
+
+  it('加载 posthog 模块时必须通过 posthog-recorder 在 window.__PosthogExtensions__ 上注册 initSessionRecording 与 rrweb.record', async () => {
+    await import('../src/lib/posthog')
+
+    const ext = (window as unknown as {
+      __PosthogExtensions__?: {
+        initSessionRecording?: unknown
+        rrweb?: { record?: unknown }
+      }
+    }).__PosthogExtensions__
+    expect(typeof ext?.initSessionRecording).toBe('function')
+    expect(typeof ext?.rrweb?.record).toBe('function')
+  })
 })

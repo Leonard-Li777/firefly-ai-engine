@@ -1,4 +1,8 @@
 import posthog from 'posthog-js/dist/module.full.no-external'
+// 关键修复：posthog-js@1.364.7 的 module.full.no-external 未注册 __PosthogExtensions__.initSessionRecording
+// 且禁用了 loadExternalDependency，会导致 Session Recording 静默不启动（0 条 /s/ 上报）。
+// 静态副作用导入 posthog-recorder 可将 initSessionRecording 与 rrweb v2 内联进离线包，免外链加载。
+import 'posthog-js/dist/posthog-recorder'
 
 /**
  * Engine（Tauri WebView 渲染层）PostHog 行为分析模块

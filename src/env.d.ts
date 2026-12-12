@@ -6,3 +6,6 @@ declare const __APP_VERSION__: string
 declare const VITE_POSTHOG_KEY: string
 /** PostHog 上报域名（EdgeOne 代理，来自 .env） */
 declare const VITE_POSTHOG_HOST: string
+
+/** posthog-js 离线录屏扩展无内置 .d.ts，显式声明以支持静态副作用导入 */
+declare module 'posthog-js/dist/posthog-recorder' {}
