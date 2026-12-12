@@ -88,6 +88,28 @@ async fn get_server_port(coordinator: tauri::State<'_, Arc<EngineCoordinator>>) 
     port.ok_or_else(|| "服务启动中，暂未分配端口".to_string())
 }
 
+/// 切换当前 WebView 窗口 DevTools 开关（与 desktop 端对齐：生产包 Ctrl+Shift+F12、开发态 F12 触发）。
+/// 注：Windows WebView2 底层不支持编程关闭 DevTools（`is_devtools_open()` 恒返回 `false`），
+/// Windows 端表现为打开 DevTools 窗口，关闭需点击 DevTools 窗口自身关闭按钮；macOS/Linux 支持双向切换。
+#[tauri::command]
+fn toggle_devtools(window: tauri::WebviewWindow) {
+    #[cfg(any(debug_assertions, feature = "devtools"))]
+    {
+        if window.is_devtools_open() {
+            window.close_devtools();
+            debug!("开发者工具已关闭");
+        } else {
+            window.open_devtools();
+            debug!("开发者工具已打开");
+        }
+    }
+    #[cfg(not(any(debug_assertions, feature = "devtools")))]
+    {
+        let _ = window;
+        debug!("当前构建未启用 devtools feature，忽略切换请求");
+    }
+}
+
 /// 弹出系统原生目录选择对话框
 #[tauri::command]
 async fn select_directory(default_path: Option<String>) -> Result<Option<String>, String> {
@@ -596,7 +618,11 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_server_port, select_directory])
+        .invoke_handler(tauri::generate_handler![
+            get_server_port,
+            select_directory,
+            toggle_devtools
+        ])
         .on_window_event(|window, event| {
             // 关闭窗口时最小化到托盘而不是退出
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -16,6 +16,9 @@ name = "firefly-ai-engine"
 path = "src/main.rs"
 
 [features]
+# 默认启用 devtools（生产包通过 Ctrl+Shift+F12 呼出，与 desktop 端对齐）
+default = ["devtools"]
+devtools = ["tauri/devtools"]
 # 生产协议特性：由 Tauri CLI（`tauri build`）或 scripts/engine-build-to-desktop.js 显式启用。
 # 未启用时 tauri::is_dev() 为 true，主窗口会加载 build.devUrl（http://localhost:38410），
 # 并把配置改为运行时从磁盘读取；一旦脱离 vite dev server 单独启动（desktop 以 --silent --tray 拉起）
