@@ -10,6 +10,8 @@
     "fr-FR": "Moteur Firefly AI",
     "ko-KR": "Firefly AI 엔진",
     "$files": [
+      "src/App.tsx(11189-11199)",
+      "src/App.tsx(11582-11592)",
       "src/App.tsx(7592-7602)",
       "src/App.tsx(7807-7817)",
       "src/App.tsx(7913-7923)",
@@ -55,6 +57,8 @@
     "fr-FR": "Moteur d'inférence IA local indépendant à haute disponibilité et plateforme de gestion de modèles",
     "ko-KR": "독립형 고가용성 온디바이스 AI 추론 엔진 및 모델 관리 플랫폼",
     "$files": [
+      "src/App.tsx(11695-11721)",
+      "src/App.tsx(11947-11973)",
       "src/App.tsx(8131-8157)",
       "src/App.tsx(8346-8372)",
       "src/App.tsx(8891-8917)",
@@ -92,6 +96,7 @@
     "fr-FR": "Maquette de bac à sable",
     "ko-KR": "샌드박스 모의",
     "$files": [
+      "src/App.tsx(12261-12272)",
       "src/App.tsx(8389-8400)",
       "src/App.tsx(8604-8615)",
       "src/App.tsx(9152-9163)",
@@ -136,6 +141,7 @@
       "src/App.tsx(11067-11073)",
       "src/App.tsx(11173-11179)",
       "src/App.tsx(11434-11440)",
+      "src/App.tsx(13818-13824)",
       "src/App.tsx(9664-9670)",
       "src/App.tsx(9879-9885)",
       "src/components/dashboard/dashboard-view.tsx(17145-17151)",
@@ -178,6 +184,7 @@
       "src/App.tsx(11152-11162)",
       "src/App.tsx(11258-11268)",
       "src/App.tsx(11519-11529)",
+      "src/App.tsx(13903-13913)",
       "src/components/chat/local-chat-view.tsx(2387-2397)",
       "src/components/chat/local-chat-view.tsx(2445-2455)",
       "src/components/model/custom-model-add-card.tsx(9489-9499)",
@@ -220,6 +227,7 @@
       "src/App.tsx(11237-11245)",
       "src/App.tsx(11343-11351)",
       "src/App.tsx(11604-11612)",
+      "src/App.tsx(13988-13996)",
       "src/App.tsx(9751-9759)",
       "src/App.tsx(9966-9974)",
       "src/components/dashboard/dashboard-view.tsx(3837-3845)",
@@ -262,6 +270,7 @@
       "src/App.tsx(11299-11306)",
       "src/App.tsx(11405-11412)",
       "src/App.tsx(11666-11673)",
+      "src/App.tsx(14050-14057)",
       "src/App.tsx(9811-9818)"
     ],
     "$id": 445,
@@ -298,6 +307,7 @@
       "src/App.tsx(11330-11340)",
       "src/App.tsx(11436-11446)",
       "src/App.tsx(11697-11707)",
+      "src/App.tsx(14081-14091)",
       "src/App.tsx(9841-9851)",
       "src/components/chat/local-chat-view.tsx(4899-4909)",
       "src/components/chat/local-chat-view.tsx(5048-5058)",
@@ -385,7 +395,8 @@
       "src/App.tsx(12872-12883)",
       "src/App.tsx(12886-12897)",
       "src/App.tsx(12996-13007)",
-      "src/App.tsx(13257-13268)"
+      "src/App.tsx(13257-13268)",
+      "src/App.tsx(15641-15652)"
     ],
     "$id": 447,
     "$reviewed": {
@@ -421,7 +432,8 @@
       "src/App.tsx(12887-12898)",
       "src/App.tsx(12901-12912)",
       "src/App.tsx(13011-13022)",
-      "src/App.tsx(13272-13283)"
+      "src/App.tsx(13272-13283)",
+      "src/App.tsx(15656-15667)"
     ],
     "$id": 448,
     "$reviewed": {
@@ -457,7 +469,8 @@
       "src/App.tsx(13233-13239)",
       "src/App.tsx(13255-13261)",
       "src/App.tsx(13357-13363)",
-      "src/App.tsx(13618-13624)"
+      "src/App.tsx(13618-13624)",
+      "src/App.tsx(16002-16008)"
     ],
     "$id": 449,
     "$reviewed": {
@@ -493,7 +506,8 @@
       "src/App.tsx(13243-13249)",
       "src/App.tsx(13265-13271)",
       "src/App.tsx(13367-13373)",
-      "src/App.tsx(13628-13634)"
+      "src/App.tsx(13628-13634)",
+      "src/App.tsx(16012-16018)"
     ],
     "$id": 450,
     "$reviewed": {
@@ -529,7 +543,8 @@
       "src/App.tsx(13403-13413)",
       "src/App.tsx(13430-13440)",
       "src/App.tsx(13527-13537)",
-      "src/App.tsx(13788-13798)"
+      "src/App.tsx(13788-13798)",
+      "src/App.tsx(16172-16182)"
     ],
     "$id": 451,
     "$reviewed": {
@@ -567,7 +582,9 @@
       "src/App.tsx(14627-14634)",
       "src/App.tsx(14672-14679)",
       "src/App.tsx(14850-14857)",
-      "src/App.tsx(15111-15118)"
+      "src/App.tsx(15111-15118)",
+      "src/App.tsx(16938-16945)",
+      "src/App.tsx(17495-17502)"
     ],
     "$id": 452,
     "$reviewed": {
@@ -605,7 +622,9 @@
       "src/App.tsx(15276-15284)",
       "src/App.tsx(15316-15324)",
       "src/App.tsx(15563-15571)",
-      "src/App.tsx(15824-15832)"
+      "src/App.tsx(15824-15832)",
+      "src/App.tsx(17660-17668)",
+      "src/App.tsx(18208-18216)"
     ],
     "$id": 453,
     "$reviewed": {
@@ -640,7 +659,8 @@
       "src/App.tsx(15547-15554)",
       "src/App.tsx(15607-15614)",
       "src/App.tsx(15857-15864)",
-      "src/App.tsx(16118-16125)"
+      "src/App.tsx(16118-16125)",
+      "src/App.tsx(18502-18509)"
     ],
     "$id": 1210,
     "$reviewed": {
@@ -678,7 +698,9 @@
       "src/App.tsx(16317-16326)",
       "src/App.tsx(16345-16354)",
       "src/App.tsx(16635-16644)",
-      "src/App.tsx(16896-16905)"
+      "src/App.tsx(16896-16905)",
+      "src/App.tsx(18729-18738)",
+      "src/App.tsx(19280-19289)"
     ],
     "$id": 454,
     "$reviewed": {
@@ -717,6 +739,8 @@
       "src/App.tsx(17063-17076)",
       "src/App.tsx(17403-17416)",
       "src/App.tsx(17664-17677)",
+      "src/App.tsx(19447-19460)",
+      "src/App.tsx(20048-20061)",
       "src/components/chat/local-chat-view.tsx(1783-1796)",
       "src/components/chat/local-chat-view.tsx(1841-1854)",
       "src/components/chat/local-chat-view.tsx(1887-1900)"
@@ -758,6 +782,8 @@
       "src/App.tsx(17830-17838)",
       "src/App.tsx(18120-18128)",
       "src/App.tsx(18381-18389)",
+      "src/App.tsx(20214-20222)",
+      "src/App.tsx(20765-20773)",
       "src/components/logs/engine-logs-view.tsx(10151-10159)",
       "src/components/logs/engine-logs-view.tsx(9854-9862)"
     ],
@@ -797,7 +823,9 @@
       "src/App.tsx(18320-18329)",
       "src/App.tsx(18556-18565)",
       "src/App.tsx(18851-18860)",
-      "src/App.tsx(19112-19121)"
+      "src/App.tsx(19112-19121)",
+      "src/App.tsx(20940-20949)",
+      "src/App.tsx(21496-21505)"
     ],
     "$id": 457,
     "$reviewed": {
@@ -833,7 +861,8 @@
       "src/App.tsx(18839-18880)",
       "src/App.tsx(18951-18992)",
       "src/App.tsx(19468-19509)",
-      "src/App.tsx(19729-19770)"
+      "src/App.tsx(19729-19770)",
+      "src/App.tsx(22113-22154)"
     ],
     "$id": 458,
     "$reviewed": {
@@ -870,6 +899,7 @@
       "src/App.tsx(19541-19551)",
       "src/App.tsx(20047-20057)",
       "src/App.tsx(20308-20318)",
+      "src/App.tsx(22692-22702)",
       "src/components/dashboard/dashboard-view.tsx(17488-17498)",
       "src/components/dashboard/dashboard-view.tsx(18242-18252)",
       "src/components/dashboard/dashboard-view.tsx(18449-18459)",
@@ -908,7 +938,8 @@
       "src/App.tsx(19719-19727)",
       "src/App.tsx(19848-19856)",
       "src/App.tsx(20348-20356)",
-      "src/App.tsx(20609-20617)"
+      "src/App.tsx(20609-20617)",
+      "src/App.tsx(22993-23001)"
     ],
     "$id": 460,
     "$reviewed": {
@@ -2977,6 +3008,7 @@
     "$files": [
       "src/api/client.ts(8102-8112)",
       "src/api/client.ts(8269-8279)",
+      "src/api/client.ts(9459-9469)",
       "src/hooks/use-engine-download.ts(2517-2527)",
       "src/stores/engine-store.ts(10128-10138)",
       "src/stores/engine-store.ts(10229-10239)",
@@ -3432,6 +3464,7 @@
     "$files": [
       "src/api/client.ts(8090-8098)",
       "src/api/client.ts(8257-8265)",
+      "src/api/client.ts(9447-9455)",
       "src/api/download-task-poller.ts(1444-1452)",
       "src/components/model/custom-model-add-card.tsx(8339-8347)",
       "src/components/model/custom-model-add-card.tsx(8360-8368)",
@@ -15517,7 +15550,11 @@
     "de-DE": "Das Antwortformat der Engine-Liste ist abnormal",
     "fr-FR": "Format de réponse de la liste des moteurs anormal",
     "ko-KR": "엔진 목록 응답 형식이 비정상적입니다.",
-    "$files": ["src/api/client.ts(6243-6257)", "src/api/client.ts(6410-6424)"],
+    "$files": [
+      "src/api/client.ts(6243-6257)",
+      "src/api/client.ts(6410-6424)",
+      "src/api/client.ts(7600-7614)"
+    ],
     "$id": 1608,
     "$reviewed": {
       "ar-EG": "a7a7e211",
@@ -15541,7 +15578,11 @@
     "de-DE": "Engine-Download abgebrochen",
     "fr-FR": "Téléchargement du moteur annulé",
     "ko-KR": "엔진 다운로드가 취소되었습니다.",
-    "$files": ["src/api/client.ts(8192-8203)", "src/api/client.ts(8359-8370)"],
+    "$files": [
+      "src/api/client.ts(8192-8203)",
+      "src/api/client.ts(8359-8370)",
+      "src/api/client.ts(9549-9560)"
+    ],
     "$id": 1609,
     "$reviewed": {
       "ar-EG": "e6fc5ddb",
@@ -15568,8 +15609,10 @@
     "$files": [
       "src/api/client.ts(12263-12277)",
       "src/api/client.ts(12430-12444)",
+      "src/api/client.ts(13620-13634)",
       "src/api/client.ts(8506-8520)",
-      "src/api/client.ts(8673-8687)"
+      "src/api/client.ts(8673-8687)",
+      "src/api/client.ts(9863-9877)"
     ],
     "$id": 1610,
     "$reviewed": {
@@ -15594,7 +15637,11 @@
     "de-DE": "resumeModelDownload wird nicht unterstützt: Bitte starten Sie den Download erneut über startModelDownload",
     "fr-FR": "resumeModelDownload n'est pas pris en charge : veuillez relancer le téléchargement via startModelDownload",
     "ko-KR": "resumeModelDownload는 지원되지 않습니다. startModelDownload를 통해 다운로드를 다시 시작하십시오.",
-    "$files": ["src/api/client.ts(10489-10547)", "src/api/client.ts(10656-10714)"],
+    "$files": [
+      "src/api/client.ts(10489-10547)",
+      "src/api/client.ts(10656-10714)",
+      "src/api/client.ts(11846-11904)"
+    ],
     "$id": 1611,
     "$reviewed": {
       "ar-EG": "5d051411",
