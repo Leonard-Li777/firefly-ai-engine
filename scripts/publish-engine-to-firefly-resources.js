@@ -1067,8 +1067,16 @@ async function main() {
     { platformKey: 'darwin-arm64', dirs: ['firefly-ai-engine-aarch64-apple-darwin'], ext: 'tar.gz' },
     { platformKey: 'darwin-x64', dirs: ['firefly-ai-engine-x86_64-apple-darwin'], ext: 'tar.gz' },
     { platformKey: 'win32-x64', dirs: ['firefly-ai-engine-windows-x64'], ext: 'zip' },
-    { platformKey: 'linux-x64', dirs: ['firefly-ai-engine-linux-x64-deb', 'firefly-ai-engine-linux-deb'], ext: 'tar.gz' },
-    { platformKey: 'linux-arm64', dirs: ['firefly-ai-engine-linux-arm64-deb'], ext: 'tar.gz' }
+    {
+      platformKey: 'linux-x64',
+      dirs: ['firefly-ai-engine-linux-x64', 'firefly-ai-engine-linux-x64-deb', 'firefly-ai-engine-linux-deb'],
+      ext: 'tar.gz'
+    },
+    {
+      platformKey: 'linux-arm64',
+      dirs: ['firefly-ai-engine-linux-arm64', 'firefly-ai-engine-linux-arm64-deb'],
+      ext: 'tar.gz'
+    }
   ]
   for (const { platformKey, dirs, ext } of dirTargets) {
     const matchedDir = dirs.map(d => path.join(artifactsDir, d)).find(p => fs.existsSync(p))
