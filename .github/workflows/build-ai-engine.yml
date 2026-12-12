@@ -474,7 +474,7 @@ jobs:
             exit 1
           fi
           # 资源仓权威分支已统一为 master（main 已废弃，见 preset-resources.lock.json）
-          git clone --depth 1 --branch master \
+          git clone --branch master \
             "https://x-access-token:${PAT}@github.com/Leonard-Li777/firefly-resources.git" \
             "$GITHUB_WORKSPACE/unisource-repo"
 
