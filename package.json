@@ -1,7 +1,7 @@
 {
   "name": "@firefly/ai-engine",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Standalone on-device AI inference engine & model management platform for Firefly AI Folder (Tauri 2 + React 19 + llama.cpp)",
   "license": "MIT",
   "repository": {

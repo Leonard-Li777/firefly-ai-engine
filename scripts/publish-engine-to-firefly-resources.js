@@ -1167,26 +1167,53 @@ async function main() {
     spawnSync('git', ['-C', frDir, 'config', 'user.email', 'github-actions[bot]@users.noreply.github.com'])
     spawnSync('git', ['-C', frDir, 'config', 'user.name', 'github-actions[bot]'])
   }
+  const indexPath = path.join(frDir, 'index.json')
+  const updatedIndex = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+  const updatedEngineEntry = updatedIndex.resources && updatedIndex.resources[RESOURCE_ID]
+  const updatedAt = updatedIndex.updatedAt
+  const manifestRelPath = path.relative(frDir, manifestPath)
+  const manifestContent = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, 'utf8') : null
+  const sourcePath = path.join(frDir, 'sources', 'firefly-ai-engine.json')
+  const sourceContent = fs.existsSync(sourcePath) ? fs.readFileSync(sourcePath, 'utf8') : null
+
   spawnSync('git', ['-C', frDir, 'add', 'index.json', 'sources/firefly-ai-engine.json', 'manifests'], { stdio: 'inherit' })
   const status = spawnSync('git', ['-C', frDir, 'status', '--porcelain', '--', 'index.json'], { encoding: 'utf8' }).stdout.trim()
   if (status) {
     log('📝 提交并推送 firefly-resources index.json...')
-    spawnSync('git', ['-C', frDir, 'commit', '-m', `ci: 发布 ${RESOURCE_ID} ${version} 多平台构件`], { stdio: 'inherit' })
+    const commitMsg = `ci: 发布 ${RESOURCE_ID} ${version} 多平台构件`
+    spawnSync('git', ['-C', frDir, 'commit', '-m', commitMsg], { stdio: 'inherit' })
     let pushed = false
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
       const push = spawnSync('git', ['-C', frDir, 'push', 'origin', 'HEAD'], { stdio: 'inherit' })
       if (push.status === 0) {
         pushed = true
         break
       }
-      log(`⚠️ 第 ${attempt}/3 次推送冲突，执行 git pull --rebase origin master 重试...`)
-      const pull = spawnSync('git', ['-C', frDir, 'pull', '--rebase', 'origin', 'master'], { stdio: 'inherit' })
-      if (pull.status !== 0) {
-        spawnSync('git', ['-C', frDir, 'rebase', '--abort'], { stdio: 'ignore' })
-        throw new Error(`git pull --rebase 失败 (exit=${pull.status})`)
+      log(`⚠️ 第 ${attempt}/5 次推送冲突，拉取最新 origin/master 并重新合并 index.json...`)
+      const fetchRes = spawnSync('git', ['-C', frDir, 'fetch', 'origin', 'master'], { stdio: 'inherit' })
+      if (fetchRes.status !== 0) throw new Error(`git fetch 失败 (exit=${fetchRes.status})`)
+      const resetRes = spawnSync('git', ['-C', frDir, 'reset', '--hard', 'origin/master'], { stdio: 'inherit' })
+      if (resetRes.status !== 0) throw new Error(`git reset 失败 (exit=${resetRes.status})`)
+      if (updatedEngineEntry) {
+        const freshIndex = JSON.parse(fs.readFileSync(indexPath, 'utf8'))
+        freshIndex.resources = freshIndex.resources || {}
+        freshIndex.resources[RESOURCE_ID] = updatedEngineEntry
+        if (updatedAt) freshIndex.updatedAt = updatedAt
+        fs.writeFileSync(indexPath, JSON.stringify(freshIndex, null, 2) + '\n', 'utf8')
       }
+      if (manifestContent !== null) {
+        fs.mkdirSync(path.dirname(path.join(frDir, manifestRelPath)), { recursive: true })
+        fs.writeFileSync(path.join(frDir, manifestRelPath), manifestContent, 'utf8')
+      }
+      if (sourceContent !== null) {
+        fs.mkdirSync(path.dirname(sourcePath), { recursive: true })
+        fs.writeFileSync(sourcePath, sourceContent, 'utf8')
+      }
+      spawnSync('git', ['-C', frDir, 'add', 'index.json', 'sources/firefly-ai-engine.json', 'manifests'], { stdio: 'inherit' })
+      const reCommit = spawnSync('git', ['-C', frDir, 'commit', '-m', commitMsg], { stdio: 'inherit' })
+      if (reCommit.status !== 0) throw new Error(`git commit 重试失败 (exit=${reCommit.status})`)
     }
-    if (!pushed) throw new Error('推送 firefly-resources 连续 3 次冲突失败')
+    if (!pushed) throw new Error('推送 firefly-resources 连续 5 次冲突失败')
     log('🎉 统一资源中心索引更新推送完成！')
   } else {
     log('ℹ️ index.json 无变化，跳过提交')
