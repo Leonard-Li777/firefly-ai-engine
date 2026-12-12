@@ -36,3 +36,21 @@ export const SUPPORTED_LANGUAGES: LanguageInfo[] = [
   { code: 'pt-PT', label: 'Português', nativeName: 'Português', dir: 'ltr' },
   { code: 'ar-EG', label: 'العربية', nativeName: 'العربية', dir: 'rtl' }
 ]
+
+/**
+ * 将后端/宿主传入的语言代码规范化为受支持的 10 语种之一；非法或空值返回 null。
+ * 校验规则与 Rust 端 `engine::normalize_locale` 严格对齐（1..=35 字节 ASCII `[a-zA-Z0-9_-]`）。
+ */
+export function normalizeSupportedLanguage(raw?: string | null): SupportedLanguage | null {
+  if (!raw || typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 35 || !/^[a-zA-Z0-9_-]{1,35}$/.test(trimmed)) {
+    return null
+  }
+  const folded = trimmed.replace(/_/g, '-').toLowerCase()
+  const exact = SUPPORTED_LANGUAGES.find(item => item.code.toLowerCase() === folded)
+  if (exact) return exact.code
+  const prefix = folded.split('-')[0]
+  const byPrefix = SUPPORTED_LANGUAGES.find(item => item.code.toLowerCase().startsWith(`${prefix}-`))
+  return byPrefix ? byPrefix.code : null
+}

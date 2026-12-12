@@ -90,6 +90,48 @@ pub(crate) fn resolve_user_data_dir_with(
     fallback_data_dir.to_string_lossy().to_string()
 }
 
+/// 解析启动时宿主透传的语言参数：
+/// 优先级：CLI `--lang <locale>` / `--lang=<locale>` > 环境变量 `$FIREFLY_LANGUAGE`
+/// 仅接受白名单 10 语种（经 `normalize_locale` 校验），非法或未传时返回 `None`
+pub fn resolve_startup_language() -> Option<Locale> {
+    let env_val = std::env::var("FIREFLY_LANGUAGE").ok();
+    let args: Vec<String> = std::env::args().collect();
+    resolve_startup_language_with(env_val, &args)
+}
+
+/// 可单测纯函数版启动语言解析逻辑（避免测试污染进程环境变量）
+/// 跳过 `args[0]` 可执行文件名，采用 CLI 标准 last-wins 语义，避免畸形 `--lang --lang=en-US` 吞掉后续参数
+pub(crate) fn resolve_startup_language_with(
+    env_val: Option<String>,
+    args: &[String],
+) -> Option<Locale> {
+    let mut resolved: Option<Locale> = None;
+    let mut idx = 1; // 跳过 argv[0]
+    while idx < args.len() {
+        let arg = &args[idx];
+        if arg == "--lang" {
+            if let Some(next_val) = args.get(idx + 1) {
+                if !next_val.starts_with("--") {
+                    if let Some(locale) = normalize_locale(next_val) {
+                        resolved = Some(locale);
+                    }
+                    idx += 2;
+                    continue;
+                }
+            }
+            idx += 1;
+            continue;
+        } else if let Some(rest) = arg.strip_prefix("--lang=") {
+            if let Some(locale) = normalize_locale(rest) {
+                resolved = Some(locale);
+            }
+        }
+        idx += 1;
+    }
+
+    resolved.or_else(|| env_val.as_deref().and_then(normalize_locale))
+}
+
 /// 引擎服务状态（对外暴露）
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EngineStatus {
@@ -98,6 +140,7 @@ pub struct EngineStatus {
     pub instance_id: String,    // 进程启动期生成的 UUID v4
     pub revision: u64,          // 每次状态变更单调递增 (AtomicU64)
     pub user_data_dir: String,  // 所属 Desktop userData 目录（供 isPathEqual 同源校验）
+    pub language: Option<String>, // 当前权威语言代码（由启动参数或 POST /api/engine/language 写入）
     pub active_backend: String, // "cuda" | "vulkan" | "cpu" | ...
     pub current_model: Option<String>,
     pub current_model_name: Option<String>,
@@ -681,6 +724,10 @@ impl EngineCoordinator {
             instance_id: self.instance_id.clone(),
             revision: self.revision.load(Ordering::SeqCst),
             user_data_dir: self.user_data_dir.clone(),
+            language: config_language
+                .as_deref()
+                .and_then(normalize_locale)
+                .map(|l| l.as_str().to_string()),
             active_backend,
             current_model,
             current_model_name,
@@ -2235,6 +2282,75 @@ mod tests {
         assert_eq!(snapshot.resolve(Some(Locale::JaJp)), Some("MiniCPM5 JA スナップショット".to_string()));
         // 未提供 model_ko-KR.json 时按 D3 预计算已回退 en-US
         assert_eq!(snapshot.resolve(Some(Locale::KoKr)), Some("MiniCPM5 EN Snapshot".to_string()));
+    }
+
+    #[test]
+    fn resolve_startup_language_handles_cli_env_and_priority() {
+        // CLI --lang=<locale> 优先于环境变量
+        let args = vec![
+            "firefly-ai-engine.exe".to_string(),
+            "--silent".to_string(),
+            "--lang=en-US".to_string(),
+        ];
+        assert_eq!(
+            resolve_startup_language_with(Some("ja-JP".to_string()), &args),
+            Some(Locale::EnUs)
+        );
+
+        // CLI 分离形式 --lang <locale>（兼容下划线与大小写）
+        let args_split = vec![
+            "firefly-ai-engine.exe".to_string(),
+            "--lang".to_string(),
+            "ja_jp".to_string(),
+        ];
+        assert_eq!(
+            resolve_startup_language_with(None, &args_split),
+            Some(Locale::JaJp)
+        );
+
+        // 无 CLI 参数时回退 FIREFLY_LANGUAGE 环境变量
+        let args_empty = vec!["firefly-ai-engine.exe".to_string(), "--silent".to_string()];
+        assert_eq!(
+            resolve_startup_language_with(Some("fr-FR".to_string()), &args_empty),
+            Some(Locale::FrFr)
+        );
+
+        // 非法 CLI 值不污染结果，继续回退合法环境变量
+        let args_invalid = vec!["firefly-ai-engine.exe".to_string(), "--lang=xx-INVALID".to_string()];
+        assert_eq!(
+            resolve_startup_language_with(Some("de-DE".to_string()), &args_invalid),
+            Some(Locale::DeDe)
+        );
+
+        // 全部缺失或非法时返回 None
+        assert_eq!(resolve_startup_language_with(None, &args_empty), None);
+        assert_eq!(
+            resolve_startup_language_with(Some("invalid".to_string()), &args_invalid),
+            None
+        );
+
+        // 多次传入 --lang 遵循 CLI 标准 last-wins
+        let args_multi = vec![
+            "firefly-ai-engine.exe".to_string(),
+            "--lang=en-US".to_string(),
+            "--lang".to_string(),
+            "zh-CN".to_string(),
+        ];
+        assert_eq!(
+            resolve_startup_language_with(None, &args_multi),
+            Some(Locale::ZhCn)
+        );
+
+        // 孤立 --lang 后紧跟 --lang=en-US 不吞掉后续 flag
+        let args_dangling = vec![
+            "firefly-ai-engine.exe".to_string(),
+            "--lang".to_string(),
+            "--lang=en-US".to_string(),
+        ];
+        assert_eq!(
+            resolve_startup_language_with(None, &args_dangling),
+            Some(Locale::EnUs)
+        );
     }
 }
 

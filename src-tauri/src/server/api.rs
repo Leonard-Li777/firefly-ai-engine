@@ -1067,6 +1067,19 @@ async fn set_engine_language(
     }
     state.coordinator.notify_status_changed().await;
 
+    // 通知已挂载的 Tauri 前端窗口实时切换界面语言（Desktop 侧切换语言同步到已运行引擎时生效）
+    if let Some(app_handle) = state.app_handle.as_ref() {
+        use tauri::{Emitter, Manager};
+        if let Some(window) = app_handle.get_webview_window("main") {
+            if let Err(e) = window.emit(
+                "engine:language-changed",
+                json!({ "language": normalized }),
+            ) {
+                tracing::warn!("推送 engine:language-changed 事件失败: {}", e);
+            }
+        }
+    }
+
     (
         StatusCode::OK,
         Json(json!({ "ok": true, "language": normalized })),
@@ -5639,6 +5652,7 @@ mod tests {
             instance_id: "test-instance-uuid".to_string(),
             revision: 3,
             user_data_dir: "C:\\Users\\test\\firefly-ai-folder".to_string(),
+            language: None,
             active_backend: "cuda".to_string(),
             current_model: None,
             current_model_name: None,

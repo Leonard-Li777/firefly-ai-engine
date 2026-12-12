@@ -478,10 +478,30 @@ pub fn run() {
             // 注意：不能用 unwrap_or_default()，EngineConfig::default() 的 data_dir 是空 PathBuf，
             // 会导致后续 save_to_disk() 将配置写入相对路径 ./config.json 而非 AppData 目录
             let config_store = ConfigStore::new(data_dir.clone());
-            let loaded_config = config_store.load().unwrap_or_else(|e| {
+            let mut loaded_config = config_store.load().unwrap_or_else(|e| {
                 warn!("加载配置文件失败，使用默认配置: {}", e);
                 config_store.default_config_pub()
             });
+
+            // 宿主启动透传语言参数（CLI --lang / env FIREFLY_LANGUAGE）：
+            // 若 Desktop 显式传入合法语言，启动即覆盖 config.language 并尽力落盘，
+            // 确保引擎前端挂载与后端状态快照均以 Desktop 当前语言启动，而非回落默认语言。
+            if let Some(startup_locale) = engine::resolve_startup_language() {
+                let startup_lang = startup_locale.as_str().to_string();
+                let current_norm = loaded_config
+                    .language
+                    .as_deref()
+                    .and_then(engine::normalize_locale)
+                    .map(|l| l.as_str());
+                if current_norm != Some(startup_lang.as_str()) {
+                    loaded_config.language = Some(startup_lang.clone());
+                    if let Err(e) = loaded_config.save_to_disk() {
+                        warn!("持久化启动语言配置 ({}) 失败: {}", startup_lang, e);
+                    }
+                }
+                info!("应用启动语言参数: {}", startup_lang);
+            }
+
             let base_port = loaded_config.base_port;
             let models_dir = loaded_config.models_dir.clone();
 

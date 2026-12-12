@@ -1,5 +1,7 @@
-import { getEngineApiClient } from '../api/provider'
-import type { SupportedLanguage } from './language'
+import { getEngineApiClient, isTauriEnvironment } from '../api/provider'
+import { normalizeSupportedLanguage, type SupportedLanguage } from './language'
+
+export const ENGINE_LANGUAGE_CHANGED_EVENT = 'engine:language-changed'
 
 const LANGUAGE_SYNC_DEBOUNCE_MS = 300
 
@@ -56,5 +58,46 @@ export function syncEngineLanguage(
     dispatch()
   } else {
     debounceTimer = setTimeout(dispatch, LANGUAGE_SYNC_DEBOUNCE_MS)
+  }
+}
+
+/**
+ * 监听后端 Tauri `engine:language-changed` 事件（由 Desktop 侧调用 POST /api/engine/language 触发），
+ * 通知前端实时切换界面语言。非 Tauri 环境下为空操作。
+ */
+export function bindEngineLanguageBridge(
+  onLanguageChanged: (lang: SupportedLanguage) => void
+): () => void {
+  if (!isTauriEnvironment()) return () => {}
+
+  let disposed = false
+  let unlisten: (() => void) | null = null
+
+  void (async () => {
+    try {
+      const { listen } = await import('@tauri-apps/api/event')
+      const off = await listen<{ language?: unknown }>(ENGINE_LANGUAGE_CHANGED_EVENT, event => {
+        if (disposed) return
+        const nextLang = normalizeSupportedLanguage(
+          typeof event.payload?.language === 'string' ? event.payload.language : null
+        )
+        if (nextLang) {
+          onLanguageChanged(nextLang)
+        }
+      })
+      if (disposed) {
+        off()
+        return
+      }
+      unlisten = off
+    } catch (err) {
+      console.warn('[language-sync] 绑定 Tauri 语言同步事件失败:', err)
+    }
+  })()
+
+  return () => {
+    disposed = true
+    unlisten?.()
+    unlisten = null
   }
 }

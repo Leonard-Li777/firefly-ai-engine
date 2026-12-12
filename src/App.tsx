@@ -39,12 +39,17 @@ import {
 import { useEngineStore } from './stores/engine-store'
 import { useModelDownloadStore } from './stores/model-download-store'
 import { i18nScope, t } from './languages'
-import { syncEngineLanguage } from './lib/language-sync'
+import { normalizeSupportedLanguage } from './lib/language'
+import { bindEngineLanguageBridge, syncEngineLanguage } from './lib/language-sync'
 import { getEngineApiClient, isMockMode } from './api/provider'
 
 export const App: React.FC = () => {
+  // 追踪当前界面语言以驱动根组件（含 RTL/LTR 方向）在后端/宿主切换语言时立即重渲染
+  const [activeLang, setActiveLang] = useState<string>(i18nScope.activeLanguage)
+  // 单调递增语言切换序号：防止启动期与实时推送并发切换时旧 Promise 乱序覆盖新语种
+  const langSyncSeqRef = useRef(0)
   // 阿拉伯语为 RTL 书写方向，其余语言均为 LTR
-  const dir: 'ltr' | 'rtl' = i18nScope.activeLanguage === 'ar-EG' ? 'rtl' : 'ltr'
+  const dir: 'ltr' | 'rtl' = activeLang === 'ar-EG' ? 'rtl' : 'ltr'
   const activeDownloadsCount = useModelDownloadStore(s => s.activeDownloadsCount)
   // 细粒度订阅：App 是整棵组件树的根，若整取 store，引擎状态轮询（每 2.5s 一次）会让
   // 整个应用树无条件重渲染一次，正在进行的交互（如参数抽屉里的勾选、滑块拖拽）会排队等待，
@@ -126,21 +131,40 @@ export const App: React.FC = () => {
       document.documentElement.classList.remove('dark')
     }
 
+    let mounted = true
     // 初始化加载
     const initApp = async () => {
       // Tauri 环境下先绑定真实动态端口（浏览器/mock 模式无端口概念，getEngineStatus 内部会自动跳过）
       await getEngineApiClient().ensureReady?.()
 
-      // 初始化时静默同步前端当前语言到后端引擎（失败仅记日志，不阻塞启动流程）
-      syncEngineLanguage(i18nScope.activeLanguage, {
-        immediate: true,
-        onSynced: () => {
-          void fetchEngineStatus()
+      // 先拉取后端权威状态：若 Desktop 启动时已通过 --lang / FIREFLY_LANGUAGE 传入语言（或后端已持久化），
+      // 前端必须先采纳后端语言，绝不能用前端默认语言（zh-CN）反向覆盖后端配置；
+      // 仅当后端状态成功返回且未配置任何语言（如独立首次启动）时，才将前端当前语言同步给后端。
+      await fetchEngineStatus()
+      const statusSnapshot = useEngineStore.getState().engineStatus
+      const backendLang = normalizeSupportedLanguage(statusSnapshot?.language)
+      if (backendLang) {
+        const reqSeq = ++langSyncSeqRef.current
+        if (backendLang !== i18nScope.activeLanguage) {
+          try {
+            await i18nScope.change(backendLang)
+          } catch (err) {
+            console.warn('[App] 启动期采纳后端语言失败:', err)
+          }
         }
-      })
+        if (mounted && reqSeq === langSyncSeqRef.current) {
+          setActiveLang(i18nScope.activeLanguage)
+        }
+      } else if (statusSnapshot) {
+        syncEngineLanguage(i18nScope.activeLanguage, {
+          immediate: true,
+          onSynced: () => {
+            void fetchEngineStatus()
+          }
+        })
+      }
 
       await Promise.allSettled([
-        fetchEngineStatus(),
         fetchEngineList(),
         fetchModels(),
         runRegionDetection(),
@@ -151,7 +175,10 @@ export const App: React.FC = () => {
       await useEngineStore.getState().ensureBestEngineOnStartup()
     }
 
-    initApp()
+    void initApp()
+    return () => {
+      mounted = false
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -208,6 +235,40 @@ export const App: React.FC = () => {
       disposeBridge()
     }
   }, [])
+
+  // 监听后端推送的语言变更事件与本地 i18nScope 切换，确保 RTL/LTR 方向与界面文案实时同步
+  useEffect(() => {
+    let mounted = true
+    const offBridge = bindEngineLanguageBridge(nextLang => {
+      const reqSeq = ++langSyncSeqRef.current
+      if (nextLang === i18nScope.activeLanguage) {
+        if (mounted) setActiveLang(nextLang)
+        return
+      }
+      void (async () => {
+        try {
+          await i18nScope.change(nextLang)
+          if (!mounted || reqSeq !== langSyncSeqRef.current) return
+          setActiveLang(i18nScope.activeLanguage)
+          void fetchModels()
+          void fetchEngineStatus(true)
+        } catch (err) {
+          console.warn('[App] 响应宿主语言切换事件失败:', err)
+        }
+      })()
+    })
+    const handleScopeChange = (changedLang: string) => {
+      if (mounted && typeof changedLang === 'string') {
+        setActiveLang(changedLang)
+      }
+    }
+    i18nScope.on('change', handleScopeChange)
+    return () => {
+      mounted = false
+      offBridge()
+      i18nScope.off('change', handleScopeChange)
+    }
+  }, [fetchModels, fetchEngineStatus])
 
   const handleThemeChange = (checked: boolean) => {
     setIsDarkMode(checked)

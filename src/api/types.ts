@@ -108,6 +108,7 @@ export type ModelCustomParams = RuntimeParams
  */
 export interface EngineStatusResponse {
   status: EngineRunStatus
+  language?: string | null
   active_backend: EngineBackend
   current_model: string | null
   current_model_name?: string | null
