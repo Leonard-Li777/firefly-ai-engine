@@ -186,8 +186,8 @@ describe('mergeScannedWithRecommended 推荐底表合并', () => {
   it('如果当前模型 isMultiModal: false，即使同目录探测到投影模型，resolveModelPaths 也不返回 mmprojFile 且 isMultiModal 保持 false', () => {
     unifiedModelManager.setModelBaseDir('D:/AI_Models')
 
-    // unsloth/Qwen3.5-0.8B-GGUF:UD-Q4_K_XL 在配置中明确为 isMultiModal: false
-    const paths = unifiedModelManager.resolveModelPaths('unsloth/Qwen3.5-0.8B-GGUF:UD-Q4_K_XL')
+    // MNN/MNN-Pocket-0.3B-GGUF:Q4_1 在 model_zh-CN.json 中明确为 isMultiModal: false
+    const paths = unifiedModelManager.resolveModelPaths('MNN/MNN-Pocket-0.3B-GGUF:Q4_1')
     expect(paths.isMultiModal).toBe(false)
     expect(paths.mmprojFile).toBeUndefined()
   })

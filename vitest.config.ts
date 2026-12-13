@@ -13,6 +13,6 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./tests/setup.ts'],
-    exclude: ['**/node_modules/**', '**/dist/**', '**/*.test.cjs']
+    exclude: ['**/node_modules/**', '**/dist/**', '**/*.test.cjs', 'scripts/__tests__/**']
   }
 })

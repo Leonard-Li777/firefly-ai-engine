@@ -223,6 +223,14 @@ describe('Tier 2 管理视窗核心组件交互测试', () => {
 
   it('ModelListPanel 能正确渲染模型卡片的相对路径（不显示 base 路径）且仅已下载未超标模型展示【参数配置】按钮', async () => {
     await useEngineStore.getState().fetchModels()
+    const downloadedMs = useEngineStore
+      .getState()
+      .models.find(m => m.source === 'modelscope' && m.isDownloaded && !m.isEmbedding)
+    if (downloadedMs) {
+      useEngineStore.setState({
+        activeLanguageModelKey: `${downloadedMs.id}@${downloadedMs.source}`
+      })
+    }
     render(<ModelListPanel />)
 
     // 1. 已就绪模型展示相对路径
