@@ -1787,11 +1787,9 @@ async fn delete_engine(
     };
 
     let target_dir = target.binary_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| {
-        let base_engine_dir = if let Some(app_data) = dirs::data_dir() {
-            app_data.join("com.firefly.ai-engine").join("engines")
-        } else {
-            PathBuf::from("engines")
-        };
+        let base_engine_dir = crate::resource_scope::user_data_root()
+            .map(|root| root.join("engines"))
+            .unwrap_or_else(|| PathBuf::from("engines"));
         base_engine_dir.join(&target.dir_name)
     });
 
@@ -1804,9 +1802,12 @@ async fn delete_engine(
         );
     }
 
-    // 安全检查：目录名必须以 llama- 开头
+    // 安全检查：目录名必须以 llama- 开头，且必须归属于当前隔离环境的 <user_data_root>/engines
+    // （杜绝开发态误删生产目录或宿主安装目录内的随包引擎）
     let dir_name = target_dir.file_name().unwrap_or_default().to_string_lossy();
-    if !dir_name.to_lowercase().starts_with("llama-") {
+    if !dir_name.to_lowercase().starts_with("llama-")
+        || !crate::resource_scope::is_under_user_data_engines(&target_dir)
+    {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({ "success": false, "error": "[I18N:ENGINE_DELETE_NON_LLAMA_FORBIDDEN]" })),
@@ -3279,12 +3280,10 @@ async fn run_engine_download(
 
     let candidates = resolve_download_candidates(&backend, &active_versions);
 
-    // 目标本地路径定位：%APPDATA%/com.firefly.ai-engine/engines/llama-{version}-bin-...
-    let base_engine_dir = if let Some(app_data) = dirs::data_dir() {
-        app_data.join("com.firefly.ai-engine").join("engines")
-    } else {
-        PathBuf::from("engines")
-    };
+    // 目标本地路径定位：<引擎数据目录>/engines/llama-{version}-bin-...
+    let base_engine_dir = crate::resource_scope::user_data_root()
+        .map(|root| root.join("engines"))
+        .unwrap_or_else(|| PathBuf::from("engines"));
 
     debug!("[引擎下载] 启动引擎下载工作流: 任务ID={} 候选数量={}", task_id, candidates.len());
 

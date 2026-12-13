@@ -492,12 +492,23 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
             let app_handle = app.handle().clone();
-            let data_dir = app_handle
-                .path()
-                .app_data_dir()
-                .expect("无法获取 AppData 目录");
+            let data_dir = crate::resource_scope::user_data_root().unwrap_or_else(|| {
+                app_handle
+                    .path()
+                    .app_data_dir()
+                    .expect("无法获取 AppData 目录")
+            });
+            if let Err(e) = std::fs::create_dir_all(&data_dir) {
+                warn!("创建引擎数据目录 {:?} 失败: {}", data_dir, e);
+            }
 
-            info!("Firefly AI Engine 数据目录: {:?}", data_dir);
+            info!(
+                "Firefly AI Engine 数据目录: {:?} (APP_ENV={:?}, FIREFLY_ENGINE_DEV={:?}, WORKTREE_NAME={:?})",
+                data_dir,
+                std::env::var(crate::resource_scope::ENV_APP_ENV).ok(),
+                std::env::var(crate::resource_scope::ENV_ENGINE_DEV).ok(),
+                std::env::var(crate::resource_scope::ENV_WORKTREE_NAME).ok()
+            );
 
             // 应用级日志落盘（tracing + panic），崩溃后可追溯
             let log_dir = data_dir.join("logs");

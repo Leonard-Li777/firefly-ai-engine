@@ -4,20 +4,26 @@
  * 清除萤核 AI 引擎 (Firefly AI Engine) 的本地用户数据目录
  * 用于测试全新安装/初始化场景或清理残留配置与运行态缓存
  *
- * 目标路径（与 apps/firefly-ai-engine/src-tauri/tauri.conf.json 的 identifier
- * 及 src-tauri/src/resource_scope.rs 的 APP_DATA_DIR_NAME = "com.firefly.ai-engine" 保持一致）：
+ * 目标路径（与 src-tauri/src/resource_scope.rs 的环境隔离策略保持一致）：
+ *   生产环境（--prod / --env=production）：com.firefly.ai-engine
+ *   开发环境（默认 / --dev / --env=development）：com.firefly.ai-engine_development
+ *   灰度环境（--env=canary）：com.firefly.ai-engine_canary
+ *   Worktree 隔离（--worktree=<name> 或 WORKTREE_NAME，非 main/master）：追加 _<worktree>
+ *   显式覆盖：环境变量 FIREFLY_ENGINE_DATA_DIR
+ *
  *   Windows:
- *     - 主数据目录: %APPDATA%\com.firefly.ai-engine   (config.json / engines / models / logs / run)
- *     - WebView缓存: %LOCALAPPDATA%\com.firefly.ai-engine (EBWebView)
+ *     - 主数据目录: %APPDATA%\<目录名>   (config.json / engines / models / logs / run)
+ *     - WebView缓存: %LOCALAPPDATA%\<目录名> (EBWebView)
  *   macOS:
- *     - 主数据目录: ~/Library/Application Support/com.firefly.ai-engine
- *     - 缓存目录:   ~/Library/Caches/com.firefly.ai-engine
+ *     - 主数据目录: ~/Library/Application Support/<目录名>
+ *     - 缓存目录:   ~/Library/Caches/<目录名>
  *   Linux:
- *     - 主数据目录: ${XDG_DATA_HOME:-~/.local/share}/com.firefly.ai-engine
- *     - 缓存目录:   ${XDG_CACHE_HOME:-~/.cache}/com.firefly.ai-engine
+ *     - 主数据目录: ${XDG_DATA_HOME:-~/.local/share}/<目录名>
+ *     - 缓存目录:   ${XDG_CACHE_HOME:-~/.cache}/<目录名>
  *
  * 使用方法:
- *   node scripts/clear-user-data.cjs                # 全量清理用户数据与 WebView 缓存
+ *   node scripts/clear-user-data.cjs                # 默认清理开发环境数据（保护生产数据）
+ *   node scripts/clear-user-data.cjs --prod         # 清理生产环境数据
  *   node scripts/clear-user-data.cjs --keep-models  # 清理配置/引擎/日志/缓存，保留 models 目录
  *   node scripts/clear-user-data.cjs --force        # 自动结束占用该目录的引擎进程后再删除
  *   node scripts/clear-user-data.cjs --dry-run      # 仅预览目标路径与占用进程，不执行删除
@@ -28,11 +34,48 @@ const path = require('path')
 const { spawnSync } = require('child_process')
 
 const APP_IDENTIFIER = 'com.firefly.ai-engine'
+const MAX_WORKTREE_SEGMENT_LEN = 48
+
+function sanitizeWorktreeSegment(raw) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  if (lower === 'main' || lower === 'master') return null
+  let cleaned = lower
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+  if (cleaned.length > MAX_WORKTREE_SEGMENT_LEN) {
+    cleaned = cleaned.slice(0, MAX_WORKTREE_SEGMENT_LEN).replace(/^[-_]+|[-_]+$/g, '')
+  }
+  if (!cleaned || cleaned === 'main' || cleaned === 'master') return null
+  return cleaned
+}
+
+function normalizeEnvName(appEnv) {
+  const rawEnv = String(appEnv || 'development').trim().toLowerCase()
+  if (rawEnv.includes('prod')) return 'production'
+  if (rawEnv.includes('can') || rawEnv.includes('gray')) return 'canary'
+  if (rawEnv.includes('dev')) return 'development'
+  return sanitizeWorktreeSegment(rawEnv) || 'development'
+}
+
+function resolveDirName(appEnv, worktreeName) {
+  const normalizedEnv = normalizeEnvName(appEnv)
+  const wt = sanitizeWorktreeSegment(worktreeName)
+  if (normalizedEnv === 'production') {
+    return wt ? `${APP_IDENTIFIER}_${wt}` : APP_IDENTIFIER
+  }
+  return wt ? `${APP_IDENTIFIER}_${normalizedEnv}_${wt}` : `${APP_IDENTIFIER}_${normalizedEnv}`
+}
 
 function parseArgs() {
   let force = false
   let keepModels = false
   let dryRun = false
+  let explicitProd = false
+  let appEnv = 'development'
+  let worktreeName = process.env.WORKTREE_NAME || ''
   for (const arg of process.argv.slice(2)) {
     if (arg === '--force' || arg === '-f') {
       force = true
@@ -40,13 +83,52 @@ function parseArgs() {
       keepModels = true
     } else if (arg === '--dry-run') {
       dryRun = true
+    } else if (arg === '--prod' || arg === '--production') {
+      appEnv = 'production'
+      explicitProd = true
+    } else if (arg === '--dev' || arg === '--development') {
+      appEnv = 'development'
+    } else if (arg.startsWith('--env=')) {
+      appEnv = arg.slice('--env='.length)
+    } else if (arg.startsWith('--worktree=')) {
+      worktreeName = arg.slice('--worktree='.length)
     }
   }
-  return { force, keepModels, dryRun }
+  const normalizedEnv = normalizeEnvName(appEnv)
+  if (normalizedEnv === 'production' && !explicitProd) {
+    console.error('安全保护：清理生产环境数据必须显式传入 --prod 参数，防止误删生产数据。')
+    process.exit(1)
+  }
+  return { force, keepModels, dryRun, explicitProd, appEnv: normalizedEnv, worktreeName }
+}
+
+/** 校验显式 FIREFLY_ENGINE_DATA_DIR 安全性：必须绝对路径且禁止指向根目录/用户主目录/AppData 根目录 */
+function assertSafeExplicitDataDir(rawDir, dataBase, explicitProd) {
+  if (!path.isAbsolute(rawDir)) {
+    console.error(`安全保护：FIREFLY_ENGINE_DATA_DIR 必须为绝对路径，当前为: ${rawDir}`)
+    process.exit(1)
+  }
+  const resolved = path.resolve(rawDir)
+  const parsedRoot = path.parse(resolved).root
+  const homeDir = process.env.HOME || process.env.USERPROFILE || ''
+  const forbidden = [parsedRoot, homeDir, dataBase].filter(Boolean).map(p => path.resolve(p).toLowerCase())
+  if (forbidden.includes(resolved.toLowerCase())) {
+    console.error(`安全保护：拒绝清理高危根目录: ${resolved}`)
+    process.exit(1)
+  }
+  if (dataBase) {
+    const prodDir = path.resolve(path.join(dataBase, APP_IDENTIFIER)).toLowerCase()
+    if (resolved.toLowerCase() === prodDir && !explicitProd) {
+      console.error('安全保护：FIREFLY_ENGINE_DATA_DIR 指向生产数据目录，必须显式传入 --prod 才允许清理。')
+      process.exit(1)
+    }
+  }
+  return resolved
 }
 
 /** 推导引擎用户数据目录与本地缓存目录 */
-function getEngineDataPaths() {
+function getEngineDataPaths(appEnv, worktreeName, explicitProd) {
+  const dirName = resolveDirName(appEnv, worktreeName)
   const platform = process.platform
   let dataBase
   let cacheBase
@@ -68,14 +150,20 @@ function getEngineDataPaths() {
     cacheBase = process.env.XDG_CACHE_HOME || path.join(home, '.cache')
   }
 
+  const explicitDataDir = (process.env.FIREFLY_ENGINE_DATA_DIR || '').trim()
+  if (explicitDataDir) {
+    const safeDir = assertSafeExplicitDataDir(explicitDataDir, dataBase, explicitProd)
+    return { dirName, dataDir: safeDir, cacheDir: null }
+  }
+
   if (!dataBase) {
     console.error('无法确定萤核 AI 引擎用户数据目录路径')
     process.exit(1)
   }
 
-  const dataDir = path.join(dataBase, APP_IDENTIFIER)
-  const cacheDir = cacheBase ? path.join(cacheBase, APP_IDENTIFIER) : null
-  return { dataDir, cacheDir }
+  const dataDir = path.join(dataBase, dirName)
+  const cacheDir = cacheBase ? path.join(cacheBase, dirName) : null
+  return { dirName, dataDir, cacheDir }
 }
 
 /**
@@ -176,8 +264,8 @@ function removeDirContentsExcept(dirPath, keepNames) {
 }
 
 function main() {
-  const { force, keepModels, dryRun } = parseArgs()
-  const { dataDir, cacheDir } = getEngineDataPaths()
+  const { force, keepModels, dryRun, explicitProd, appEnv, worktreeName } = parseArgs()
+  const { dirName, dataDir, cacheDir } = getEngineDataPaths(appEnv, worktreeName, explicitProd)
 
   const candidateDirs = [dataDir]
   if (cacheDir && cacheDir !== dataDir) {
@@ -185,7 +273,7 @@ function main() {
   }
 
   console.log('┌─ 萤核 AI 引擎用户数据清理 ─────────────────')
-  console.log(`│ 应用标识: ${APP_IDENTIFIER}`)
+  console.log(`│ 目标目录名: ${dirName} (env=${appEnv})`)
   console.log(`│ 模式: ${keepModels ? '保留 models 目录' : '全量清理'}${dryRun ? ' (dry-run)' : ''}`)
   console.log(`│ 主数据目录: ${dataDir}`)
   if (cacheDir && cacheDir !== dataDir) {
