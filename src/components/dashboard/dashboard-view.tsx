@@ -24,10 +24,10 @@ import { Progress } from '../ui/progress'
 import { Label } from '../ui/label'
 import { Alert, AlertTitle, AlertDescription } from '../ui/alert'
 import { toast } from '../common/Toast'
-import { useEngineStore } from '../../stores/engine-store'
+import { useEngineStore, useEngineErrorView } from '../../stores/engine-store'
 import { useModelDownloadStore } from '../../stores/model-download-store'
 import { t } from '../../languages'
-import { formatBackendLabel } from '../../lib/backend-i18n'
+import { formatBackendLabel, formatBackendMessage } from '../../lib/backend-i18n'
 import { getModelCustomParams } from '../../lib/model-param-storage'
 import { resolveDisplayModel } from '../../lib/model-resolver'
 
@@ -39,7 +39,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
   const {
     engineStatus,
     models,
-    engineList,
     runtimeParams,
     activeModelKey,
     activeLanguageModelKey,
@@ -121,6 +120,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
   const port = engineStatus?.port || 38400
 
   const [startFailedError, setStartFailedError] = useState<string | null>(null)
+  const [preflightReason, setPreflightReason] = useState<'downloading' | 'not_installed' | null>(
+    null
+  )
 
   // 轮询服务运行状态，确保进程异常退出或就绪时能第一时间在 UI 上感知（静默轮询，不翻转全局 loading）
   useEffect(() => {
@@ -136,22 +138,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
     }
   }, [])
 
-  // 当外部检测到 status 变成 error 时，同步记录并 toast 报错
+  // 服务进入启动中或就绪态时立即清空旧启动报错与前置拦截标记，避免恢复正常停止后旧错误卡片复活
+  useEffect(() => {
+    if (isRunning || isStarting) {
+      setStartFailedError(null)
+      setPreflightReason(null)
+    }
+  }, [isRunning, isStarting])
+
+  // 当外部检测到 status 变成 error 时，同步记录原始错误串（展示出口由 useEngineErrorView 统一翻译）
   useEffect(() => {
     if (rawStatus === 'error' && (engineStatus?.last_error || storeError)) {
-      const err = engineStatus?.last_error || storeError || t('启动失败')
-      setStartFailedError(err)
+      const rawErr = engineStatus?.last_error || storeError || null
+      setStartFailedError(rawErr)
     }
-  }, [rawStatus, engineStatus?.last_error, storeError, t])
+  }, [rawStatus, engineStatus?.last_error, storeError])
 
   const handleStart = async () => {
     try {
       setActionLoading(true)
       setStartFailedError(null)
+      setPreflightReason(null)
 
       // 1-3. 统一前置守卫：校验引擎下载中 / 解压中 / 未安装态；未就绪时自动 Toast 提示并跳转「引擎与硬件」页
       const preflight = await useEngineStore.getState().checkEngineReadyForStart()
       if (!preflight.ready) {
+        setPreflightReason(preflight.reason ?? null)
         if (preflight.message) {
           setStartFailedError(preflight.message)
         }
@@ -177,17 +189,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
       if (ok) {
         toast.success(t('AI 推理服务已成功启动！'))
       } else {
-        const errMsg =
+        const rawErr =
           useEngineStore.getState().error ||
           engineStatus?.last_error ||
           t('启动失败，请检查模型文件或端口占用')
-        setStartFailedError(errMsg)
-        toast.error(`${t('启动服务失败')}: ${errMsg}`)
+        setStartFailedError(rawErr)
+        toast.error(`${t('启动服务失败')}: ${formatBackendMessage(rawErr)}`)
       }
     } catch (err: any) {
-      const errMsg = err?.message || t('启动异常')
-      setStartFailedError(errMsg)
-      toast.error(`${t('启动异常')}: ${errMsg}`)
+      const rawErr = err?.message || t('启动异常')
+      setStartFailedError(rawErr)
+      toast.error(`${t('启动异常')}: ${formatBackendMessage(rawErr)}`)
     } finally {
       setActionLoading(false)
     }
@@ -205,47 +217,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
     }
   }
 
-  // 订阅引擎下载状态与模型就绪状态
+  // 订阅引擎下载状态与模型下载状态，通过单点错误出口完成受控码分类与本地化翻译
   const engineDlState = useEngineStore(s => s.engineDownloadState)
-  const isEngineDownloading =
-    engineDlState.isDownloading ||
-    engineDlState.status === 'downloading' ||
-    engineDlState.status === 'extracting'
-  const hasInstalledEngine = (engineList || []).some(e => e.isInstalled)
-  const hasDownloadedModel = (models || []).some(m => m.isDownloaded)
   const modelTasks = useModelDownloadStore(s => s.tasks)
   const isModelDownloading = Object.values(modelTasks).some(
-    t => t.isDownloading || t.status === 'downloading' || t.status === 'pending'
+    task => task.isDownloading || task.status === 'downloading' || task.status === 'pending'
   )
 
-  const effectiveError =
-    startFailedError || engineStatus?.last_error || (rawStatus === 'error' ? storeError : null)
-
-  const isEngineDownloadingError =
-    Boolean(effectiveError) && (effectiveError!.includes('正在下载') || isEngineDownloading)
-
-  const isEngineMissingError =
-    Boolean(effectiveError) &&
-    !isEngineDownloadingError &&
-    (effectiveError!.includes('llama-server') ||
-      effectiveError!.includes('未发现任何') ||
-      effectiveError!.includes('尚未安装 AI 推理引擎') ||
-      (!hasInstalledEngine && !isEngineDownloading))
-
-  const isModelDownloadingError =
-    Boolean(effectiveError) &&
-    !isEngineDownloadingError &&
-    !isEngineMissingError &&
-    (effectiveError!.includes('模型正在下载中') || (!hasDownloadedModel && isModelDownloading))
-
-  const isModelMissingError =
-    Boolean(effectiveError) &&
-    !isEngineDownloadingError &&
-    !isEngineMissingError &&
-    !isModelDownloadingError &&
-    (effectiveError!.includes('未找到模型') ||
-      effectiveError!.includes('尚未下载 AI 模型') ||
-      !hasDownloadedModel)
+  const { displayError, category } = useEngineErrorView(startFailedError, {
+    isModelDownloading,
+    preflightReason
+  })
 
   return (
     <div className="space-y-6">
@@ -348,9 +330,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
         </div>
 
         {/* 启动失败原因详细提示卡片与直达引导 */}
-        {effectiveError && !isRunning && !isStarting && (
+        {displayError && !isRunning && !isStarting && (
           <div className="mt-4 pt-4 border-t border-border/40 animate-in fade-in duration-200">
-            {isEngineDownloadingError ? (
+            {category === 'engine_downloading' ? (
               <Alert className="bg-primary/5 border-primary/30 text-primary">
                 <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
                 <div className="ml-2 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -377,7 +359,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
                   )}
                 </div>
               </Alert>
-            ) : isEngineMissingError ? (
+            ) : category === 'engine_missing' ? (
               <Alert className="bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400">
                 <AlertCircle className="h-4 w-4 text-amber-500 shrink-0" />
                 <div className="ml-2 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -403,7 +385,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
                   )}
                 </div>
               </Alert>
-            ) : isModelDownloadingError ? (
+            ) : category === 'model_downloading' ? (
               <Alert className="bg-primary/5 border-primary/30 text-primary">
                 <Loader2 className="h-4 w-4 animate-spin text-primary shrink-0" />
                 <div className="ml-2 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -427,7 +409,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
                   )}
                 </div>
               </Alert>
-            ) : isModelMissingError ? (
+            ) : category === 'model_missing' ? (
               <Alert className="bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400">
                 <AlertCircle className="h-4 w-4 text-amber-500 shrink-0" />
                 <div className="ml-2 flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -460,7 +442,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
                       {t('服务启动失败')}
                     </AlertTitle>
                     <AlertDescription className="text-xs font-mono text-destructive/90 mt-1 break-words">
-                      {effectiveError}
+                      {displayError}
                     </AlertDescription>
                   </div>
                   {onNavigateTab && (

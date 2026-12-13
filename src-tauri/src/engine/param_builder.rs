@@ -148,8 +148,6 @@ pub struct ModelInfo {
     pub repeat_penalty: Option<f64>,
     /// 是否为嵌入模式（--embedding，用于 WeMM-Embedding 等向量模型）
     pub is_embedding: bool,
-    /// 是否为生产环境（注入 --verbose）
-    pub is_production: bool,
     /// GGUF 二进制解析元数据（优先权威依据）
     pub gguf_meta: Option<crate::engine::gguf_parser::GgufMetadata>,
     /// llama-server 二进制支持特性能力标志
@@ -847,13 +845,46 @@ impl ParamBuilder {
         (p as i32 - 2).clamp(1, 8) as u32
     }
 
-    /// 将参数转换为 llama-server 命令行参数列表（1:1 对等桌面端完整参数生成）
+    /// 解析 `FIREFLY_LLAMA_VERBOSE` 环境变量值：去空白后仅 `"1"` 或忽略大小写 `"true"` 启用
+    pub(crate) fn parse_verbose_env_value(val: &str) -> bool {
+        let trimmed = val.trim();
+        trimmed == "1" || trimmed.eq_ignore_ascii_case("true")
+    }
+
+    /// 是否通过显式诊断环境变量开启 llama-server `--verbose`
+    fn is_llama_verbose_enabled() -> bool {
+        std::env::var("FIREFLY_LLAMA_VERBOSE")
+            .ok()
+            .map(|v| Self::parse_verbose_env_value(&v))
+            .unwrap_or(false)
+    }
+
+    /// 将参数转换为 llama-server 命令行参数列表（生产默认禁用 --verbose，仅显式诊断开关启用）
     pub fn to_args(
         params: &EngineParams,
         port: u16,
         model_path: &str,
         model_alias: &str,
         model_info: Option<&ModelInfo>,
+    ) -> Vec<String> {
+        Self::to_args_with_verbose(
+            params,
+            port,
+            model_path,
+            model_alias,
+            model_info,
+            Self::is_llama_verbose_enabled(),
+        )
+    }
+
+    /// 内部可测参数构造函数：显式传入 `verbose` 开关，避免单测污染进程级环境变量
+    pub(crate) fn to_args_with_verbose(
+        params: &EngineParams,
+        port: u16,
+        model_path: &str,
+        model_alias: &str,
+        model_info: Option<&ModelInfo>,
+        verbose: bool,
     ) -> Vec<String> {
         let mut args = vec![
             "--host".to_string(),
@@ -874,7 +905,6 @@ impl ParamBuilder {
             }
         }
 
-        let is_prod = model_info.map(|i| i.is_production).unwrap_or(false);
         let flags = model_info.and_then(|i| i.server_flags.as_ref());
         let supports_alias = flags.map(|f| f.supports_alias).unwrap_or(true);
 
@@ -888,7 +918,7 @@ impl ParamBuilder {
             if supports_alias {
                 args.extend(["--alias".to_string(), model_alias.to_string()]);
             }
-            Self::push_compute_args(&mut args, params, is_prod);
+            Self::push_compute_args(&mut args, params, verbose);
             return args;
         }
 
@@ -1086,13 +1116,13 @@ impl ParamBuilder {
             }
         }
 
-        Self::push_compute_args(&mut args, params, is_prod);
+        Self::push_compute_args(&mut args, params, verbose);
 
         args
     }
 
     /// 追加「算力卸载 / 批处理」通用参数（语言模型与嵌入模型共用）
-    fn push_compute_args(args: &mut Vec<String>, params: &EngineParams, is_prod: bool) {
+    fn push_compute_args(args: &mut Vec<String>, params: &EngineParams, verbose: bool) {
         // Flash Attention
         if params.flash_attention {
             args.extend(["-fa".to_string(), "auto".to_string()]);
@@ -1100,8 +1130,8 @@ impl ParamBuilder {
             args.extend(["-fa".to_string(), "off".to_string()]);
         }
 
-        // 生产环境详细日志
-        if is_prod {
+        // 仅在显式开启诊断开关 FIREFLY_LLAMA_VERBOSE 时注入 --verbose，避免数据面 Prompt 污染 stderr 控制面
+        if verbose {
             args.extend(["--verbose".to_string()]);
         }
 
@@ -1194,7 +1224,6 @@ mod tests {
             top_k: None,
             repeat_penalty: None,
             is_embedding: false,
-            is_production: false,
             gguf_meta: None,
             server_flags: None,
             tolerant_template_path: None,
@@ -1348,10 +1377,9 @@ mod tests {
         let mut model = make_model(7.0, 4.3);
         model.enable_thinking = false;
         model.dspark_path = Some("D:\\models\\dspark.gguf".to_string());
-        model.is_production = true;
 
         let params = ParamBuilder::compute(&resources, &model, "cuda");
-        let args = ParamBuilder::to_args(&params, 38400, "D:\\models\\main.gguf", "test-model", Some(&model));
+        let args = ParamBuilder::to_args_with_verbose(&params, 38400, "D:\\models\\main.gguf", "test-model", Some(&model), false);
 
         // 验证推理抑制
         assert!(args.contains(&"--reasoning".to_string()));
@@ -1375,7 +1403,45 @@ mod tests {
         let md_idx = args.iter().position(|r| r == "--model-draft").unwrap();
         assert_eq!(args[md_idx + 1], "D:\\models\\dspark.gguf");
 
-        assert!(args.contains(&"--verbose".to_string()));
+        // 生产默认禁用 --verbose，防止 Prompt 载荷与 per-token 调试流污染 stderr 控制面
+        assert!(!args.contains(&"--verbose".to_string()));
+    }
+
+    #[test]
+    fn test_verbose_flag_requires_explicit_opt_in() {
+        let resources = make_resources_with_dgpu(12 * 1024);
+        let model = make_model(7.0, 4.3);
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+
+        let args_default = ParamBuilder::to_args_with_verbose(
+            &params,
+            38400,
+            "D:\\models\\main.gguf",
+            "test-model",
+            Some(&model),
+            false,
+        );
+        assert!(!args_default.contains(&"--verbose".to_string()));
+
+        let args_verbose = ParamBuilder::to_args_with_verbose(
+            &params,
+            38400,
+            "D:\\models\\main.gguf",
+            "test-model",
+            Some(&model),
+            true,
+        );
+        assert!(args_verbose.contains(&"--verbose".to_string()));
+
+        // 环境变量值解析（含空白裁剪与大小写不敏感）
+        assert!(ParamBuilder::parse_verbose_env_value("1"));
+        assert!(ParamBuilder::parse_verbose_env_value(" 1 "));
+        assert!(ParamBuilder::parse_verbose_env_value("true"));
+        assert!(ParamBuilder::parse_verbose_env_value(" TRUE "));
+        assert!(!ParamBuilder::parse_verbose_env_value(""));
+        assert!(!ParamBuilder::parse_verbose_env_value("0"));
+        assert!(!ParamBuilder::parse_verbose_env_value("false"));
+        assert!(!ParamBuilder::parse_verbose_env_value("yes"));
     }
 
     #[test]

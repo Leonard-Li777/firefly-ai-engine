@@ -11,7 +11,7 @@ import {
   Activity,
   Brain
 } from 'lucide-react'
-import { useEngineStore } from '../../stores/engine-store'
+import { useEngineStore, useEngineErrorView } from '../../stores/engine-store'
 import { t } from '../../languages'
 import { formatBackendLabel } from '../../lib/backend-i18n'
 import { resolveDisplayModel } from '../../lib/model-resolver'
@@ -31,8 +31,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
     models,
     activeModelKey,
     activeLanguageModelKey,
-    activeEmbeddingModelKey,
-    error: storeError
+    activeEmbeddingModelKey
   } = useEngineStore()
 
   // 思考模式状态维护，监听本地自定义事件与 storage 事件
@@ -111,7 +110,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
   const activeBackend = formatBackendLabel(engineStatus?.active_backend).toUpperCase()
   const port = engineStatus?.port || 38400
   const hw = engineStatus?.hardware
-  const lastError = engineStatus?.last_error || storeError
+  const { displayError: lastError } = useEngineErrorView()
 
   // 1:1 映射 Desktop 状态与呈现
   // 状态语义：已停止=服务未运行；启动中...=进程拉起中；处理中=模型加载/下载等工作态；已就绪=闲置可服务

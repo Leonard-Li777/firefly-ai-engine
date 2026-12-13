@@ -222,6 +222,13 @@ function parseCodedString(raw: string): { code: string; params: Record<string, s
 }
 
 /**
+ * 提取 `[I18N:CODE|...]` 中的受控错误码；非编码串或空值返回 null
+ */
+export function parseBackendI18nCode(raw?: string | null): string | null {
+  return raw ? (parseCodedString(raw)?.code ?? null) : null
+}
+
+/**
  * 将后端受控消息码（含参数）或 `[I18N:CODE|...]` 字符串翻译为当前语言文案
  */
 export function formatBackendMessage(

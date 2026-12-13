@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::{Mutex, Notify, broadcast};
 use tracing::{debug, info, warn};
 
 use crate::hardware::{DowngradeReason, DriverComplianceService};
@@ -46,6 +46,80 @@ pub enum ProcessEvent {
 /// 内存环形日志缓冲上限（行）。与落盘文件互不影响：文件保留更长历史。
 const LOG_BUFFER_CAPACITY: usize = 2000;
 
+/// Windows NTSTATUS / Unix 信号退出码常量（跨平台权威归因）
+const WIN_STATUS_ILLEGAL_INSTRUCTION: i32 = 0xC000_001D_u32 as i32;
+const WIN_STATUS_DLL_NOT_FOUND: i32 = 0xC000_0135_u32 as i32;
+const WIN_STATUS_ENTRYPOINT_NOT_FOUND: i32 = 0xC000_0139_u32 as i32;
+const UNIX_SIGILL_SIGNAL: i32 = 4;
+const LINUX_SIGILL_EXIT_CODE: i32 = 132;
+
+/// `try_wait` 在退出码无特定归因时等待同代 `stderr` 管道排空的上限
+const STDERR_DRAIN_WAIT_TIMEOUT: Duration = Duration::from_millis(80);
+
+/// 跨平台 OS 退出码/信号权威归因
+pub(crate) fn classify_exit_status(
+    code: Option<i32>,
+    signal: Option<i32>,
+) -> Option<(DowngradeReason, &'static str)> {
+    if signal == Some(UNIX_SIGILL_SIGNAL)
+        || matches!(
+            code,
+            Some(WIN_STATUS_ILLEGAL_INSTRUCTION) | Some(LINUX_SIGILL_EXIT_CODE)
+        )
+    {
+        return Some((
+            DowngradeReason::CpuInstructionUnsupported,
+            "[I18N:GUARD_ILLEGAL_INSTRUCTION]",
+        ));
+    }
+    if matches!(
+        code,
+        Some(WIN_STATUS_DLL_NOT_FOUND) | Some(WIN_STATUS_ENTRYPOINT_NOT_FOUND)
+    ) {
+        return Some((DowngradeReason::DllMissing, "[I18N:GUARD_MISSING_DLL]"));
+    }
+    None
+}
+
+/// 根据进程生命周期状态决定 `DriverComplianceService::classify_error` 命中后的处置动作
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StderrClassifiedAction {
+    /// 启动期命中：立即置 Failed + mark_non_compliant + FatalError
+    FailStartup,
+    /// 运行期命中（非 DllMissing）：不改状态，写入同代诊断槽，仅在进程真实退出时回填
+    RecordRunningDiagnostic,
+    /// 忽略（Running 态的 DllMissing，或 Stopped/Failed 态）
+    Ignore,
+}
+
+pub(crate) fn decide_stderr_classified_action(
+    reason: &DowngradeReason,
+    current_status: ProcessStatus,
+) -> StderrClassifiedAction {
+    match current_status {
+        ProcessStatus::Starting => StderrClassifiedAction::FailStartup,
+        ProcessStatus::Running => {
+            if matches!(reason, DowngradeReason::DllMissing) {
+                StderrClassifiedAction::Ignore
+            } else {
+                StderrClassifiedAction::RecordRunningDiagnostic
+            }
+        }
+        ProcessStatus::Stopped | ProcessStatus::Failed => StderrClassifiedAction::Ignore,
+    }
+}
+
+/// 同代运行期诊断槽提取辅助函数（仅当 `diag_gen == my_gen` 时生效）
+pub(crate) fn take_matching_diagnostic(
+    slot: &mut Option<(u64, DowngradeReason, String)>,
+    my_gen: u64,
+) -> Option<(DowngradeReason, String)> {
+    match slot.take() {
+        Some((diag_gen, reason, msg)) if diag_gen == my_gen => Some((reason, msg)),
+        _ => None,
+    }
+}
+
 /// 判定子进程退出是否属于「意外崩溃」
 ///
 /// 两个条件缺一不可：
@@ -68,6 +142,9 @@ pub struct ProcessGuard {
     status: Arc<Mutex<ProcessStatus>>,
     /// 最近一次错误信息（供 UI 详细展示失败原因）
     last_error: Arc<Mutex<Option<String>>>,
+    /// 运行期非致命 stderr 诊断槽 `(generation, reason, friendly_msg)`：
+    /// Running 态命中非 DllMissing 错误时只落此槽、不杀停存活进程；仅当同代进程真实崩溃且退出码无明确归因时回填。
+    last_stderr_diagnostic: Arc<Mutex<Option<(u64, DowngradeReason, String)>>>,
     /// 是否正在关闭
     shutting_down: Arc<AtomicBool>,
     /// 生命周期代次：每次 start / stop 递增。
@@ -133,6 +210,7 @@ impl ProcessGuard {
             child: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(ProcessStatus::Stopped)),
             last_error: Arc::new(Mutex::new(None)),
+            last_stderr_diagnostic: Arc::new(Mutex::new(None)),
             shutting_down: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
             crashed: Arc::new(AtomicBool::new(false)),
@@ -220,8 +298,12 @@ impl ProcessGuard {
 
         // 3. 开启新代次：必须在 stop 之后取，stop 自身也会推进代次
         let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        // 新一轮启动，清掉上一次的崩溃标记（崩溃自愈守护据此判断是否需要接管）
+        // 新一轮启动，清掉上一次的崩溃标记与运行期诊断槽
         self.crashed.store(false, Ordering::SeqCst);
+        {
+            let mut diag = self.last_stderr_diagnostic.lock().await;
+            *diag = None;
+        }
 
         // 更新状态
         {
@@ -334,7 +416,10 @@ impl ProcessGuard {
             });
         }
 
-        // 异步监控 stderr
+        // 本代 stderr 管道排空完成信号（供 try_wait 在退出码无特定归因时有界等待）
+        let stderr_done = Arc::new(Notify::new());
+
+        // 异步监控 stderr（带代次隔离 + 生命周期状态门控 + 单次跃迁守卫）
         if let Some(stderr) = child.stderr.take() {
             let tx = self.event_tx.clone();
             let compliance = self.compliance.clone();
@@ -343,61 +428,94 @@ impl ProcessGuard {
             let guard_arc = self.clone();
             let status = self.status.clone();
             let last_error = self.last_error.clone();
+            let generation_clone = self.generation.clone();
+            let last_stderr_diagnostic = self.last_stderr_diagnostic.clone();
+            let stderr_done_clone = stderr_done.clone();
 
             tokio::spawn(async move {
                 let reader = BufReader::new(stderr);
                 let mut lines = reader.lines();
-                let mut error_buffer = String::new();
 
                 while let Ok(Some(line)) = lines.next_line().await {
+                    // 代次隔离：旧进程残留 stderr 缓冲区绝不污染新代次进程状态
+                    if generation_clone.load(Ordering::SeqCst) != my_gen {
+                        break;
+                    }
+
                     debug!("[llama-stderr] {}", line);
                     let formatted = format!("[stderr] {}", line);
                     guard_arc.append_log(formatted.clone()).await;
                     let _ = tx.send(ProcessEvent::Log(formatted));
 
-                    error_buffer.push_str(&line);
-                    error_buffer.push('\n');
+                    if shutting_down.load(Ordering::SeqCst) {
+                        continue;
+                    }
 
-                    // 分类检测致命错误
+                    // 分类检测错误并按进程生命周期状态门控处置（单次锁内完成判定与状态跃迁，消除 TOCTOU）
                     if let Some(reason) = DriverComplianceService::classify_error(&line) {
-                        if !shutting_down.load(Ordering::SeqCst) {
-                            warn!("检测到致命错误 ({:?}): {}", reason, line);
-                            let binary_str = engine_clone.binary_path.to_string_lossy().to_string();
-                            compliance
-                                .mark_non_compliant(&binary_str, reason.clone(), None)
-                                .await;
-
-                            let friendly_msg = Self::friendly_error_message(&line);
-                            {
-                                let mut err = last_error.lock().await;
-                                *err = Some(friendly_msg.clone());
+                        let friendly_msg = Self::friendly_error_message(&line);
+                        let action = {
+                            let mut s = status.lock().await;
+                            if generation_clone.load(Ordering::SeqCst) != my_gen {
+                                StderrClassifiedAction::Ignore
+                            } else {
+                                let decision = decide_stderr_classified_action(&reason, s.clone());
+                                if decision == StderrClassifiedAction::FailStartup {
+                                    // 锁顺序严格遵循 status -> last_error，且仅允许 Starting -> Failed 单次跃迁
+                                    *s = ProcessStatus::Failed;
+                                    let mut err = last_error.lock().await;
+                                    *err = Some(friendly_msg.clone());
+                                }
+                                decision
                             }
-                            {
-                                let mut s = status.lock().await;
-                                *s = ProcessStatus::Failed;
-                            }
+                        };
 
-                            let proc_err = ProcessError {
-                                kind: reason,
-                                message: friendly_msg,
-                                raw: line.clone(),
-                            };
-                            let _ = tx.send(ProcessEvent::FatalError(proc_err));
+                        match action {
+                            StderrClassifiedAction::FailStartup => {
+                                warn!("启动期检测到致命错误 ({:?}): {}", reason, line);
+                                let binary_str =
+                                    engine_clone.binary_path.to_string_lossy().to_string();
+                                compliance
+                                    .mark_non_compliant(&binary_str, reason.clone(), None)
+                                    .await;
+                                let proc_err = ProcessError {
+                                    kind: reason,
+                                    message: friendly_msg,
+                                    raw: line.clone(),
+                                };
+                                let _ = tx.send(ProcessEvent::FatalError(proc_err));
+                            }
+                            StderrClassifiedAction::RecordRunningDiagnostic => {
+                                warn!(
+                                    "运行期检测到非致命 stderr 诊断 ({:?}，进程仍存活，暂不修改 Running 状态): {}",
+                                    reason, line
+                                );
+                                let mut diag = last_stderr_diagnostic.lock().await;
+                                if generation_clone.load(Ordering::SeqCst) == my_gen {
+                                    *diag = Some((my_gen, reason, friendly_msg));
+                                }
+                            }
+                            StderrClassifiedAction::Ignore => {}
                         }
-                    } else if !shutting_down.load(Ordering::SeqCst) {
-                        let current_status = status.lock().await.clone();
-                        match classify_stderr_non_fatal_error(&line, current_status) {
+                    } else {
+                        let action = {
+                            let mut s = status.lock().await;
+                            if generation_clone.load(Ordering::SeqCst) != my_gen {
+                                StderrErrorAction::Ignore
+                            } else {
+                                let decision = classify_stderr_non_fatal_error(&line, s.clone());
+                                if decision == StderrErrorAction::StartupFailure {
+                                    *s = ProcessStatus::Failed;
+                                    let mut err = last_error.lock().await;
+                                    *err = Some(Self::friendly_error_message(&line));
+                                }
+                                decision
+                            }
+                        };
+
+                        match action {
                             StderrErrorAction::StartupFailure => {
                                 warn!("检测到进程启动错误: {}", line);
-                                let friendly_msg = Self::friendly_error_message(&line);
-                                {
-                                    let mut err = last_error.lock().await;
-                                    *err = Some(friendly_msg);
-                                }
-                                {
-                                    let mut s = status.lock().await;
-                                    *s = ProcessStatus::Failed;
-                                }
                             }
                             StderrErrorAction::RuntimeRequestError => {
                                 warn!(
@@ -409,7 +527,12 @@ impl ProcessGuard {
                         }
                     }
                 }
+
+                // 通知 try_wait 本代 stderr 已排空（单生产者存 permit，无丢失唤醒）
+                stderr_done_clone.notify_one();
             });
+        } else {
+            stderr_done.notify_one();
         }
 
         // 启动后台 wait 任务监听子进程生命周期（异常退出时将状态置为 Failed）
@@ -422,96 +545,152 @@ impl ProcessGuard {
         let guard_arc = self.clone();
         let generation_clone = self.generation.clone();
         let crashed_clone = self.crashed.clone();
+        let last_stderr_diagnostic_clone = self.last_stderr_diagnostic.clone();
+        let stderr_done_wait = stderr_done.clone();
 
         let mut guard = self.child.lock().await;
         *guard = Some(child);
 
-        // 仅在 Starting 状态保持中，后台监听退出
+        // 后台监听子进程退出
         let child_ref = self.child.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                let mut guard = child_ref.lock().await;
-                let child_opt: &mut Option<Child> = &mut *guard;
-                if let Some(ref mut c) = child_opt {
-                    match c.try_wait() {
-                        Ok(Some(exit_status)) => {
-                            // 代次已被推进 ⇒ 期间发生过新的 start / stop：
-                            // 本次退出属于正常生命周期切换（模型切换、后端切换、显式停止），
-                            // 一律不记「异常退出」、不置 Failed、不触发崩溃自愈。
-                            if is_unexpected_exit(
-                                my_gen,
-                                generation_clone.load(Ordering::SeqCst),
-                                shutting_down_clone.load(Ordering::SeqCst),
-                            ) {
+                let poll_result = {
+                    let mut guard = child_ref.lock().await;
+                    let child_opt: &mut Option<Child> = &mut *guard;
+                    if let Some(ref mut c) = child_opt {
+                        match c.try_wait() {
+                            Ok(Some(exit_status)) => {
+                                child_opt.take();
+                                Some(Ok(exit_status))
+                            }
+                            Ok(None) => None,
+                            Err(e) => {
+                                child_opt.take();
+                                Some(Err(e))
+                            }
+                        }
+                    } else {
+                        break;
+                    }
+                };
+
+                match poll_result {
+                    Some(Ok(exit_status)) => {
+                        // 代次已被推进 ⇒ 期间发生过新的 start / stop：
+                        // 本次退出属于正常生命周期切换，一律不记异常退出、不置 Failed、不触发崩溃自愈。
+                        if is_unexpected_exit(
+                            my_gen,
+                            generation_clone.load(Ordering::SeqCst),
+                            shutting_down_clone.load(Ordering::SeqCst),
+                        ) {
+                            #[cfg(unix)]
+                            let signal = {
+                                use std::os::unix::process::ExitStatusExt;
+                                exit_status.signal()
+                            };
+                            #[cfg(not(unix))]
+                            let signal: Option<i32> = None;
+
+                            let mut classified: Option<(DowngradeReason, String)> =
+                                classify_exit_status(exit_status.code(), signal)
+                                    .map(|(r, m)| (r, m.to_string()));
+
+                            // 若退出码/信号无特定归因（如普通退出码 1），在持 status 锁之前有界等待同代 stderr 排空
+                            if classified.is_none() {
+                                let _ = tokio::time::timeout(
+                                    STDERR_DRAIN_WAIT_TIMEOUT,
+                                    stderr_done_wait.notified(),
+                                )
+                                .await;
+                                let mut diag = last_stderr_diagnostic_clone.lock().await;
+                                classified = take_matching_diagnostic(&mut diag, my_gen);
+                            }
+
+                            // 单次跃迁守卫：若 status 已被同代 FailStartup 置为 Failed 或已 Stopped，
+                            // 严禁覆写精确 last_error、严禁重复 mark_non_compliant 与重复发送 FatalError
+                            let transitioned = {
+                                let mut s = status_clone.lock().await;
+                                if !is_unexpected_exit(
+                                    my_gen,
+                                    generation_clone.load(Ordering::SeqCst),
+                                    shutting_down_clone.load(Ordering::SeqCst),
+                                ) || matches!(*s, ProcessStatus::Failed | ProcessStatus::Stopped)
+                                {
+                                    false
+                                } else {
+                                    crashed_clone.store(true, Ordering::SeqCst);
+                                    *s = ProcessStatus::Failed;
+                                    let mut err = last_error_clone.lock().await;
+                                    if let Some((_, ref msg)) = classified {
+                                        *err = Some(msg.clone());
+                                    } else if err.is_none() {
+                                        *err = Some(format!(
+                                            "[I18N:GUARD_STARTUP_EXCEPTION|detail={:?}]",
+                                            exit_status
+                                        ));
+                                    }
+                                    true
+                                }
+                            };
+
+                            if transitioned {
                                 warn!("llama-server 异常退出: {:?}", exit_status);
-                                // 标记为「真崩溃」：崩溃自愈守护任务据此自动重新拉起，
-                                // 避免一次推理进程退出就让整个引擎长期停在 error。
-                                crashed_clone.store(true, Ordering::SeqCst);
-                                // 把崩溃事件本身写进运行日志：否则界面只能看到「输出戛然而止」，
-                                // 且重启后（历史已落盘）仍能确认上一轮是被异常终止的。
                                 guard_arc
                                     .append_log(format!(
                                         "[guard] llama-server 异常退出: {:?}",
                                         exit_status
                                     ))
                                     .await;
-                                let mut s = status_clone.lock().await;
-                                *s = ProcessStatus::Failed;
-                                let mut err = last_error_clone.lock().await;
 
-                                // 检测是否为 CPU 指令集不兼容触发的崩溃 (0xC000001D = 3221225501 或 -1073741795; Linux 132 SIGILL)
-                                let is_illegal_instruction = exit_status.code().map(|c| {
-                                    c == -1073741795 || (c as u32) == 0xC000_001D || c == 132
-                                }).unwrap_or(false);
-
-                                if is_illegal_instruction {
-                                    let binary_str = engine_clone.binary_path.to_string_lossy().to_string();
-                                    compliance_clone.mark_non_compliant(
-                                        &binary_str,
-                                        DowngradeReason::CpuInstructionUnsupported,
-                                        None,
-                                    ).await;
-                                    let msg = "[I18N:GUARD_ILLEGAL_INSTRUCTION]".to_string();
-                                    *err = Some(msg.clone());
+                                // 仅当退出码/信号或同代诊断槽给出明确归因时才标记不合规，通用退出码交由 watchdog 重启
+                                if let Some((reason, msg)) = classified {
+                                    let binary_str =
+                                        engine_clone.binary_path.to_string_lossy().to_string();
+                                    compliance_clone
+                                        .mark_non_compliant(&binary_str, reason.clone(), None)
+                                        .await;
                                     guard_arc
                                         .append_log(format!("[guard] {}", msg))
                                         .await;
                                     let proc_err = ProcessError {
-                                        kind: DowngradeReason::CpuInstructionUnsupported,
+                                        kind: reason,
                                         message: msg,
                                         raw: format!("exit_status: {:?}", exit_status),
                                     };
                                     let _ = tx_clone.send(ProcessEvent::FatalError(proc_err));
-                                } else if err.is_none() {
-                                    *err = Some(format!(
-                                        "[I18N:GUARD_STARTUP_EXCEPTION|detail={:?}]",
-                                        exit_status
-                                    ));
                                 }
                             }
-                            break;
                         }
-                        Ok(None) => {}
-                        Err(e) => {
-                            if is_unexpected_exit(
-                                my_gen,
-                                generation_clone.load(Ordering::SeqCst),
-                                shutting_down_clone.load(Ordering::SeqCst),
-                            ) {
+                        break;
+                    }
+                    None => {}
+                    Some(Err(e)) => {
+                        if is_unexpected_exit(
+                            my_gen,
+                            generation_clone.load(Ordering::SeqCst),
+                            shutting_down_clone.load(Ordering::SeqCst),
+                        ) {
+                            let transitioned = {
+                                let mut s = status_clone.lock().await;
+                                if matches!(*s, ProcessStatus::Failed | ProcessStatus::Stopped) {
+                                    false
+                                } else {
+                                    crashed_clone.store(true, Ordering::SeqCst);
+                                    *s = ProcessStatus::Failed;
+                                    true
+                                }
+                            };
+                            if transitioned {
                                 warn!("等待 llama-server 出错: {}", e);
-                                crashed_clone.store(true, Ordering::SeqCst);
                                 guard_arc
                                     .append_log(format!("[guard] 等待 llama-server 出错: {}", e))
                                     .await;
-                                let mut s = status_clone.lock().await;
-                                *s = ProcessStatus::Failed;
                             }
-                            break;
                         }
+                        break;
                     }
-                } else {
-                    break;
                 }
             }
         });
@@ -660,6 +839,7 @@ impl ProcessGuard {
         self.shutting_down.store(true, Ordering::SeqCst);
         // 推进代次：正在运行的监控任务据此判定「本次退出是主动停止，不是崩溃」
         self.generation.fetch_add(1, Ordering::SeqCst);
+        *self.last_stderr_diagnostic.lock().await = None;
 
         let mut guard = self.child.lock().await;
         if let Some(mut child) = guard.take() {
@@ -933,6 +1113,113 @@ mod tests {
             classify_stderr_non_fatal_error("slot release: id 0", ProcessStatus::Starting),
             StderrErrorAction::Ignore
         );
+    }
+
+    /// 生命周期门控：Starting 允许判死，Running 禁止因 DllMissing 或其他 stderr 直接判死
+    #[test]
+    fn decide_stderr_classified_action_respects_lifecycle_state() {
+        assert_eq!(
+            decide_stderr_classified_action(&DowngradeReason::DllMissing, ProcessStatus::Starting),
+            StderrClassifiedAction::FailStartup
+        );
+        assert_eq!(
+            decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Starting),
+            StderrClassifiedAction::FailStartup
+        );
+        // Running 态：DllMissing 直接忽略；OOM/驱动/指令集仅落诊断槽不杀停健康进程
+        assert_eq!(
+            decide_stderr_classified_action(&DowngradeReason::DllMissing, ProcessStatus::Running),
+            StderrClassifiedAction::Ignore
+        );
+        assert_eq!(
+            decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Running),
+            StderrClassifiedAction::RecordRunningDiagnostic
+        );
+        assert_eq!(
+            decide_stderr_classified_action(
+                &DowngradeReason::GpuDriverOutdated,
+                ProcessStatus::Running
+            ),
+            StderrClassifiedAction::RecordRunningDiagnostic
+        );
+        assert_eq!(
+            decide_stderr_classified_action(
+                &DowngradeReason::CpuInstructionUnsupported,
+                ProcessStatus::Running
+            ),
+            StderrClassifiedAction::RecordRunningDiagnostic
+        );
+        // Stopped / Failed 态一律忽略
+        assert_eq!(
+            decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Stopped),
+            StderrClassifiedAction::Ignore
+        );
+        assert_eq!(
+            decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Failed),
+            StderrClassifiedAction::Ignore
+        );
+    }
+
+    /// 跨平台 OS 退出码与信号归因测试
+    #[test]
+    fn classify_exit_status_covers_windows_and_unix_codes() {
+        assert_eq!(
+            classify_exit_status(Some(WIN_STATUS_DLL_NOT_FOUND), None),
+            Some((DowngradeReason::DllMissing, "[I18N:GUARD_MISSING_DLL]"))
+        );
+        assert_eq!(
+            classify_exit_status(Some(WIN_STATUS_ENTRYPOINT_NOT_FOUND), None),
+            Some((DowngradeReason::DllMissing, "[I18N:GUARD_MISSING_DLL]"))
+        );
+        assert_eq!(
+            classify_exit_status(Some(WIN_STATUS_ILLEGAL_INSTRUCTION), None),
+            Some((
+                DowngradeReason::CpuInstructionUnsupported,
+                "[I18N:GUARD_ILLEGAL_INSTRUCTION]"
+            ))
+        );
+        assert_eq!(
+            classify_exit_status(None, Some(UNIX_SIGILL_SIGNAL)),
+            Some((
+                DowngradeReason::CpuInstructionUnsupported,
+                "[I18N:GUARD_ILLEGAL_INSTRUCTION]"
+            ))
+        );
+        assert_eq!(
+            classify_exit_status(Some(LINUX_SIGILL_EXIT_CODE), None),
+            Some((
+                DowngradeReason::CpuInstructionUnsupported,
+                "[I18N:GUARD_ILLEGAL_INSTRUCTION]"
+            ))
+        );
+        assert_eq!(classify_exit_status(Some(0), None), None);
+        assert_eq!(classify_exit_status(Some(1), None), None);
+        assert_eq!(classify_exit_status(None, None), None);
+    }
+
+    /// 代次隔离回归：旧代次诊断槽严禁影响新代次退出归因；同代次诊断槽在 exit code 1 时正确回填
+    #[test]
+    fn diagnostic_slot_enforces_generation_isolation() {
+        let mut slot = Some((
+            2_u64,
+            DowngradeReason::GpuOom,
+            "[I18N:GUARD_VRAM_OOM]".to_string(),
+        ));
+        // 错代（my_gen=3 读取 gen=2 的诊断）必须返回 None 并清空
+        assert_eq!(take_matching_diagnostic(&mut slot, 3), None);
+        assert!(slot.is_none());
+
+        // 同代（my_gen=3 读取 gen=3 的诊断）正确回填
+        let mut same_gen_slot = Some((
+            3_u64,
+            DowngradeReason::GpuOom,
+            "[I18N:GUARD_VRAM_OOM]".to_string(),
+        ));
+        assert_eq!(
+            take_matching_diagnostic(&mut same_gen_slot, 3),
+            Some((DowngradeReason::GpuOom, "[I18N:GUARD_VRAM_OOM]".to_string()))
+        );
+        assert!(same_gen_slot.is_none());
     }
 }
 

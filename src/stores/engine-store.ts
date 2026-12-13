@@ -16,7 +16,28 @@ import { resolveToAbsolutePath } from '../lib/path-utils'
 import { matchEngineModel, mergeScannedWithRecommended } from '../lib/model-resolver'
 import { captureEvent } from '../lib/posthog'
 import { toast } from '../components/common/Toast'
-import { formatBackendMessage } from '../lib/backend-i18n'
+import { formatBackendMessage, parseBackendI18nCode } from '../lib/backend-i18n'
+
+/**
+ * 统一从 Tauri 字符串拒绝、Error 实例或带 message 字段的对象中提取原始非空错误串（不做翻译）。
+ */
+function extractRawError(err: unknown): string | null {
+  if (typeof err === 'string') {
+    const trimmed = err.trim()
+    return trimmed.length > 0 ? trimmed : null
+  }
+  if (err instanceof Error) {
+    const trimmed = err.message?.trim()
+    return trimmed ? trimmed : null
+  }
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim().length > 0) {
+      return msg.trim()
+    }
+  }
+  return null
+}
 
 /**
  * 判断列表中的模型是否就是后端当前运行的模型。
@@ -328,8 +349,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
           set({ activeEmbeddingModelKey: embKey })
         }
       }
-    } catch (e: any) {
-      set({ error: e.message || t('获取引擎状态失败'), ...(silent ? {} : { loading: false }) })
+    } catch (e: unknown) {
+      set({
+        error: extractRawError(e) || t('获取引擎状态失败'),
+        ...(silent ? {} : { loading: false })
+      })
     }
   },
 
@@ -981,11 +1005,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         await get().fetchLogs()
         return true
       }
-      set({ error: formatBackendMessage(res.error) || t('启动服务失败') })
+      set({ error: res.error?.trim() || t('启动服务失败') })
       return false
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error('启动服务异常:', e)
-      set({ error: formatBackendMessage(e.message) || t('启动服务异常') })
+      set({ error: extractRawError(e) || t('启动服务异常') })
       return false
     } finally {
       set({ loading: false })
@@ -1002,11 +1026,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         await get().fetchLogs()
         return true
       }
-      set({ error: formatBackendMessage(res.error) || t('停止服务失败') })
+      set({ error: res.error?.trim() || t('停止服务失败') })
       return false
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error('停止服务异常:', e)
-      set({ error: formatBackendMessage(e.message) || t('停止服务异常') })
+      set({ error: extractRawError(e) || t('停止服务异常') })
       return false
     } finally {
       set({ loading: false })
@@ -1036,3 +1060,128 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     }
   }
 }))
+
+export type EngineErrorCategory =
+  | 'engine_downloading'
+  | 'engine_missing'
+  | 'model_downloading'
+  | 'model_missing'
+  | 'generic'
+
+export interface EngineErrorView {
+  rawError: string | null
+  displayError: string | null
+  errorCode: string | null
+  category: EngineErrorCategory | null
+}
+
+export interface ResolveEngineErrorViewInput {
+  rawError: string | null | undefined
+  isEngineDownloading?: boolean
+  hasInstalledEngine?: boolean
+  isModelDownloading?: boolean
+  hasDownloadedModel?: boolean
+  preflightReason?: 'downloading' | 'not_installed' | null
+}
+
+const ENGINE_MISSING_CODES = new Set<string>([
+  'ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE',
+  'ENGINE_BACKEND_NOT_INSTALLED',
+  'ENGINE_DIR_NOT_FOUND_FOR_BACKEND',
+  'ENGINE_DIR_NOT_EXISTS',
+  'ENGINE_EXTRACT_INCOMPLETE'
+])
+
+const MODEL_MISSING_CODES = new Set<string>([
+  'MODEL_NO_GGUF_IN_DIR',
+  'MODEL_PATH_NOT_EXISTS',
+  'MODEL_FILE_NOT_FOUND_BY_ID',
+  'EMBEDDING_MODEL_NOT_FOUND',
+  'EMBEDDING_MODEL_FILE_NOT_FOUND',
+  'EMBEDDING_MODEL_PATH_NOT_EXISTS'
+])
+
+/**
+ * 纯函数：单点解析原始后端/Store 错误串为本地化展示文案与结构化分类（零自然语言比对、零逻辑内 t()）。
+ */
+export function resolveEngineErrorView(input: ResolveEngineErrorViewInput): EngineErrorView {
+  const rawError = input.rawError?.trim() || null
+  if (!rawError) {
+    return {
+      rawError: null,
+      displayError: null,
+      errorCode: null,
+      category: null
+    }
+  }
+
+  const errorCode = parseBackendI18nCode(rawError)
+  const displayError = formatBackendMessage(rawError)
+  const isEngineMissingCode = Boolean(errorCode && ENGINE_MISSING_CODES.has(errorCode))
+  const isModelMissingCode = Boolean(errorCode && MODEL_MISSING_CODES.has(errorCode))
+
+  const isEngineDownloading = Boolean(input.isEngineDownloading)
+  const hasInstalledEngine = input.hasInstalledEngine ?? true
+  const isModelDownloading = Boolean(input.isModelDownloading)
+  const hasDownloadedModel = input.hasDownloadedModel ?? true
+
+  let category: EngineErrorCategory = 'generic'
+  if (errorCode?.startsWith('GUARD_')) {
+    category = 'generic'
+  } else if (
+    isEngineDownloading &&
+    (isEngineMissingCode ||
+      (!hasInstalledEngine && errorCode === null) ||
+      input.preflightReason === 'downloading')
+  ) {
+    category = 'engine_downloading'
+  } else if (isEngineMissingCode || (!hasInstalledEngine && errorCode === null)) {
+    category = 'engine_missing'
+  } else if (isModelDownloading && (isModelMissingCode || (!hasDownloadedModel && errorCode === null))) {
+    category = 'model_downloading'
+  } else if (isModelMissingCode || (!hasDownloadedModel && errorCode === null)) {
+    category = 'model_missing'
+  }
+
+  return {
+    rawError,
+    displayError,
+    errorCode,
+    category
+  }
+}
+
+/**
+ * 单点错误展示出口 Hook：统一归口 `overrideRawError || engineStatus?.last_error || storeError || null`
+ * 并按当前语言实时翻译，避免各 UI 组件重复调用或漏调 `formatBackendMessage`。
+ */
+export function useEngineErrorView(
+  overrideRawError?: string | null,
+  options?: {
+    isModelDownloading?: boolean
+    preflightReason?: 'downloading' | 'not_installed' | null
+  }
+): EngineErrorView {
+  const engineStatus = useEngineStore(s => s.engineStatus)
+  const storeError = useEngineStore(s => s.error)
+  const engineDlState = useEngineStore(s => s.engineDownloadState)
+  const engineList = useEngineStore(s => s.engineList)
+  const models = useEngineStore(s => s.models)
+
+  const rawError = overrideRawError || engineStatus?.last_error || storeError || null
+  const isEngineDownloading =
+    engineDlState.isDownloading ||
+    engineDlState.status === 'downloading' ||
+    engineDlState.status === 'extracting'
+  const hasInstalledEngine = (engineList || []).some(e => e.isInstalled)
+  const hasDownloadedModel = (models || []).some(m => m.isDownloaded)
+
+  return resolveEngineErrorView({
+    rawError,
+    isEngineDownloading,
+    hasInstalledEngine,
+    isModelDownloading: options?.isModelDownloading,
+    hasDownloadedModel,
+    preflightReason: options?.preflightReason
+  })
+}

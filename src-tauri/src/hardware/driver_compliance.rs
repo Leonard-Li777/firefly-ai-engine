@@ -124,9 +124,19 @@ impl DriverComplianceService {
         info!("驱动合规性缓存已清除");
     }
 
-    /// 根据 stderr 输出内容判断降级原因
+    /// 根据 stderr 输出内容判断降级原因（多行输入按行过滤可忽略日志后再逐行分类）
     pub fn classify_error(stderr: &str) -> Option<DowngradeReason> {
-        let lower = stderr.to_lowercase();
+        if stderr.contains('\n') {
+            return stderr.lines().find_map(Self::classify_single_line);
+        }
+        Self::classify_single_line(stderr)
+    }
+
+    fn classify_single_line(line: &str) -> Option<DowngradeReason> {
+        if is_ignorable_llama_stderr_line(line) {
+            return None;
+        }
+        let lower = line.to_lowercase();
 
         // CUDA OOM
         if lower.contains("cuda out of memory")
@@ -418,6 +428,64 @@ fn normalize_path(path: &str) -> String {
         .to_string()
 }
 
+/// 严格校验时间 token：非空、首字节为 ASCII 数字、至少包含 `.` 或 `:`，全字节属于 `0-9 . :`
+fn is_time_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_digit() {
+        return false;
+    }
+    let mut has_sep = false;
+    for &b in bytes {
+        match b {
+            b'0'..=b'9' => {}
+            b'.' | b':' => has_sep = true,
+            _ => return false,
+        }
+    }
+    has_sep
+}
+
+/// 严格校验日期 token：非空、首字节为 ASCII 数字、至少包含 `-` 或 `/`，全字节属于 `0-9 - /`
+fn is_date_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_digit() {
+        return false;
+    }
+    let mut has_sep = false;
+    for &b in bytes {
+        match b {
+            b'0'..=b'9' => {}
+            b'-' | b'/' => has_sep = true,
+            _ => return false,
+        }
+    }
+    has_sep
+}
+
+/// 判断是否为可安全忽略的 llama-server 非错误日志行（Debug/Info 级日志或推理 Prompt 载荷行）
+///
+/// 防止 `--verbose` 或常规推理日志中的用户 Prompt / 系统提示词触发关键词误报（如 2026-12-13 生产事故）。
+pub(crate) fn is_ignorable_llama_stderr_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let mut parts = trimmed.split_whitespace();
+    if let (Some(t1), Some(t2)) = (parts.next(), parts.next()) {
+        if is_time_token(t1) && matches!(t2, "D" | "I") {
+            return true;
+        }
+        if let Some(t3) = parts.next() {
+            if is_date_token(t1) && is_time_token(t2) && matches!(t3, "D" | "I") {
+                return true;
+            }
+        }
+    }
+
+    trimmed.contains("launch_slot_:")
+        || trimmed.contains("launching slot :")
+        || trimmed.contains("\"prompt\":")
+        || trimmed.contains("\"content\":")
+        || trimmed.contains("\"messages\":")
+}
+
 /// 词边界校验动态库扩展名（`.dll` / `.so` / `.dylib`），防止 `.source` / `.socket` 等普通文件名误命中 `.so`
 fn has_library_extension(text: &str, ext: &str) -> bool {
     let mut rest = text;
@@ -571,6 +639,65 @@ mod tests {
         assert_eq!(
             DriverComplianceService::classify_error("failed to load app.source: not found"),
             None
+        );
+    }
+
+    /// 回归测试（2026-12-13 生产事故）：llama-server Debug/Info 日志与 Prompt 载荷绝不得误判为致命错误
+    #[test]
+    fn classify_ignores_debug_info_and_prompt_payload_lines() {
+        // 真实生产事故日志片段：同时包含 `.dll` 与 `找不到`，但属于 D 级 launch_slot_ prompt 载荷
+        let prod_line = r#"2.06.811.906 D slot   launch_slot_: id  0 | task -1 | launching slot : {"prompt":"...快捷方式(.lnk/.url)、可执行文件(.exe/.dll)...找不到任何真实名称时..."}"#;
+        assert_eq!(DriverComplianceService::classify_error(prod_line), None);
+
+        // 日期 + 时间前缀的 I / D 级日志
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "2026-12-12 21:58:26.123 I server: failed to load foo.dll in prompt text"
+            ),
+            None
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                "2026/12/12 21:58:26.123 D slot: cuda out of memory mentioned in prompt"
+            ),
+            None
+        );
+
+        // 推理载荷字段兜底（无时间戳前缀）
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                r#"{"messages":[{"role":"user","content":"找不到 cublas64_12.dll"}]}"#
+            ),
+            None
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error(
+                r#"{"prompt":"cuda out of memory when running test"}"#
+            ),
+            None
+        );
+
+        // 非法首 token（纯符号 `.` / `:` 或纯数字）不应被误判为时间前缀而跳过真实错误
+        assert!(!is_ignorable_llama_stderr_line(". D cannot find cublas64_12.dll"));
+        assert!(!is_ignorable_llama_stderr_line(": I cannot find cublas64_12.dll"));
+        assert!(!is_ignorable_llama_stderr_line("12345 D cannot find cublas64_12.dll"));
+        assert_eq!(
+            DriverComplianceService::classify_error(". D cannot find cublas64_12.dll"),
+            Some(DowngradeReason::DllMissing)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error("2.06.811.906 E cannot find cublas64_12.dll"),
+            Some(DowngradeReason::DllMissing)
+        );
+    }
+
+    /// 多行 stderr 首行为 I/D 级日志但后续行包含真实 OOM 错误时，不能被首行短路漏判
+    #[test]
+    fn classify_multiline_stderr_skips_ignorable_header_and_detects_real_error() {
+        let multiline = "00.01.200 I main: starting server\n2026-12-13 00:01:21 D launch_slot_: prompt ok\nggml_cuda_init: CUDA out of memory";
+        assert_eq!(
+            DriverComplianceService::classify_error(multiline),
+            Some(DowngradeReason::GpuOom)
         );
     }
 

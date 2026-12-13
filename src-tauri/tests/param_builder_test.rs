@@ -68,7 +68,6 @@ fn make_base_model(param_b: f64, size_gb: f64) -> ModelInfo {
         top_k: None,
         repeat_penalty: None,
         is_embedding: false,
-        is_production: false,
         gguf_meta: None,
         server_flags: None,
         tolerant_template_path: None,
