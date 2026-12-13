@@ -980,23 +980,7 @@ impl EngineCoordinator {
 
             // 尝试自动切换至其他已安装备选引擎（如 cuda134 → cuda → vulkan → cpu）
             if attempt + 1 < MAX_ENGINE_FALLBACK_ATTEMPTS {
-                let err_lower = start_err.to_lowercase();
-                let reason = if err_lower.contains("driver") || err_lower.contains("cuda") {
-                    crate::hardware::DowngradeReason::GpuDriverOutdated
-                } else if err_lower.contains("oom") || err_lower.contains("out of memory") {
-                    crate::hardware::DowngradeReason::GpuOom
-                } else if err_lower.contains("missing_dll")
-                    || err_lower.contains(".dll")
-                    || err_lower.contains("cannot find")
-                {
-                    crate::hardware::DowngradeReason::DllMissing
-                } else if err_lower.contains("illegal_instruction")
-                    || err_lower.contains("0xc000001d")
-                {
-                    crate::hardware::DowngradeReason::CpuInstructionUnsupported
-                } else {
-                    crate::hardware::DowngradeReason::Unknown
-                };
+                let reason = classify_fallback_downgrade_reason(&start_err);
 
                 if let Some(fallback_engine) = self
                     .scheduler
@@ -2426,6 +2410,81 @@ mod tests {
             Some(Locale::EnUs)
         );
     }
+
+    #[test]
+    fn classify_fallback_downgrade_reason_avoids_bare_dll_false_positive() {
+        use crate::hardware::DowngradeReason;
+
+        // 正常包含 .dll / cuda / room / bloom 路径的常规错误严禁误判为 DllMissing / GpuDriverOutdated / GpuOom
+        assert_eq!(
+            classify_fallback_downgrade_reason(
+                "0.00.162.357 I load_backend: loaded RPC backend from C:\\engines\\ggml-rpc.dll"
+            ),
+            DowngradeReason::Unknown
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason(
+                "0.00.162.357 I load_backend: loaded CUDA backend from C:\\engines\\ggml-cuda.dll"
+            ),
+            DowngradeReason::Unknown
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("llama-server-cuda.exe: port already in use"),
+            DowngradeReason::Unknown
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("no room left on device for bloom-7b cache"),
+            DowngradeReason::Unknown
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("timeout waiting for PScript5.dll metadata"),
+            DowngradeReason::Unknown
+        );
+
+        // 真实缺 DLL / 结构化错误码准确归类为 DllMissing
+        assert_eq!(
+            classify_fallback_downgrade_reason("[I18N:GUARD_MISSING_DLL]"),
+            DowngradeReason::DllMissing
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("cannot find cublas64_12.dll"),
+            DowngradeReason::DllMissing
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("Process exited with 0xC0000135"),
+            DowngradeReason::DllMissing
+        );
+
+        // 非法指令 / OOM / 驱动过旧
+        assert_eq!(
+            classify_fallback_downgrade_reason("[I18N:GUARD_ILLEGAL_INSTRUCTION]"),
+            DowngradeReason::CpuInstructionUnsupported
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("CUDA out of memory while loading model"),
+            DowngradeReason::GpuOom
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("insufficient driver version"),
+            DowngradeReason::GpuDriverOutdated
+        );
+    }
+}
+
+/// 启动失败回退原因分类：优先匹配结构化守卫错误码，其余统一委托
+/// `DriverComplianceService::classify_error` 权威规则，杜绝裸 `.dll` / `cuda` / `oom` 宽泛子串误判。
+pub(crate) fn classify_fallback_downgrade_reason(
+    start_err: &str,
+) -> crate::hardware::DowngradeReason {
+    let err_lower = start_err.to_lowercase();
+    if err_lower.contains("missing_dll") {
+        return crate::hardware::DowngradeReason::DllMissing;
+    }
+    if err_lower.contains("illegal_instruction") {
+        return crate::hardware::DowngradeReason::CpuInstructionUnsupported;
+    }
+    crate::hardware::DriverComplianceService::classify_error(start_err)
+        .unwrap_or(crate::hardware::DowngradeReason::Unknown)
 }
 
 /// 临时图片受控目录 500MB LRU 淘汰清理器 (Issue 06 AC 2)
