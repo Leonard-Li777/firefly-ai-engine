@@ -17,8 +17,11 @@
  * 5. [LONG_PARAGRAPH_IN_T] 将多行（>=40字）或超长（>=120字）文本直接塞入普通 t()，必须迁入 @firefly/i18n-content
  * 6. [CONCAT_PARAGRAPH] 使用数组 join('\n')、多行模板嵌入多个 t() 或多行 '+' 链硬拼长段文本/提示词，必须整体迁入 @firefly/i18n-content
  * 7. [HARDCODED_PROMPT_OR_PARAGRAPH] 未国际化的硬编码长段 AI 提示词或面向用户的多段说明（含 systemPrompt 硬编码字面量）
- * 8. [MISSING_PARAGRAPH_ID] loadPromptParagraph/getPromptParagraphSync/useI18nParagraph/p() 引用了 @firefly/i18n-content 中不存在的段落 ID
+ * 8. [MISSING_PARAGRAPH_ID] loadPromptParagraph/getPromptParagraphSync/preloadPromptParagraphs/useI18nParagraph/p() 引用了 @firefly/i18n-content 中不存在的段落 ID
+ * 9. [PARAGRAPH_DOMAIN_MISMATCH] 渲染进程（或导入 paragraph-loader.browser 的共享模块）引用了未登记在 desktop-renderer.index.ts 中的段落 ID，或桌面主进程/引擎引用了官网专属 mh-* 段落
  *    （如确属内部调试文本或特例，允许在同行显式标注 `// i18n-paragraph-ok` 或 `// i18n-disable-line` 豁免）
+ * 10. [HARDCODED_LOCALE_BRANCH] 禁止用 `isZh` / `startsWith('zh')` / `=== 'zh-CN'` 硬编码双语三元分支，或定义 `*_ZH` / `*_EN`、`{ zh: ..., en: ... }` 双语 UI 文案映射表；必须统一使用 VoerkaI18n 静态 `t('中文')` 以覆盖全部 10 种语言
+ *    （如确属非 UI 语种逻辑如排序 locale 或模型选择，允许在同行显式标注 `// i18n-locale-branch-ok` 或 `// i18n-disable-line` 豁免）
  *
  * 运行环境自适应：
  * - 在根目录 Monorepo 运行：自动扫描 apps/desktop/src/renderer、apps/firefly-ai-engine/src 以及引擎 Rust UI 契约文件
@@ -70,8 +73,13 @@ const MONOREPO_RENDERER_DIRS = [
   'apps/desktop/src/electron/config/local-workflow-source.ts',
   'apps/desktop/src/electron/runtime-services/system/catalog-seeds.ts',
   'apps/desktop/src/electron/runtime-services/system/tray-service.ts',
+  'apps/desktop/src/electron/runtime-services/system/intl-oauth-loopback.ts',
   'apps/desktop/src/electron/main/window.ts',
   'apps/desktop/pro/packages/shared/src/utils/common-utils.ts',
+  'apps/desktop/pro/packages/shared/src/utils/preview-tree-builder.ts',
+  'apps/desktop/pro/packages/shared/src/utils/date-formatter.ts',
+  'apps/desktop/pro/packages/shared/src/utils/directory-profile-utils.ts',
+  'apps/desktop/pro/packages/core-engine/src/services/perspective-organize/identity-match-service.ts',
   'apps/firefly-ai-engine/src'
 ]
 
@@ -97,6 +105,7 @@ const MONOREPO_PARAGRAPH_TARGETS = [
   'apps/desktop/src/electron/runtime-services/system/omni-service/omni-service-binary-prober.ts',
   'apps/desktop/src/electron/runtime-services/database/database-service/migration.ts',
   'apps/desktop/pro/packages/core-engine/src/services',
+  'apps/desktop/pro/packages/shared/src/utils/directory-policy-pack.ts',
   'apps/desktop/pro/src/smart-clustering',
   'apps/marketing-home/src'
 ]
@@ -109,6 +118,7 @@ const DESKTOP_PARAGRAPH_TARGETS = [
   'src/electron/runtime-services/system/omni-service/omni-service-binary-prober.ts',
   'src/electron/runtime-services/database/database-service/migration.ts',
   'pro/packages/core-engine/src/services',
+  'pro/packages/shared/src/utils/directory-policy-pack.ts',
   'pro/src/smart-clustering'
 ]
 
@@ -170,8 +180,13 @@ function resolveScanTargets() {
       'src/electron/config/local-workflow-source.ts',
       'src/electron/runtime-services/system/catalog-seeds.ts',
       'src/electron/runtime-services/system/tray-service.ts',
+      'src/electron/runtime-services/system/intl-oauth-loopback.ts',
       'src/electron/main/window.ts',
-      'pro/packages/shared/src/utils/common-utils.ts'
+      'pro/packages/shared/src/utils/common-utils.ts',
+      'pro/packages/shared/src/utils/preview-tree-builder.ts',
+      'pro/packages/shared/src/utils/date-formatter.ts',
+      'pro/packages/shared/src/utils/directory-profile-utils.ts',
+      'pro/packages/core-engine/src/services/perspective-organize/identity-match-service.ts'
     ]
   } else {
     tsDirs = []
@@ -239,6 +254,11 @@ const CHINESE_REGEX = /[\u4e00-\u9fa5]/
 // 单行豁免注解与特定非 UI 常量模式
 const LINE_DISABLE_REGEX = /(?:\/\/|\/\*)\s*i18n-(?:disable-line|ignore)\b/i
 const LINE_DYNAMIC_OK_REGEX = /(?:\/\/|\/\*)\s*i18n-(?:dynamic-ok|disable-line|ignore)\b/i
+const LINE_LOCALE_BRANCH_OK_REGEX = /(?:\/\/|\/\*)\s*i18n-(?:locale-branch-ok|disable-line|ignore)\b/i
+const ZH_LOCALE_IDENT_REGEX = /^(?:isZh|isChinese|isZhCN|isZhLocale|isChineseLocale)$/i
+const ZH_LOCALE_EXPR_REGEX =
+  /(?:\.startsWith\s*\(\s*['"]zh['"]|===?\s*['"]zh(?:-CN)?['"]|!==?\s*['"]zh(?:-CN)?['"])/i
+const BILINGUAL_MAP_NAME_REGEX = /(?:^(ZH|EN)_|_(ZH|EN)$)/
 const NON_UI_LINE_PATTERNS = [
   /__DOM_MONITOR__/,
   /CJK_RE\s*=/,
@@ -491,15 +511,130 @@ function inspectTsFile(filePath) {
     })
   }
 
-  function hasLineDisable(lineNum, allowDynamicOk = false) {
+  function hasLineDisable(lineNum, allowDynamicOk = false, allowLocaleBranchOk = false) {
     const rawLine = rawLines[lineNum - 1] || ''
     if (allowDynamicOk && LINE_DYNAMIC_OK_REGEX.test(rawLine)) return true
+    if (allowLocaleBranchOk && LINE_LOCALE_BRANCH_OK_REGEX.test(rawLine)) return true
     if (LINE_DISABLE_REGEX.test(rawLine)) return true
     if (NON_UI_LINE_PATTERNS.some(p => p.test(rawLine))) return true
     return false
   }
 
+  function isZhLocaleCondition(expr) {
+    let cur = expr
+    while (ts.isParenthesizedExpression(cur)) cur = cur.expression
+    if (ts.isPrefixUnaryExpression(cur) && cur.operator === ts.SyntaxKind.ExclamationToken) {
+      cur = cur.operand
+      while (ts.isParenthesizedExpression(cur)) cur = cur.expression
+    }
+    if (ts.isIdentifier(cur) && ZH_LOCALE_IDENT_REGEX.test(cur.text)) {
+      return true
+    }
+    const text = expr.getText(sf)
+    return ZH_LOCALE_EXPR_REGEX.test(text)
+  }
+
+  function isBilingualMapRef(expr) {
+    const text = expr.getText(sf).trim()
+    return (
+      /(?:^|_)(?:ZH|EN)(?:_|$)/.test(text) ||
+      /\.(?:zh|en)\b/i.test(text) ||
+      /\[['"](?:zh|zh-CN|en|en-US)['"]\]/i.test(text)
+    )
+  }
+
+  function exprContainsChineseLiteral(expr) {
+    let found = false
+    function walk(n) {
+      if (found) return
+      // 已经包裹在 t('...') 中的静态词条走 VoerkaI18n 翻译，不视作硬编码中文分支（如 voice.lang === 'zh' ? t('中文') : ...）
+      if (isTCall(n)) return
+      if (
+        (ts.isStringLiteral(n) ||
+          ts.isNoSubstitutionTemplateLiteral(n) ||
+          ts.isTemplateHead(n) ||
+          ts.isTemplateMiddle(n) ||
+          ts.isTemplateTail(n)) &&
+        CHINESE_REGEX.test(n.text)
+      ) {
+        found = true
+        return
+      }
+      ts.forEachChild(n, walk)
+    }
+    walk(expr)
+    return found
+  }
+
+  const bilingualMapDecls = new Map() // baseName -> { zh?: { lineNum, name }, en?: { lineNum, name } }
+
   function visit(node, fnDepth) {
+    // 规则 10a：[HARDCODED_LOCALE_BRANCH] 禁止 isZh / startsWith('zh') / === 'zh-CN' 硬编码双语三元分支
+    if (ts.isConditionalExpression(node) && isZhLocaleCondition(node.condition)) {
+      const startPos = node.getStart(sf)
+      const lineNum = sf.getLineAndCharacterOfPosition(startPos).line + 1
+      if (!hasLineDisable(lineNum, false, true)) {
+        const hasZhLiteral =
+          exprContainsChineseLiteral(node.whenTrue) || exprContainsChineseLiteral(node.whenFalse)
+        const hasBilingualMap =
+          isBilingualMapRef(node.whenTrue) && isBilingualMapRef(node.whenFalse)
+        if (hasZhLiteral || hasBilingualMap) {
+          addFinding(
+            'HARDCODED_LOCALE_BRANCH',
+            lineNum,
+            node.getText(sf).replace(/\s+/g, ' ').slice(0, 120),
+            "禁止用 isZh / startsWith('zh') / === 'zh-CN' 硬编码中英双语分支，请改用 VoerkaI18n 静态 t('中文') 以支持全部 10 种语言（确属非 UI 语种逻辑可加 // i18n-locale-branch-ok）"
+          )
+        }
+      }
+    }
+
+    // 规则 10b：[HARDCODED_LOCALE_BRANCH] 检测成对的 *_ZH / *_EN 硬编码双语映射表
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isObjectLiteralExpression(node.initializer)
+    ) {
+      const varName = node.name.text
+      const m = varName.match(BILINGUAL_MAP_NAME_REGEX)
+      if (m) {
+        const tag = (m[1] || m[2]).toLowerCase()
+        const baseName = varName.replace(/^(?:ZH|EN)_/, '').replace(/_(?:ZH|EN)$/, '')
+        const lineNum = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        if (!hasLineDisable(lineNum, false, true)) {
+          if (!bilingualMapDecls.has(baseName)) bilingualMapDecls.set(baseName, {})
+          bilingualMapDecls.get(baseName)[tag] = { lineNum, name: varName }
+        }
+      }
+    }
+
+    // 规则 10c：[HARDCODED_LOCALE_BRANCH] 检测 { zh: ..., en: ... } 硬编码双语字典对象
+    if (ts.isObjectLiteralExpression(node)) {
+      let zhProp = null
+      let enProp = null
+      for (const prop of node.properties) {
+        if (!ts.isPropertyAssignment(prop)) continue
+        const rawKey = ts.isIdentifier(prop.name)
+          ? prop.name.text
+          : ts.isStringLiteral(prop.name)
+            ? prop.name.text
+            : ''
+        if (rawKey === 'zh' || rawKey === 'zh-CN') zhProp = prop
+        else if (rawKey === 'en' || rawKey === 'en-US') enProp = prop
+      }
+      if (zhProp && enProp && exprContainsChineseLiteral(zhProp.initializer)) {
+        const lineNum = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        if (!hasLineDisable(lineNum, false, true)) {
+          addFinding(
+            'HARDCODED_LOCALE_BRANCH',
+            lineNum,
+            node.getText(sf).replace(/\s+/g, ' ').slice(0, 120),
+            "禁止定义硬编码 { zh, en } 双语 UI 文案字典，请改用 VoerkaI18n 静态 t('中文') 以支持全部 10 种语言（确属非 UI 配置可加 // i18n-locale-branch-ok）"
+          )
+        }
+      }
+    }
     // 规则 2 & 3：审计所有 t(...) / t_static(...) 调用
     if (isTCall(node) && node.arguments.length > 0) {
       const arg0 = node.arguments[0]
@@ -563,6 +698,19 @@ function inspectTsFile(filePath) {
   }
 
   visit(sf, 0)
+
+  // 规则 10b 汇总：仅当同文件中成对出现 *_ZH 与 *_EN 对象字面量时上报
+  for (const [, pair] of bilingualMapDecls.entries()) {
+    if (pair.zh && pair.en) {
+      addFinding(
+        'HARDCODED_LOCALE_BRANCH',
+        pair.zh.lineNum,
+        `${pair.zh.name} / ${pair.en.name}`,
+        "禁止成对定义硬编码 *_ZH / *_EN 双语映射表，请改用 VoerkaI18n 静态 t('中文') 以支持全部 10 种语言（确属非 UI 配置可加 // i18n-locale-branch-ok）"
+      )
+    }
+  }
+
   return findings
 }
 
@@ -578,8 +726,37 @@ const PROMPT_MARKER_REGEX =
 
 function loadValidParagraphIds() {
   const candidates = [
-    path.join(ROOT_DIR, 'apps/desktop/pro/packages/i18n-content/src/languages/paragraphs/zh-CN/index.ts'),
+    path.join(
+      ROOT_DIR,
+      'apps/desktop/pro/packages/i18n-content/src/languages/paragraphs/zh-CN/index.ts'
+    ),
     path.join(ROOT_DIR, 'pro/packages/i18n-content/src/languages/paragraphs/zh-CN/index.ts')
+  ]
+  for (const idxPath of candidates) {
+    if (fs.existsSync(idxPath)) {
+      const content = fs.readFileSync(idxPath, 'utf8')
+      const ids = new Set()
+      const re = /'([a-z0-9-]+)'\s*:\s*\(\)\s*=>\s*import/g
+      let m
+      while ((m = re.exec(content)) !== null) {
+        ids.add(m[1])
+      }
+      return ids
+    }
+  }
+  return null
+}
+
+function loadDesktopRendererParagraphIds() {
+  const candidates = [
+    path.join(
+      ROOT_DIR,
+      'apps/desktop/pro/packages/i18n-content/src/languages/paragraphs/desktop-renderer.index.ts'
+    ),
+    path.join(
+      ROOT_DIR,
+      'pro/packages/i18n-content/src/languages/paragraphs/desktop-renderer.index.ts'
+    )
   ]
   for (const idxPath of candidates) {
     if (fs.existsSync(idxPath)) {
@@ -610,7 +787,7 @@ function isInsideLogOrErrorCall(node, sf) {
   return false
 }
 
-function inspectParagraphFile(filePath, validParagraphIds) {
+function inspectParagraphFile(filePath, validParagraphIds, rendererParagraphIds = null) {
   const rawContent = fs.readFileSync(filePath, 'utf8')
   const rawLines = rawContent.split(/\r?\n/)
   const sf = ts.createSourceFile(
@@ -687,7 +864,8 @@ function inspectParagraphFile(filePath, validParagraphIds) {
       if (elems.length >= 3 && !isInsideLogOrErrorCall(node, sf)) {
         const arrText = node.expression.expression.getText(sf)
         const tCount = (arrText.match(/\bt\s*\(/g) || []).length
-        const isLongCjkArray = elems.length >= 4 && CHINESE_REGEX.test(arrText) && arrText.length >= 180
+        const isLongCjkArray =
+          elems.length >= 4 && CHINESE_REGEX.test(arrText) && arrText.length >= 180
         const isMultiTParagraph = elems.length >= 4 && tCount >= 3
         const isPromptArray = PROMPT_MARKER_REGEX.test(arrText)
         if (isMultiTParagraph || isLongCjkArray || isPromptArray) {
@@ -728,7 +906,10 @@ function inspectParagraphFile(filePath, validParagraphIds) {
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
-      !(ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken) &&
+      !(
+        ts.isBinaryExpression(node.parent) &&
+        node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken
+      ) &&
       !isInsideLogOrErrorCall(node, sf)
     ) {
       const literals = []
@@ -763,7 +944,9 @@ function inspectParagraphFile(filePath, validParagraphIds) {
 
     // 规则 7a：[HARDCODED_PROMPT_OR_PARAGRAPH] 未国际化的硬编码 AI 提示词字面量（中英文通用）
     if (
-      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) &&
+      (ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateExpression(node)) &&
       !isInsideLogOrErrorCall(node, sf)
     ) {
       const raw =
@@ -789,7 +972,8 @@ function inspectParagraphFile(filePath, validParagraphIds) {
         ts.isIdentifier(node.name) || ts.isStringLiteral(node.name) ? node.name.text : ''
       if (
         propName === 'systemPrompt' &&
-        (ts.isStringLiteral(node.initializer) || ts.isNoSubstitutionTemplateLiteral(node.initializer))
+        (ts.isStringLiteral(node.initializer) ||
+          ts.isNoSubstitutionTemplateLiteral(node.initializer))
       ) {
         const val = node.initializer.text.trim()
         if (val.length >= 20) {
@@ -806,7 +990,8 @@ function inspectParagraphFile(filePath, validParagraphIds) {
       }
     }
 
-    // 规则 8：[MISSING_PARAGRAPH_ID] 校验段落 ID 在 @firefly/i18n-content 编译产物中真实存在
+    // 规则 8 & 9：[MISSING_PARAGRAPH_ID] / [PARAGRAPH_DOMAIN_MISMATCH]
+    // 校验段落 ID 在 @firefly/i18n-content 编译产物中真实存在且符合消费域边界
     if (validParagraphIds && ts.isCallExpression(node) && node.arguments.length > 0) {
       const expr = node.expression
       const fnName = ts.isIdentifier(expr)
@@ -814,22 +999,64 @@ function inspectParagraphFile(filePath, validParagraphIds) {
         : ts.isPropertyAccessExpression(expr)
           ? expr.name.text
           : ''
-      if (
+      const isSingleIdCall =
         fnName === 'loadPromptParagraph' ||
         fnName === 'getPromptParagraphSync' ||
         fnName === 'useI18nParagraph' ||
         fnName === 'p'
-      ) {
+      const isBatchIdCall = fnName === 'preloadPromptParagraphs'
+
+      if (isSingleIdCall || isBatchIdCall) {
         const arg0 = node.arguments[0]
-        if (ts.isStringLiteral(arg0) && /^[a-z0-9-]+$/.test(arg0.text)) {
-          if (!validParagraphIds.has(arg0.text)) {
-            const lineNum = getLineNum(node)
+        const idLiterals = []
+        if (isSingleIdCall && ts.isStringLiteral(arg0)) {
+          idLiterals.push(arg0)
+        } else if (isBatchIdCall && ts.isArrayLiteralExpression(arg0)) {
+          for (const el of arg0.elements) {
+            if (ts.isStringLiteral(el)) idLiterals.push(el)
+          }
+        }
+
+        const normalizedRel = relFile.replace(/\\/g, '/')
+        const isRendererDomainFile =
+          /(?:^|\/)src\/renderer\//.test(normalizedRel) ||
+          /from\s+['"][^'"]*paragraph-loader\.browser['"]/.test(rawContent)
+        const isDesktopMainDomainFile =
+          /(?:^|\/)(?:src\/electron|pro\/packages\/core-engine)\//.test(normalizedRel)
+
+        for (const lit of idLiterals) {
+          if (!/^[a-z0-9-]+$/.test(lit.text)) continue
+          const lineNum = getLineNum(lit)
+          if (!validParagraphIds.has(lit.text)) {
             if (!isLineExempt(lineNum)) {
               addFinding(
                 'MISSING_PARAGRAPH_ID',
                 lineNum,
-                `${fnName}('${arg0.text}')`,
-                `段落 ID "${arg0.text}" 在 @firefly/i18n-content/languages/paragraphs/zh-CN/index.ts 中不存在，请先在 i18n-content 中新增并编译`
+                `${fnName}('${lit.text}')`,
+                `段落 ID "${lit.text}" 在 @firefly/i18n-content/languages/paragraphs/zh-CN/index.ts 中不存在，请先在 i18n-content 中新增并编译`
+              )
+            }
+          } else if (
+            rendererParagraphIds &&
+            isRendererDomainFile &&
+            fnName !== 'p' &&
+            !rendererParagraphIds.has(lit.text)
+          ) {
+            if (!isLineExempt(lineNum)) {
+              addFinding(
+                'PARAGRAPH_DOMAIN_MISMATCH',
+                lineNum,
+                `${fnName}('${lit.text}')`,
+                `渲染进程/浏览器复用模块引用的段落 ID "${lit.text}" 未登记在 desktop-renderer.index.ts 中，请将其加入 apps/desktop/pro/packages/i18n-content/scripts/postcompile.js 的 DESKTOP_RENDERER_PARAGRAPH_IDS 并重新编译`
+              )
+            }
+          } else if (isDesktopMainDomainFile && lit.text.startsWith('mh-')) {
+            if (!isLineExempt(lineNum)) {
+              addFinding(
+                'PARAGRAPH_DOMAIN_MISMATCH',
+                lineNum,
+                `${fnName}('${lit.text}')`,
+                `桌面端主进程/引擎禁止引用官网专属段落 "${lit.text}"（mh-* 已从 desktop-main.index.ts 裁剪）`
               )
             }
           }
@@ -1111,6 +1338,7 @@ function inspectRustFile(filePath) {
 function runAudit() {
   const { tsDirs, rustTargets, paragraphTargets } = resolveScanTargets()
   const validParagraphIds = loadValidParagraphIds()
+  const rendererParagraphIds = loadDesktopRendererParagraphIds()
 
   console.log(
     `🔍 开始国际化门禁扫描（TypeScript AST ${ts.version} + 长段文本/i18n-content 审计 + Rust UI 契约扫描）...\n`
@@ -1141,7 +1369,7 @@ function runAudit() {
   }
   totalParagraphFiles = paragraphFileSet.size
   for (const file of paragraphFileSet) {
-    findings.push(...inspectParagraphFile(file, validParagraphIds))
+    findings.push(...inspectParagraphFile(file, validParagraphIds, rendererParagraphIds))
   }
 
   const rustFileSet = new Set()
@@ -1165,7 +1393,7 @@ function runAudit() {
 
   if (findings.length === 0) {
     console.log(
-      '✅ 完美！未检测到任何国际化违规（0 裸中文 / 0 非法动态 t() / 0 顶层静态 t() / 0 长段文本未走 i18n-content / 0 Rust UI 硬编码中文）。'
+      '✅ 完美！未检测到任何国际化违规（0 裸中文 / 0 非法动态 t() / 0 顶层静态 t() / 0 硬编码双语分支 / 0 长段文本未走 i18n-content / 0 Rust UI 硬编码中文）。'
     )
     return
   }
@@ -1174,11 +1402,13 @@ function runAudit() {
     MISSING_T: 0,
     DYNAMIC_T_ARG: 0,
     STATIC_TOP_LEVEL_T: 0,
+    HARDCODED_LOCALE_BRANCH: 0,
     RUST_UI_CHINESE: 0,
     LONG_PARAGRAPH_IN_T: 0,
     CONCAT_PARAGRAPH: 0,
     HARDCODED_PROMPT_OR_PARAGRAPH: 0,
-    MISSING_PARAGRAPH_ID: 0
+    MISSING_PARAGRAPH_ID: 0,
+    PARAGRAPH_DOMAIN_MISMATCH: 0
   }
   const groupedByFile = {}
   for (const f of findings) {
@@ -1188,7 +1418,7 @@ function runAudit() {
   }
 
   console.log(
-    `⚠️  发现 ${findings.length} 处国际化违规（裸中文: ${countByRule.MISSING_T} | 非法动态 t(): ${countByRule.DYNAMIC_T_ARG} | 顶层静态 t(): ${countByRule.STATIC_TOP_LEVEL_T} | 长段塞入 t(): ${countByRule.LONG_PARAGRAPH_IN_T} | 拼接长段: ${countByRule.CONCAT_PARAGRAPH} | 硬编码提示词/长段: ${countByRule.HARDCODED_PROMPT_OR_PARAGRAPH} | 无效段落 ID: ${countByRule.MISSING_PARAGRAPH_ID} | Rust UI 硬编码中文: ${countByRule.RUST_UI_CHINESE}）：\n`
+    `⚠️  发现 ${findings.length} 处国际化违规（裸中文: ${countByRule.MISSING_T} | 非法动态 t(): ${countByRule.DYNAMIC_T_ARG} | 顶层静态 t(): ${countByRule.STATIC_TOP_LEVEL_T} | 硬编码双语分支: ${countByRule.HARDCODED_LOCALE_BRANCH} | 长段塞入 t(): ${countByRule.LONG_PARAGRAPH_IN_T} | 拼接长段: ${countByRule.CONCAT_PARAGRAPH} | 硬编码提示词/长段: ${countByRule.HARDCODED_PROMPT_OR_PARAGRAPH} | 无效段落 ID: ${countByRule.MISSING_PARAGRAPH_ID} | 段落域越界: ${countByRule.PARAGRAPH_DOMAIN_MISMATCH} | Rust UI 硬编码中文: ${countByRule.RUST_UI_CHINESE}）：\n`
   )
 
   for (const [file, items] of Object.entries(groupedByFile)) {
