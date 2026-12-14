@@ -72,6 +72,45 @@ interface ModelDownloadStoreState {
 // 活跃轮询器注册表（单例）
 const activePollingTasks = new Set<string>()
 
+/** 判断来源是否为合法的模型下载源 */
+export function isValidModelSource(source?: string): source is ModelSource {
+  return source === 'modelscope' || source === 'huggingface'
+}
+
+/** 后端引擎下载使用的已知源前缀集合 */
+const ENGINE_SOURCE_PREFIXES = ['github_official', 'github_compat', 'r2_cn_mirror'] as const
+
+/**
+ * 判断后端下载任务是否属于 AI 引擎下载任务而非模型下载任务：
+ * 后端与模型共用 download_tasks 注册表，引擎任务使用 `engine-<backend>` 作为 model_id，
+ * 且 source 以 `github_official` / `github_compat` / `r2_cn_mirror` 开头（含 `_connecting` 状态）。
+ */
+export function isEngineDownloadTask(task: { modelId?: string; source?: string }): boolean {
+  if (task.modelId && task.modelId.startsWith('engine-')) {
+    return true
+  }
+  if (
+    task.source &&
+    ENGINE_SOURCE_PREFIXES.some(prefix => task.source === prefix || task.source!.startsWith(`${prefix}_`))
+  ) {
+    return true
+  }
+  return false
+}
+
+/** 统计去重后的活跃模型下载任务数（避免 modelId 与 modelId@source 双键重复计数，且排除引擎任务） */
+export function countUniqueActiveDownloads(tasks: Record<string, ModelDownloadState>): number {
+  const seen = new Set<string>()
+  for (const t of Object.values(tasks)) {
+    if (!t.isDownloading || isEngineDownloadTask(t)) continue
+    const dedupeKey = t.taskId || t.modelId
+    if (dedupeKey) {
+      seen.add(dedupeKey)
+    }
+  }
+  return seen.size
+}
+
 /** 标准化任务键 */
 function getTaskKey(modelId: string, source?: string): string {
   if (!modelId) return ''
@@ -152,7 +191,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
         [modelId]: initialTaskState,
         [getTaskKey(modelId, source)]: initialTaskState
       }
-      const activeCount = Object.values(nextTasks).filter(t => t.isDownloading).length
+      const activeCount = countUniqueActiveDownloads(nextTasks)
       return { tasks: nextTasks, activeDownloadsCount: activeCount }
     })
 
@@ -205,7 +244,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
               [modelId]: updated,
               [getTaskKey(modelId, source)]: updated
             }
-            const activeCount = Object.values(nextTasks).filter(t => t.isDownloading).length
+            const activeCount = countUniqueActiveDownloads(nextTasks)
             return { tasks: nextTasks, activeDownloadsCount: activeCount }
           })
 
@@ -265,7 +304,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
           [modelId]: updated,
           [getTaskKey(modelId, source)]: updated
         }
-        const activeCount = Object.values(nextTasks).filter(t => t.isDownloading).length
+        const activeCount = countUniqueActiveDownloads(nextTasks)
         return { tasks: nextTasks, activeDownloadsCount: activeCount }
       })
 
@@ -291,13 +330,14 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
         isPaused: true,
         status: 'pending'
       }
+      const nextTasks = {
+        ...state.tasks,
+        [modelId]: updated,
+        [getTaskKey(modelId, prev.source)]: updated
+      }
       return {
-        tasks: {
-          ...state.tasks,
-          [modelId]: updated,
-          [getTaskKey(modelId, prev.source)]: updated
-        },
-        activeDownloadsCount: Math.max(0, state.activeDownloadsCount - 1)
+        tasks: nextTasks,
+        activeDownloadsCount: countUniqueActiveDownloads(nextTasks)
       }
     })
 
@@ -334,7 +374,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
         [modelId]: updated,
         [getTaskKey(modelId, prev.source)]: updated
       }
-      const activeCount = Object.values(nextTasks).filter(t => t.isDownloading).length
+      const activeCount = countUniqueActiveDownloads(nextTasks)
       return { tasks: nextTasks, activeDownloadsCount: activeCount }
     })
 
@@ -385,23 +425,47 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
         isDownloading: false,
         isPaused: false
       }
+      const nextTasks = {
+        ...state.tasks,
+        [modelId]: updated,
+        [getTaskKey(modelId, prev?.source)]: updated
+      }
       return {
-        tasks: {
-          ...state.tasks,
-          [modelId]: updated,
-          [getTaskKey(modelId, prev?.source)]: updated
-        }
+        tasks: nextTasks,
+        activeDownloadsCount: countUniqueActiveDownloads(nextTasks)
       }
     })
   },
 
   syncActiveTasks: async () => {
     try {
+      // 先清理本地 store 中可能残留的旧版引擎任务脏键，确保角标与状态一致
+      set(state => {
+        let removed = false
+        const cleaned: Record<string, ModelDownloadState> = {}
+        for (const [k, v] of Object.entries(state.tasks)) {
+          if (k.startsWith('engine-') || isEngineDownloadTask(v)) {
+            removed = true
+            continue
+          }
+          cleaned[k] = v
+        }
+        if (!removed) return state
+        return {
+          tasks: cleaned,
+          activeDownloadsCount: countUniqueActiveDownloads(cleaned)
+        }
+      })
+
       const backendTasks = await engineApiClient.getDownloadTasks()
       if (!Array.isArray(backendTasks) || backendTasks.length === 0) return
 
       for (const bt of backendTasks) {
-        if (!bt.modelId) continue
+        // 过滤后端共用的引擎下载任务，避免引擎任务混入模型列表并被误判为 HuggingFace 模型下载
+        if (!bt.modelId || isEngineDownloadTask(bt)) continue
+        const normalizedSource: ModelSource = isValidModelSource(bt.source)
+          ? bt.source
+          : 'modelscope'
         const isRunning = bt.status === 'downloading' || bt.status === 'pending'
         const existing = get().tasks[bt.modelId]
 
@@ -410,7 +474,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
 
           const recoveredState: ModelDownloadState = {
             modelId: bt.modelId,
-            source: bt.source,
+            source: normalizedSource,
             taskId: bt.taskId,
             isDownloading: true,
             isPaused: false,
@@ -430,9 +494,9 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
             const nextTasks = {
               ...state.tasks,
               [bt.modelId]: recoveredState,
-              [getTaskKey(bt.modelId, bt.source)]: recoveredState
+              [getTaskKey(bt.modelId, normalizedSource)]: recoveredState
             }
-            const activeCount = Object.values(nextTasks).filter(t => t.isDownloading).length
+            const activeCount = countUniqueActiveDownloads(nextTasks)
             return { tasks: nextTasks, activeDownloadsCount: activeCount }
           })
 
@@ -466,11 +530,11 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
                   const nextTasks = {
                     ...state.tasks,
                     [bt.modelId]: upd,
-                    [getTaskKey(bt.modelId, bt.source)]: upd
+                    [getTaskKey(bt.modelId, normalizedSource)]: upd
                   }
                   return {
                     tasks: nextTasks,
-                    activeDownloadsCount: Object.values(nextTasks).filter(t => t.isDownloading).length
+                    activeDownloadsCount: countUniqueActiveDownloads(nextTasks)
                   }
                 })
 

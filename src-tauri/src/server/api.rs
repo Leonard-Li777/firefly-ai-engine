@@ -2642,6 +2642,56 @@ pub fn parse_content_range_total(header_val: &str) -> Option<u64> {
 const ENGINE_DOWNLOAD_BLOCK_SIZE: u64 = 4 * 1024 * 1024; // 4 MiB
 const ENGINE_DOWNLOAD_CONCURRENCY: usize = 6;
 const ENGINE_DOWNLOAD_MAX_RETRIES: usize = 3;
+/// 连续分块重试耗尽达到该阈值时立即中止当前慢源，保留已落盘分块并快速切源续传
+const ENGINE_DOWNLOAD_FAILOVER_THRESHOLD: usize = 3;
+/// 单源累计分块重试耗尽上限，防止偶发成功重置连续计数导致在劣质慢源上无限滞留
+const ENGINE_DOWNLOAD_TOTAL_FAILURE_THRESHOLD: usize = 5;
+/// 单次分块读取超时（秒），防止慢源/僵死连接无限卡死
+const ENGINE_DOWNLOAD_READ_TIMEOUT_SECS: u64 = 20;
+/// 单个 4MiB 分块墙钟超时（秒），捕获 5-30 KB/s 慢速滴流（每次 read 未超时但整体极慢）
+const ENGINE_DOWNLOAD_BLOCK_TIMEOUT_SECS: u64 = 60;
+
+/// 引擎多包串行下载时的单调进度窗口（如 Windows CUDA 主包 0..38%，cudart 运行库 38..96%）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProgressWindow {
+    pub start_pct: f64,
+    pub span_pct: f64,
+}
+
+impl ProgressWindow {
+    pub const FULL: Self = Self {
+        start_pct: 0.0,
+        span_pct: 100.0,
+    };
+
+    /// 将当前文件的 0..=100 百分比映射到全局单调进度（保留 1 位小数，NaN/无穷大安全回退）
+    pub fn map_percent(&self, file_pct: f64) -> f64 {
+        let safe_file_pct = if file_pct.is_finite() {
+            file_pct.clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let mapped = (self.start_pct + (safe_file_pct / 100.0) * self.span_pct).clamp(0.0, 100.0);
+        (mapped * 10.0).round() / 10.0
+    }
+}
+
+/// 若上一包已通过某镜像源成功下载，将该健康源置顶（其余源保持原有优先级顺序），
+/// 避免 Windows CUDA 第二包（cudart）重新撞上已失败的慢源。
+pub fn reorder_candidate_urls_with_preferred_source(
+    mut urls: Vec<(&'static str, String)>,
+    preferred_source: Option<&str>,
+) -> Vec<(&'static str, String)> {
+    if let Some(pref) = preferred_source {
+        if let Some(pos) = urls.iter().position(|(name, _)| *name == pref) {
+            if pos > 0 {
+                let item = urls.remove(pos);
+                urls.insert(0, item);
+            }
+        }
+    }
+    urls
+}
 
 /// 单流顺序追加下载（作为不支持 Range 或小文件的保底降级逻辑）
 async fn download_single_stream(
@@ -2652,6 +2702,7 @@ async fn download_single_stream(
     existing_len: u64,
     task_id: &str,
     tasks: &DownloadTaskStore,
+    progress_window: ProgressWindow,
 ) -> Result<bool, String> {
     use tokio::io::AsyncWriteExt;
     use futures::StreamExt;
@@ -2702,7 +2753,7 @@ async fn download_single_stream(
                     let mut lock = tasks.lock().await;
                     if let Some(task) = lock.get_mut(task_id) {
                         task.received_bytes = received;
-                        task.percent = (pct * 10.0).round() / 10.0;
+                        task.percent = progress_window.map_percent(pct);
                         task.speed_bps = instant_speed;
                     }
 
@@ -2729,6 +2780,7 @@ async fn download_concurrent_blocks(
     meta_path: &std::path::Path,
     task_id: &str,
     tasks: &DownloadTaskStore,
+    progress_window: ProgressWindow,
 ) -> Result<bool, String> {
     use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
@@ -2761,11 +2813,12 @@ async fn download_concurrent_blocks(
         if let Some(task) = lock.get_mut(task_id) {
             task.total_bytes = total_bytes;
             task.received_bytes = initial_received;
-            task.percent = if total_bytes > 0 {
-                ((initial_received as f64 / total_bytes as f64 * 100.0) * 10.0).round() / 10.0
+            let file_pct = if total_bytes > 0 {
+                (initial_received as f64 / total_bytes as f64 * 100.0).min(100.0)
             } else {
                 0.0
             };
+            task.percent = progress_window.map_percent(file_pct);
         }
     }
 
@@ -2796,6 +2849,8 @@ async fn download_concurrent_blocks(
     let shared_completed = Arc::new(Mutex::new(completed_blocks));
     let received_counter = Arc::new(std::sync::atomic::AtomicU64::new(initial_received));
     let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let consecutive_failures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let total_failures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
     // 启动独立定时器上报进度和速率
     let progress_counter = received_counter.clone();
@@ -2808,7 +2863,7 @@ async fn download_concurrent_blocks(
         let mut speed_prev_bytes = progress_counter.load(std::sync::atomic::Ordering::Relaxed);
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if progress_cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            if progress_cancel.load(std::sync::atomic::Ordering::Acquire) {
                 break;
             }
 
@@ -2825,11 +2880,11 @@ async fn download_concurrent_blocks(
                 let mut lock = progress_tasks.lock().await;
                 if let Some(task) = lock.get_mut(&progress_task_id) {
                     if task.status == DownloadStatus::Canceled {
-                        progress_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                        progress_cancel.store(true, std::sync::atomic::Ordering::Release);
                         break;
                     }
                     task.received_bytes = cur_received;
-                    task.percent = (pct * 10.0).round() / 10.0;
+                    task.percent = progress_window.map_percent(pct);
                     task.speed_bps = instant_speed;
                 }
 
@@ -2851,11 +2906,13 @@ async fn download_concurrent_blocks(
         let w_file = shared_file.clone();
         let w_counter = received_counter.clone();
         let w_cancel = cancel_flag.clone();
+        let w_consecutive_failures = consecutive_failures.clone();
+        let w_total_failures = total_failures.clone();
         let w_meta_path = meta_path.to_path_buf();
 
         let handle = tokio::spawn(async move {
             loop {
-                if w_cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                if w_cancel.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
 
@@ -2875,7 +2932,7 @@ async fn download_concurrent_blocks(
 
                 let mut success = false;
                 for attempt in 1..=ENGINE_DOWNLOAD_MAX_RETRIES {
-                    if w_cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if w_cancel.load(std::sync::atomic::Ordering::Acquire) {
                         break;
                     }
 
@@ -2892,23 +2949,37 @@ async fn download_concurrent_blocks(
                             let mut stream_failed = false;
                             let mut chunk_loaded = 0u64;
 
-                            while let Some(chunk_res) = stream.next().await {
-                                if w_cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                                    stream_failed = true;
-                                    break;
-                                }
-                                match chunk_res {
-                                    Ok(chunk) => {
-                                        chunk_loaded += chunk.len() as u64;
-                                        w_counter.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
-                                        block_data.extend_from_slice(&chunk);
+                            let read_res = tokio::time::timeout(
+                                std::time::Duration::from_secs(ENGINE_DOWNLOAD_BLOCK_TIMEOUT_SECS),
+                                async {
+                                    while let Some(chunk_res) = stream.next().await {
+                                        if w_cancel.load(std::sync::atomic::Ordering::Acquire) {
+                                            stream_failed = true;
+                                            break;
+                                        }
+                                        match chunk_res {
+                                            Ok(chunk) => {
+                                                chunk_loaded += chunk.len() as u64;
+                                                w_counter.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
+                                                block_data.extend_from_slice(&chunk);
+                                            }
+                                            Err(e) => {
+                                                warn!("[Worker-{}] 分块 {} 读取流出错: {}", worker_idx, block_idx, e);
+                                                stream_failed = true;
+                                                break;
+                                            }
+                                        }
                                     }
-                                    Err(e) => {
-                                        warn!("[Worker-{}] 分块 {} 读取流出错: {}", worker_idx, block_idx, e);
-                                        stream_failed = true;
-                                        break;
-                                    }
-                                }
+                                },
+                            )
+                            .await;
+
+                            if read_res.is_err() {
+                                warn!(
+                                    "[Worker-{}] 分块 {} 超过 {}s 墙钟超时（慢速滴流），中止本次尝试",
+                                    worker_idx, block_idx, ENGINE_DOWNLOAD_BLOCK_TIMEOUT_SECS
+                                );
+                                stream_failed = true;
                             }
 
                             if !stream_failed && block_data.len() == expected_len {
@@ -2939,6 +3010,7 @@ async fn download_concurrent_blocks(
                                     }
                                 }
 
+                                w_consecutive_failures.store(0, std::sync::atomic::Ordering::Release);
                                 success = true;
                                 break;
                             } else {
@@ -2961,10 +3033,23 @@ async fn download_concurrent_blocks(
                     tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
                 }
 
-                if !success && !w_cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                if !success && !w_cancel.load(std::sync::atomic::Ordering::Acquire) {
                     warn!("[Worker-{}] 分块 {} 重试超限，重新压回队列尾部", worker_idx, block_idx);
-                    let mut q = w_queue.lock().await;
-                    q.push_back(block_idx);
+                    {
+                        let mut q = w_queue.lock().await;
+                        q.push_back(block_idx);
+                    }
+                    let fails = w_consecutive_failures.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                    let total_fails = w_total_failures.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
+                    if fails >= ENGINE_DOWNLOAD_FAILOVER_THRESHOLD
+                        || total_fails >= ENGINE_DOWNLOAD_TOTAL_FAILURE_THRESHOLD
+                    {
+                        warn!(
+                            "[引擎下载] 当前源分块重试超限（连续 {} 次 / 累计 {} 次），立即中止慢源并触发故障转移续传",
+                            fails, total_fails
+                        );
+                        w_cancel.store(true, std::sync::atomic::Ordering::Release);
+                    }
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     break;
                 }
@@ -2978,7 +3063,7 @@ async fn download_concurrent_blocks(
         let _ = h.await;
     }
 
-    cancel_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    cancel_flag.store(true, std::sync::atomic::Ordering::Release);
     progress_handle.abort();
 
     {
@@ -3006,13 +3091,15 @@ async fn download_concurrent_blocks(
     }
 }
 
-/// 执行带有并发断点续传的引擎包下载（支持多候选包匹配与双轨故障转移：GitHub -> EdgeOne R2）
+/// 执行带有并发断点续传的引擎包下载（支持多候选包匹配、健康源亲和与双轨故障转移：GitHub -> EdgeOne R2）
 async fn download_engine_with_resume_and_failover(
     task_id: &str,
     candidates: &[EngineDownloadCandidate],
     base_engine_dir: &std::path::Path,
     tasks: &DownloadTaskStore,
-) -> Result<(PathBuf, String, String), String> {
+    preferred_source: Option<&str>,
+    progress_window: ProgressWindow,
+) -> Result<(PathBuf, String, String, &'static str), String> {
     // 读取系统环境变量代理（兼容 HTTP_PROXY / HTTPS_PROXY）
     let proxy_url = std::env::var("HTTPS_PROXY")
         .or_else(|_| std::env::var("https_proxy"))
@@ -3021,7 +3108,8 @@ async fn download_engine_with_resume_and_failover(
         .ok();
 
     let mut client_builder = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(15));
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .read_timeout(std::time::Duration::from_secs(ENGINE_DOWNLOAD_READ_TIMEOUT_SECS));
 
     if let Some(ref p) = proxy_url {
         if let Ok(proxy) = reqwest::Proxy::all(p) {
@@ -3047,8 +3135,11 @@ async fn download_engine_with_resume_and_failover(
             let _ = tokio::fs::create_dir_all(parent).await;
         }
 
-        // 双轨候选源：严格 GitHub 优先，遇超时或网络阻断自动降级 EdgeOne R2
-        let candidate_urls = build_candidate_urls(version, filename);
+        // 双轨候选源：默认 GitHub 优先，遇超时或网络阻断自动降级 EdgeOne R2；若前序包已锁定健康源则优先沿用
+        let candidate_urls = reorder_candidate_urls_with_preferred_source(
+            build_candidate_urls(version, filename),
+            preferred_source,
+        );
 
         for (source_name, url) in candidate_urls {
             debug!("[引擎下载] 尝试数据源: {} [{}/{}] URL: {}", source_name, version, filename, url);
@@ -3132,6 +3223,7 @@ async fn download_engine_with_resume_and_failover(
                     &meta_path,
                     task_id,
                     tasks,
+                    progress_window,
                 ).await {
                     Ok(ok) => ok,
                     Err(e) => {
@@ -3144,7 +3236,7 @@ async fn download_engine_with_resume_and_failover(
                 debug!("[引擎下载] 服务端不支持 Range 或文件较小，执行单流断点续传 (源: {})", source_name);
                 if !is_partial {
                     // 服务端返回 200 OK，复用已有 probe_resp 流进行全量写入
-                    match download_single_stream(probe_resp, &part_path, total_bytes, false, 0, task_id, tasks).await {
+                    match download_single_stream(probe_resp, &part_path, total_bytes, false, 0, task_id, tasks, progress_window).await {
                         Ok(ok) => ok,
                         Err(e) => {
                             warn!("[引擎下载] 单流下载失败: {}，准备切换下一个源...", e);
@@ -3165,7 +3257,7 @@ async fn download_engine_with_resume_and_failover(
                         .header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
                     match single_req.send().await {
                         Ok(s_resp) if s_resp.status().is_success() => {
-                            match download_single_stream(s_resp, &part_path, total_bytes, true, existing_len, task_id, tasks).await {
+                            match download_single_stream(s_resp, &part_path, total_bytes, true, existing_len, task_id, tasks, progress_window).await {
                                 Ok(ok) => ok,
                                 Err(e) => {
                                     attempt_logs.push(format!("{}: single-stream resume failed: {}", source_name, e));
@@ -3187,7 +3279,7 @@ async fn download_engine_with_resume_and_failover(
                     return Err(format!("rename completed file failed: {}", e));
                 }
                 debug!("[引擎下载] 成功下载文件: {} (版本: {}, 来源: {})", filename, version, source_name);
-                return Ok((dest_path, version.clone(), filename.clone()));
+                return Ok((dest_path, version.clone(), filename.clone(), source_name));
             } else {
                 warn!("[引擎下载] 源 {} 未完整完成，保留已有片段与元数据，切换下一源断点续传", source_name);
             }
@@ -3287,12 +3379,30 @@ async fn run_engine_download(
 
     debug!("[引擎下载] 启动引擎下载工作流: 任务ID={} 候选数量={}", task_id, candidates.len());
 
+    // Windows CUDA 引擎由主程序包 + 配套 cudart 运行库两包组成，采用单调进度窗口避免第二包归零回跳
+    let needs_cudart = cfg!(windows) && backend.starts_with("cuda");
+    let main_window = if needs_cudart {
+        ProgressWindow { start_pct: 0.0, span_pct: 38.0 }
+    } else {
+        ProgressWindow::FULL
+    };
+    let cudart_window = ProgressWindow { start_pct: 38.0, span_pct: 58.0 };
+    {
+        let mut lock = tasks.lock().await;
+        if let Some(task) = lock.get_mut(&task_id) {
+            task.file_index = 0;
+            task.total_files = if needs_cudart { 2 } else { 1 };
+        }
+    }
+
     // 1. 下载阶段 (支持候选包探测、双轨故障转移与断点续传)
-    let (downloaded_archive_path, final_version, final_filename) = match download_engine_with_resume_and_failover(
+    let (downloaded_archive_path, final_version, final_filename, main_winning_source) = match download_engine_with_resume_and_failover(
         &task_id,
         &candidates,
         &base_engine_dir,
         &tasks,
+        None,
+        main_window,
     ).await {
         Ok(res) => res,
         Err(e) => {
@@ -3316,7 +3426,7 @@ async fn run_engine_download(
     {
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
-            task.percent = 100.0;
+            task.percent = main_window.map_percent(100.0);
             task.current_file_name = Some("extracting_engine".to_string());
         }
     }
@@ -3333,14 +3443,15 @@ async fn run_engine_download(
     }
 
     // 3. 针对 Windows CUDA 引擎，自动下载并解压配套的 cudart 运行时依赖包合并到同一目录
-    if cfg!(windows) && backend.starts_with("cuda") {
+    if needs_cudart {
         let cudart_candidates = resolve_cudart_candidates(&final_version, &final_filename);
 
         debug!("[引擎下载] Windows CUDA 引擎需要配套 cudart 库，开始连带下载: {:?}", cudart_candidates);
         {
             let mut lock = tasks.lock().await;
             if let Some(task) = lock.get_mut(&task_id) {
-                task.percent = 0.0;
+                task.file_index = 1;
+                task.percent = cudart_window.map_percent(0.0);
                 task.status = DownloadStatus::Downloading;
                 task.current_file_name = Some("downloading_cudart".to_string());
             }
@@ -3351,13 +3462,15 @@ async fn run_engine_download(
             &cudart_candidates,
             &base_engine_dir,
             &tasks,
+            Some(main_winning_source),
+            cudart_window,
         ).await {
-            Ok((cudart_path, _cudart_ver, cudart_file)) => {
+            Ok((cudart_path, _cudart_ver, cudart_file, _cudart_source)) => {
                 debug!("[引擎下载] 成功下载 cudart 运行时包: {}，正在解压合并至 {:?}", cudart_file, target_dest_dir);
                 {
                     let mut lock = tasks.lock().await;
                     if let Some(task) = lock.get_mut(&task_id) {
-                        task.percent = 100.0;
+                        task.percent = 98.0;
                         task.current_file_name = Some("extracting_cudart".to_string());
                     }
                 }
@@ -5582,6 +5695,42 @@ mod tests {
         assert!(official_urls[0].1.contains("github.com/ggml-org/llama.cpp/releases/download/b11095"));
         assert_eq!(official_urls[1].0, "r2_cn_mirror");
         assert!(official_urls[1].1.contains("download.iocn.cn/llama-cpp/b11095"));
+    }
+
+    /// 双包单调进度窗口测试：Windows CUDA 主包 (0..38%) 与 cudart (38..96%) 连续递增不归零，且 NaN/无穷大安全回退
+    #[test]
+    fn test_progress_window_monotonic_mapping() {
+        let main_win = ProgressWindow { start_pct: 0.0, span_pct: 38.0 };
+        let cudart_win = ProgressWindow { start_pct: 38.0, span_pct: 58.0 };
+
+        assert_eq!(main_win.map_percent(0.0), 0.0);
+        assert_eq!(main_win.map_percent(50.0), 19.0);
+        assert_eq!(main_win.map_percent(100.0), 38.0);
+        assert_eq!(cudart_win.map_percent(0.0), 38.0);
+        assert_eq!(cudart_win.map_percent(50.0), 67.0);
+        assert_eq!(cudart_win.map_percent(100.0), 96.0);
+        // 越界与非有限输入安全夹紧/回退
+        assert_eq!(ProgressWindow::FULL.map_percent(-10.0), 0.0);
+        assert_eq!(ProgressWindow::FULL.map_percent(150.0), 100.0);
+        assert_eq!(cudart_win.map_percent(f64::NAN), 38.0);
+        assert_eq!(cudart_win.map_percent(f64::INFINITY), 38.0);
+        assert_eq!(cudart_win.map_percent(f64::NEG_INFINITY), 38.0);
+    }
+
+    /// 镜像源亲和重排测试：上一包通过 r2_cn_mirror 成功时，cudart 阶段应将 r2_cn_mirror 置顶
+    #[test]
+    fn test_reorder_candidate_urls_with_preferred_source() {
+        let urls = build_candidate_urls("b13171", "cudart-llama-bin-win-cuda-13.5-x64.zip");
+        let reordered = reorder_candidate_urls_with_preferred_source(urls.clone(), Some("r2_cn_mirror"));
+        assert_eq!(reordered.len(), 2);
+        assert_eq!(reordered[0].0, "r2_cn_mirror");
+        assert_eq!(reordered[1].0, "github_official");
+
+        // 无偏好或未知偏好时保持默认 GitHub 优先
+        let default_order = reorder_candidate_urls_with_preferred_source(urls.clone(), None);
+        assert_eq!(default_order[0].0, "github_official");
+        let unknown_order = reorder_candidate_urls_with_preferred_source(urls, Some("unknown_source"));
+        assert_eq!(unknown_order[0].0, "github_official");
     }
 
     /// 动态候选版本构建测试：根据活跃版本列表推导各架构候选包

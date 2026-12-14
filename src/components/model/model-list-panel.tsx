@@ -35,7 +35,11 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '../ui/tabs'
 import { useEngineStore } from '../../stores/engine-store'
 import { useEngineDownload } from '../../hooks/use-engine-download'
 import { useModelDownload } from '../../hooks/use-model-download'
-import { useModelDownloadStore } from '../../stores/model-download-store'
+import {
+  useModelDownloadStore,
+  isEngineDownloadTask,
+  isValidModelSource
+} from '../../stores/model-download-store'
 import { ModelItem, ModelSource } from '../../api/types'
 import { formatFileSize, formatSpeed, calculateRemainingTime } from '../../lib/utils'
 import { t } from '../../languages'
@@ -1139,11 +1143,12 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
     }
   }, [])
 
-  // 全局下载任务订阅与各源活跃下载计数统计
+  // 全局下载任务订阅与各源活跃下载计数统计（仅统计合法模型下载，排除引擎任务并去重）
   const downloadTasks = useModelDownloadStore(s => s.tasks)
   const downloadingBySource = useMemo(() => {
     let ms = 0
     let hf = 0
+    const seen = new Set<string>()
     let activeTaskDesc: {
       modelId: string
       source: ModelSource
@@ -1151,19 +1156,23 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
       speedBps: number
     } | null = null
     for (const t of Object.values(downloadTasks)) {
-      if (t.isDownloading) {
-        if (t.source === 'huggingface') {
-          hf++
-        } else {
-          ms++
-        }
-        if (!activeTaskDesc) {
-          activeTaskDesc = {
-            modelId: t.modelId,
-            source: (t.source || 'modelscope') as ModelSource,
-            progress: Math.round(t.progress),
-            speedBps: t.speedBps
-          }
+      if (!t.isDownloading || isEngineDownloadTask(t)) continue
+      const dedupeKey = t.taskId || t.modelId
+      if (dedupeKey && seen.has(dedupeKey)) continue
+      if (dedupeKey) seen.add(dedupeKey)
+
+      const taskSource: ModelSource = isValidModelSource(t.source) ? t.source : 'modelscope'
+      if (taskSource === 'huggingface') {
+        hf++
+      } else {
+        ms++
+      }
+      if (!activeTaskDesc) {
+        activeTaskDesc = {
+          modelId: t.modelId,
+          source: taskSource,
+          progress: Math.round(t.progress),
+          speedBps: t.speedBps
         }
       }
     }
@@ -1548,6 +1557,7 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
 
           {/* 跨源下载进行中提示条：当用户切到另一源时，明确告知后台正在下载并允许一键切回 */}
           {downloadingBySource.activeTask &&
+            isValidModelSource(downloadingBySource.activeTask.source) &&
             downloadingBySource.activeTask.source !== activeSource && (
               <div className="mb-4 flex items-center justify-between gap-3 p-3 rounded-xl border border-primary/30 bg-primary/10 text-primary shadow-2xs animate-in fade-in duration-200">
                 <div className="flex items-center gap-2 text-xs font-semibold">
