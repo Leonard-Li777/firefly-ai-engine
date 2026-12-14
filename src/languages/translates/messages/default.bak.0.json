@@ -146,6 +146,7 @@
       "src/App.tsx(9879-9885)",
       "src/components/dashboard/dashboard-view.tsx(17145-17151)",
       "src/components/dashboard/dashboard-view.tsx(18034-18040)",
+      "src/components/dashboard/dashboard-view.tsx(25644-25650)",
       "src/components/dashboard/dashboard-view.tsx(26201-26207)",
       "src/components/dashboard/dashboard-view.tsx(26281-26287)",
       "src/components/dashboard/dashboard-view.tsx(26955-26961)",
@@ -314,6 +315,7 @@
       "src/components/chat/local-chat-view.tsx(4899-4909)",
       "src/components/chat/local-chat-view.tsx(5048-5058)",
       "src/components/chat/local-chat-view.tsx(5169-5179)",
+      "src/components/dashboard/dashboard-view.tsx(11538-11548)",
       "src/components/dashboard/dashboard-view.tsx(12127-12137)",
       "src/components/dashboard/dashboard-view.tsx(12207-12217)",
       "src/components/dashboard/dashboard-view.tsx(12881-12891)",
@@ -905,6 +907,7 @@
       "src/App.tsx(20047-20057)",
       "src/App.tsx(20308-20318)",
       "src/App.tsx(22692-22702)",
+      "src/components/dashboard/dashboard-view.tsx(16933-16943)",
       "src/components/dashboard/dashboard-view.tsx(17488-17498)",
       "src/components/dashboard/dashboard-view.tsx(17568-17578)",
       "src/components/dashboard/dashboard-view.tsx(18242-18252)",
@@ -2915,6 +2918,7 @@
       "src/stores/engine-store.ts(11337-11349)",
       "src/stores/engine-store.ts(11396-11408)",
       "src/stores/engine-store.ts(11581-11593)",
+      "src/stores/engine-store.ts(12200-12212)",
       "src/stores/engine-store.ts(5780-5792)",
       "src/stores/engine-store.ts(6038-6050)",
       "src/stores/engine-store.ts(6160-6172)",
@@ -2956,9 +2960,11 @@
       "src/stores/engine-store.ts(12752-12765)",
       "src/stores/engine-store.ts(12811-12824)",
       "src/stores/engine-store.ts(13019-13032)",
+      "src/stores/engine-store.ts(13652-13665)",
       "src/stores/engine-store.ts(16247-16260)",
       "src/stores/engine-store.ts(16306-16319)",
       "src/stores/engine-store.ts(16545-16558)",
+      "src/stores/engine-store.ts(17178-17191)",
       "src/stores/engine-store.ts(9969-9982)"
     ],
     "$id": 461,
@@ -2992,7 +2998,8 @@
       "src/stores/engine-store.ts(12413-12424)",
       "src/stores/engine-store.ts(12827-12838)",
       "src/stores/engine-store.ts(12886-12897)",
-      "src/stores/engine-store.ts(13094-13105)"
+      "src/stores/engine-store.ts(13094-13105)",
+      "src/stores/engine-store.ts(13727-13738)"
     ],
     "$id": 462,
     "$reviewed": {
@@ -3029,9 +3036,11 @@
       "src/stores/engine-store.ts(13210-13220)",
       "src/stores/engine-store.ts(13269-13279)",
       "src/stores/engine-store.ts(13477-13487)",
+      "src/stores/engine-store.ts(14110-14120)",
       "src/stores/engine-store.ts(17128-17138)",
       "src/stores/engine-store.ts(17187-17197)",
-      "src/stores/engine-store.ts(17426-17436)"
+      "src/stores/engine-store.ts(17426-17436)",
+      "src/stores/engine-store.ts(18059-18069)"
     ],
     "$id": 463,
     "$reviewed": {
@@ -3221,7 +3230,8 @@
       "src/stores/engine-store.ts(20955-20966)",
       "src/stores/engine-store.ts(23212-23223)",
       "src/stores/engine-store.ts(23293-23304)",
-      "src/stores/engine-store.ts(23532-23543)"
+      "src/stores/engine-store.ts(23532-23543)",
+      "src/stores/engine-store.ts(24165-24176)"
     ],
     "$id": 521,
     "$reviewed": {
@@ -3260,7 +3270,8 @@
       "src/stores/engine-store.ts(21043-21053)",
       "src/stores/engine-store.ts(23300-23310)",
       "src/stores/engine-store.ts(23403-23413)",
-      "src/stores/engine-store.ts(23642-23652)"
+      "src/stores/engine-store.ts(23642-23652)",
+      "src/stores/engine-store.ts(24275-24285)"
     ],
     "$id": 522,
     "$reviewed": {
@@ -3299,7 +3310,8 @@
       "src/stores/engine-store.ts(21163-21173)",
       "src/stores/engine-store.ts(23420-23430)",
       "src/stores/engine-store.ts(23545-23555)",
-      "src/stores/engine-store.ts(23784-23794)"
+      "src/stores/engine-store.ts(23784-23794)",
+      "src/stores/engine-store.ts(24417-24427)"
     ],
     "$id": 523,
     "$reviewed": {
@@ -3348,7 +3360,8 @@
       "src/stores/engine-store.ts(24906-24916)",
       "src/stores/engine-store.ts(27163-27173)",
       "src/stores/engine-store.ts(27288-27298)",
-      "src/stores/engine-store.ts(27527-27537)"
+      "src/stores/engine-store.ts(27527-27537)",
+      "src/stores/engine-store.ts(28160-28170)"
     ],
     "$id": 524,
     "$reviewed": {
@@ -3388,7 +3401,8 @@
       "src/stores/engine-store.ts(26102-26112)",
       "src/stores/engine-store.ts(28359-28369)",
       "src/stores/engine-store.ts(28484-28494)",
-      "src/stores/engine-store.ts(28723-28733)"
+      "src/stores/engine-store.ts(28723-28733)",
+      "src/stores/engine-store.ts(29356-29366)"
     ],
     "$id": 525,
     "$reviewed": {
@@ -3428,7 +3442,8 @@
       "src/stores/engine-store.ts(27252-27262)",
       "src/stores/engine-store.ts(29509-29519)",
       "src/stores/engine-store.ts(29634-29644)",
-      "src/stores/engine-store.ts(29873-29883)"
+      "src/stores/engine-store.ts(29873-29883)",
+      "src/stores/engine-store.ts(30506-30516)"
     ],
     "$id": 526,
     "$reviewed": {
@@ -4209,6 +4224,7 @@
       "src/components/api/third-party-api-view.tsx(5887-5894)",
       "src/components/dashboard/dashboard-view.tsx(13873-13880)",
       "src/components/dashboard/dashboard-view.tsx(14762-14769)",
+      "src/components/dashboard/dashboard-view.tsx(22422-22429)",
       "src/components/dashboard/dashboard-view.tsx(22979-22986)",
       "src/components/dashboard/dashboard-view.tsx(23059-23066)",
       "src/components/dashboard/dashboard-view.tsx(23733-23740)",
@@ -4251,6 +4267,7 @@
       "src/components/api/third-party-api-view.tsx(6039-6045)",
       "src/components/dashboard/dashboard-view.tsx(14066-14072)",
       "src/components/dashboard/dashboard-view.tsx(14955-14961)",
+      "src/components/dashboard/dashboard-view.tsx(22610-22616)",
       "src/components/dashboard/dashboard-view.tsx(23167-23173)",
       "src/components/dashboard/dashboard-view.tsx(23247-23253)",
       "src/components/dashboard/dashboard-view.tsx(23921-23927)",
@@ -4419,6 +4436,7 @@
       "src/components/common/Footer.tsx(2881-2903)",
       "src/components/common/Footer.tsx(3798-3820)",
       "src/components/common/Footer.tsx(3801-3823)",
+      "src/components/common/Footer.tsx(3870-3892)",
       "src/components/common/Footer.tsx(3873-3895)",
       "src/components/common/Footer.tsx(3922-3944)"
     ],
@@ -4449,6 +4467,7 @@
       "src/components/common/Footer.tsx(3127-3149)",
       "src/components/common/Footer.tsx(4061-4083)",
       "src/components/common/Footer.tsx(4064-4086)",
+      "src/components/common/Footer.tsx(4133-4155)",
       "src/components/common/Footer.tsx(4136-4158)",
       "src/components/common/Footer.tsx(4194-4216)"
     ],
@@ -4479,6 +4498,7 @@
       "src/components/common/Footer.tsx(3342-3361)",
       "src/components/common/Footer.tsx(4269-4288)",
       "src/components/common/Footer.tsx(4272-4291)",
+      "src/components/common/Footer.tsx(4341-4360)",
       "src/components/common/Footer.tsx(4344-4363)",
       "src/components/common/Footer.tsx(4409-4428)"
     ],
@@ -4509,6 +4529,7 @@
       "src/components/common/Footer.tsx(3593-3611)",
       "src/components/common/Footer.tsx(4512-4530)",
       "src/components/common/Footer.tsx(4515-4533)",
+      "src/components/common/Footer.tsx(4584-4602)",
       "src/components/common/Footer.tsx(4587-4605)",
       "src/components/common/Footer.tsx(4660-4678)"
     ],
@@ -4539,6 +4560,7 @@
       "src/components/common/Footer.tsx(3793-3812)",
       "src/components/common/Footer.tsx(4705-4724)",
       "src/components/common/Footer.tsx(4708-4727)",
+      "src/components/common/Footer.tsx(4777-4796)",
       "src/components/common/Footer.tsx(4780-4799)",
       "src/components/common/Footer.tsx(4860-4879)"
     ],
@@ -4569,6 +4591,7 @@
       "src/components/common/Footer.tsx(3996-4016)",
       "src/components/common/Footer.tsx(4901-4921)",
       "src/components/common/Footer.tsx(4904-4924)",
+      "src/components/common/Footer.tsx(4973-4993)",
       "src/components/common/Footer.tsx(4976-4996)",
       "src/components/common/Footer.tsx(5063-5083)"
     ],
@@ -4599,6 +4622,7 @@
       "src/components/common/Footer.tsx(6906-6923)",
       "src/components/common/Footer.tsx(7745-7762)",
       "src/components/common/Footer.tsx(7748-7765)",
+      "src/components/common/Footer.tsx(7842-7859)",
       "src/components/common/Footer.tsx(7845-7862)",
       "src/components/common/Footer.tsx(7973-7990)"
     ],
@@ -4629,6 +4653,7 @@
       "src/components/common/Footer.tsx(7118-7126)",
       "src/components/common/Footer.tsx(7953-7961)",
       "src/components/common/Footer.tsx(7956-7964)",
+      "src/components/common/Footer.tsx(8050-8058)",
       "src/components/common/Footer.tsx(8053-8061)",
       "src/components/common/Footer.tsx(8185-8193)"
     ],
@@ -4659,6 +4684,7 @@
       "src/components/common/Footer.tsx(7130-7143)",
       "src/components/common/Footer.tsx(7965-7978)",
       "src/components/common/Footer.tsx(7968-7981)",
+      "src/components/common/Footer.tsx(8062-8075)",
       "src/components/common/Footer.tsx(8065-8078)",
       "src/components/common/Footer.tsx(8197-8210)"
     ],
@@ -4690,10 +4716,12 @@
       "src/components/common/Footer.tsx(7933-7969)",
       "src/components/common/Footer.tsx(8456-8492)",
       "src/components/common/Footer.tsx(8459-8495)",
+      "src/components/common/Footer.tsx(8553-8589)",
       "src/components/common/Footer.tsx(8556-8592)",
       "src/components/common/Footer.tsx(8699-8735)",
       "src/components/common/Footer.tsx(8750-8786)",
       "src/components/common/Footer.tsx(8753-8789)",
+      "src/components/common/Footer.tsx(8847-8883)",
       "src/components/common/Footer.tsx(8850-8886)",
       "src/components/common/Footer.tsx(9000-9036)"
     ],
@@ -4724,6 +4752,7 @@
       "src/components/common/Footer.tsx(8653-8686)",
       "src/components/common/Footer.tsx(9456-9489)",
       "src/components/common/Footer.tsx(9459-9492)",
+      "src/components/common/Footer.tsx(9553-9586)",
       "src/components/common/Footer.tsx(9556-9589)",
       "src/components/common/Footer.tsx(9720-9753)"
     ],
@@ -4754,6 +4783,7 @@
       "src/components/common/Footer.tsx(8854-8885)",
       "src/components/common/Footer.tsx(9653-9684)",
       "src/components/common/Footer.tsx(9656-9687)",
+      "src/components/common/Footer.tsx(9750-9781)",
       "src/components/common/Footer.tsx(9753-9784)",
       "src/components/common/Footer.tsx(9921-9952)"
     ],
@@ -4783,6 +4813,7 @@
     "$files": [
       "src/components/common/Footer.tsx(10240-10262)",
       "src/components/common/Footer.tsx(10243-10265)",
+      "src/components/common/Footer.tsx(10337-10359)",
       "src/components/common/Footer.tsx(10340-10362)",
       "src/components/common/Footer.tsx(10524-10546)",
       "src/components/common/Footer.tsx(9457-9479)"
@@ -4813,6 +4844,7 @@
     "$files": [
       "src/components/common/Footer.tsx(10415-10421)",
       "src/components/common/Footer.tsx(10418-10424)",
+      "src/components/common/Footer.tsx(10512-10518)",
       "src/components/common/Footer.tsx(10515-10521)",
       "src/components/common/Footer.tsx(10702-10708)",
       "src/components/common/Footer.tsx(9635-9641)"
@@ -5798,6 +5830,7 @@
       "src/components/dashboard/dashboard-view.tsx(2724-2731)",
       "src/components/dashboard/dashboard-view.tsx(2745-2752)",
       "src/components/dashboard/dashboard-view.tsx(2804-2811)",
+      "src/components/dashboard/dashboard-view.tsx(2830-2837)",
       "src/components/dashboard/dashboard-view.tsx(2837-2844)"
     ],
     "$id": 557,
@@ -5880,6 +5913,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(5369-5394)",
       "src/components/dashboard/dashboard-view.tsx(5449-5474)",
+      "src/components/dashboard/dashboard-view.tsx(5900-5925)",
       "src/components/dashboard/dashboard-view.tsx(6123-6148)",
       "src/components/dashboard/dashboard-view.tsx(6311-6336)"
     ],
@@ -5909,6 +5943,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(5408-5439)",
       "src/components/dashboard/dashboard-view.tsx(5488-5519)",
+      "src/components/dashboard/dashboard-view.tsx(5939-5970)",
       "src/components/dashboard/dashboard-view.tsx(6162-6193)",
       "src/components/dashboard/dashboard-view.tsx(6351-6382)"
     ],
@@ -5940,6 +5975,7 @@
       "src/components/dashboard/dashboard-view.tsx(4616-4633)",
       "src/components/dashboard/dashboard-view.tsx(5600-5617)",
       "src/components/dashboard/dashboard-view.tsx(5680-5697)",
+      "src/components/dashboard/dashboard-view.tsx(6131-6148)",
       "src/components/dashboard/dashboard-view.tsx(6354-6371)",
       "src/components/dashboard/dashboard-view.tsx(6551-6568)"
     ],
@@ -5971,6 +6007,7 @@
       "src/components/dashboard/dashboard-view.tsx(4739-4760)",
       "src/components/dashboard/dashboard-view.tsx(5751-5772)",
       "src/components/dashboard/dashboard-view.tsx(5831-5852)",
+      "src/components/dashboard/dashboard-view.tsx(6282-6303)",
       "src/components/dashboard/dashboard-view.tsx(6505-6526)",
       "src/components/dashboard/dashboard-view.tsx(6674-6695)",
       "src/components/dashboard/dashboard-view.tsx(6707-6728)"
@@ -6003,11 +6040,13 @@
       "src/components/dashboard/dashboard-view.tsx(4823-4833)",
       "src/components/dashboard/dashboard-view.tsx(5833-5843)",
       "src/components/dashboard/dashboard-view.tsx(5913-5923)",
+      "src/components/dashboard/dashboard-view.tsx(6364-6374)",
       "src/components/dashboard/dashboard-view.tsx(6587-6597)",
       "src/components/dashboard/dashboard-view.tsx(6758-6768)",
       "src/components/dashboard/dashboard-view.tsx(6791-6801)",
       "src/stores/engine-store.ts(32613-32623)",
-      "src/stores/engine-store.ts(32852-32862)"
+      "src/stores/engine-store.ts(32852-32862)",
+      "src/stores/engine-store.ts(33471-33481)"
     ],
     "$id": 560,
     "$reviewed": {
@@ -6041,6 +6080,8 @@
       "src/components/dashboard/dashboard-view.tsx(5994-6002)",
       "src/components/dashboard/dashboard-view.tsx(6009-6017)",
       "src/components/dashboard/dashboard-view.tsx(6074-6082)",
+      "src/components/dashboard/dashboard-view.tsx(6482-6490)",
+      "src/components/dashboard/dashboard-view.tsx(6547-6555)",
       "src/components/dashboard/dashboard-view.tsx(6683-6691)",
       "src/components/dashboard/dashboard-view.tsx(6748-6756)",
       "src/components/dashboard/dashboard-view.tsx(6857-6865)",
@@ -6076,6 +6117,7 @@
       "src/components/dashboard/dashboard-view.tsx(5226-5240)",
       "src/components/dashboard/dashboard-view.tsx(6220-6234)",
       "src/components/dashboard/dashboard-view.tsx(6300-6314)",
+      "src/components/dashboard/dashboard-view.tsx(6795-6809)",
       "src/components/dashboard/dashboard-view.tsx(6974-6988)",
       "src/components/dashboard/dashboard-view.tsx(7161-7175)",
       "src/components/dashboard/dashboard-view.tsx(7194-7208)"
@@ -6107,6 +6149,7 @@
       "src/components/dashboard/dashboard-view.tsx(10009-10021)",
       "src/components/dashboard/dashboard-view.tsx(5853-5865)",
       "src/components/dashboard/dashboard-view.tsx(6342-6354)",
+      "src/components/dashboard/dashboard-view.tsx(8377-8389)",
       "src/components/dashboard/dashboard-view.tsx(8966-8978)",
       "src/components/dashboard/dashboard-view.tsx(9046-9058)",
       "src/components/dashboard/dashboard-view.tsx(9720-9732)",
@@ -6142,7 +6185,8 @@
       "src/components/dashboard/dashboard-view.tsx(11293-11305)",
       "src/components/dashboard/dashboard-view.tsx(11429-11441)",
       "src/components/dashboard/dashboard-view.tsx(6821-6833)",
-      "src/components/dashboard/dashboard-view.tsx(7710-7722)"
+      "src/components/dashboard/dashboard-view.tsx(7710-7722)",
+      "src/components/dashboard/dashboard-view.tsx(9765-9777)"
     ],
     "$id": 564,
     "$reviewed": {
@@ -6174,7 +6218,8 @@
       "src/components/dashboard/dashboard-view.tsx(11370-11381)",
       "src/components/dashboard/dashboard-view.tsx(11506-11517)",
       "src/components/dashboard/dashboard-view.tsx(6898-6909)",
-      "src/components/dashboard/dashboard-view.tsx(7787-7798)"
+      "src/components/dashboard/dashboard-view.tsx(7787-7798)",
+      "src/components/dashboard/dashboard-view.tsx(9840-9851)"
     ],
     "$id": 565,
     "$reviewed": {
@@ -6206,7 +6251,8 @@
       "src/components/dashboard/dashboard-view.tsx(11461-11467)",
       "src/components/dashboard/dashboard-view.tsx(11597-11603)",
       "src/components/dashboard/dashboard-view.tsx(6989-6995)",
-      "src/components/dashboard/dashboard-view.tsx(7878-7884)"
+      "src/components/dashboard/dashboard-view.tsx(7878-7884)",
+      "src/components/dashboard/dashboard-view.tsx(9929-9935)"
     ],
     "$id": 566,
     "$reviewed": {
@@ -6238,7 +6284,8 @@
       "src/components/dashboard/dashboard-view.tsx(11498-11505)",
       "src/components/dashboard/dashboard-view.tsx(11634-11641)",
       "src/components/dashboard/dashboard-view.tsx(7026-7033)",
-      "src/components/dashboard/dashboard-view.tsx(7915-7922)"
+      "src/components/dashboard/dashboard-view.tsx(7915-7922)",
+      "src/components/dashboard/dashboard-view.tsx(9965-9972)"
     ],
     "$id": 567,
     "$reviewed": {
@@ -6264,6 +6311,7 @@
     "fr-FR": "Le processus d'inférence principal llama.cpp fournit des réponses d'interface HTTP compatibles OpenAI",
     "ko-KR": "핵심 llama.cpp 추론 프로세스는 OpenAI 호환 HTTP 인터페이스 응답을 제공합니다.",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(10129-10174)",
       "src/components/dashboard/dashboard-view.tsx(10718-10763)",
       "src/components/dashboard/dashboard-view.tsx(10798-10843)",
       "src/components/dashboard/dashboard-view.tsx(11472-11517)",
@@ -6296,6 +6344,7 @@
     "fr-FR": "Arrêter le service",
     "ko-KR": "서비스 중지",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(10921-10929)",
       "src/components/dashboard/dashboard-view.tsx(11510-11518)",
       "src/components/dashboard/dashboard-view.tsx(11590-11598)",
       "src/components/dashboard/dashboard-view.tsx(12264-12272)",
@@ -6328,6 +6377,7 @@
     "fr-FR": "Démarrer le service",
     "ko-KR": "서비스 시작",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(11552-11560)",
       "src/components/dashboard/dashboard-view.tsx(12141-12149)",
       "src/components/dashboard/dashboard-view.tsx(12221-12229)",
       "src/components/dashboard/dashboard-view.tsx(12895-12903)",
@@ -6360,6 +6410,7 @@
     "fr-FR": "Le moteur d'inférence d'IA est en cours de téléchargement",
     "ko-KR": "인공 지능 추론 엔진이 다운로드 중입니다",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(12276-12292)",
       "src/components/dashboard/dashboard-view.tsx(12858-12874)",
       "src/components/dashboard/dashboard-view.tsx(12938-12954)",
       "src/components/dashboard/dashboard-view.tsx(13612-13628)",
@@ -6390,6 +6441,7 @@
     "fr-FR": "Le modèle est prêt, mais le moteur llama.cpp adapté à votre matériel est encore en cours de téléchargement et de déploiement (progression actuelle : {progress}%). Veuillez attendre la fin avant de démarrer le service.",
     "ko-KR": "모델은 준비되었지만 하드웨어에 맞는 llama.cpp 엔진을 다운로드 및 배포 중입니다(현재 진행률 {progress}%). 완료된 후 서비스를 시작해 주세요.",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(12440-12532)",
       "src/components/dashboard/dashboard-view.tsx(13022-13114)",
       "src/components/dashboard/dashboard-view.tsx(13102-13194)",
       "src/components/dashboard/dashboard-view.tsx(13776-13868)",
@@ -6420,6 +6472,7 @@
     "fr-FR": "Allez vérifier la progression du téléchargement du moteur",
     "ko-KR": "엔진 다운로드 진행률 확인으로 이동",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(13078-13092)",
       "src/components/dashboard/dashboard-view.tsx(13660-13674)",
       "src/components/dashboard/dashboard-view.tsx(13740-13754)",
       "src/components/dashboard/dashboard-view.tsx(14414-14428)",
@@ -6450,6 +6503,7 @@
     "fr-FR": "Le moteur d'inférence d'IA installé n'est pas détecté",
     "ko-KR": "설치된 인공지능 추론 엔진이 감지되지 않았습니다",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(13688-13708)",
       "src/components/dashboard/dashboard-view.tsx(14261-14281)",
       "src/components/dashboard/dashboard-view.tsx(14341-14361)",
       "src/components/dashboard/dashboard-view.tsx(15015-15035)",
@@ -6480,6 +6534,7 @@
     "fr-FR": "Un modèle disponible a été détecté, mais aucun moteur d'inférence n'est encore installé. Pour exécuter des modèles d'IA en local, vous devez d'abord installer le moteur llama.cpp adapté à votre matériel actuel.",
     "ko-KR": "사용 가능한 모델이 감지되었지만 추론 엔진이 아직 설치되지 않았습니다. 로컬에서 AI 모델을 실행하려면 먼저 현재 하드웨어에 맞는 llama.cpp 엔진을 설치해야 합니다.",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(13856-13941)",
       "src/components/dashboard/dashboard-view.tsx(14429-14514)",
       "src/components/dashboard/dashboard-view.tsx(14509-14594)",
       "src/components/dashboard/dashboard-view.tsx(15183-15268)",
@@ -6510,6 +6565,7 @@
     "fr-FR": "Aller au moteur de téléchargement",
     "ko-KR": "다운로드 엔진으로 이동",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(14425-14435)",
       "src/components/dashboard/dashboard-view.tsx(14998-15008)",
       "src/components/dashboard/dashboard-view.tsx(15078-15088)",
       "src/components/dashboard/dashboard-view.tsx(15752-15762)",
@@ -6540,6 +6596,7 @@
     "fr-FR": "Le modèle d'IA est en cours de téléchargement",
     "ko-KR": "인공지능 모델 다운로드 중",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(14992-15006)",
       "src/components/dashboard/dashboard-view.tsx(15556-15570)",
       "src/components/dashboard/dashboard-view.tsx(15636-15650)",
       "src/components/dashboard/dashboard-view.tsx(16310-16324)",
@@ -6570,6 +6627,7 @@
     "fr-FR": "Il n'y a actuellement aucun modèle local prêt, et le modèle est en cours de téléchargement en arrière-plan. Veuillez attendre qu'il soit terminé avant de commencer le service.",
     "ko-KR": "현재 준비된 로컬 모델이 없으며 모델이 백그라운드에서 다운로드되고 있습니다. 이 서비스를 시작하기 전에 완료 될 때까지 기다려주십시오.",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(15154-15193)",
       "src/components/dashboard/dashboard-view.tsx(15718-15757)",
       "src/components/dashboard/dashboard-view.tsx(15798-15837)",
       "src/components/dashboard/dashboard-view.tsx(16472-16511)",
@@ -6600,6 +6658,7 @@
     "fr-FR": "Aller pour voir la progression du modèle",
     "ko-KR": "모델 진행률 보기로 이동",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(15659-15671)",
       "src/components/dashboard/dashboard-view.tsx(16223-16235)",
       "src/components/dashboard/dashboard-view.tsx(16303-16315)",
       "src/components/dashboard/dashboard-view.tsx(16977-16989)",
@@ -6630,6 +6689,7 @@
     "fr-FR": "Le modèle d'IA téléchargé n'a pas été détecté",
     "ko-KR": "다운로드한 인공지능 모델이 감지되지 않았습니다",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(16266-16284)",
       "src/components/dashboard/dashboard-view.tsx(16821-16839)",
       "src/components/dashboard/dashboard-view.tsx(16901-16919)",
       "src/components/dashboard/dashboard-view.tsx(17575-17593)",
@@ -6660,6 +6720,7 @@
     "fr-FR": "Avant de démarrer le service d'inférence IA locale, veuillez vous rendre sur la page \"Gestion des modèles\" pour télécharger le modèle.",
     "ko-KR": "로컬 인공지능 추론 서비스를 시작하기 전에\"모델 관리\"페이지로 이동하여 모델을 다운로드하십시오.",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(16432-16467)",
       "src/components/dashboard/dashboard-view.tsx(16987-17022)",
       "src/components/dashboard/dashboard-view.tsx(17067-17102)",
       "src/components/dashboard/dashboard-view.tsx(17741-17776)",
@@ -6691,6 +6752,7 @@
     "ko-KR": "서비스 시작 실패",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(10196-10206)",
+      "src/components/dashboard/dashboard-view.tsx(17473-17483)",
       "src/components/dashboard/dashboard-view.tsx(18028-18038)",
       "src/components/dashboard/dashboard-view.tsx(18108-18118)",
       "src/components/dashboard/dashboard-view.tsx(18782-18792)",
@@ -6722,6 +6784,7 @@
     "fr-FR": "Afficher le journal d'exécution",
     "ko-KR": "실행 로그 보기",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(18099-18109)",
       "src/components/dashboard/dashboard-view.tsx(18656-18666)",
       "src/components/dashboard/dashboard-view.tsx(18736-18746)",
       "src/components/dashboard/dashboard-view.tsx(19410-19420)",
@@ -6757,6 +6820,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(10155-10167)",
       "src/components/dashboard/dashboard-view.tsx(11044-11056)",
+      "src/components/dashboard/dashboard-view.tsx(18751-18763)",
       "src/components/dashboard/dashboard-view.tsx(19308-19320)",
       "src/components/dashboard/dashboard-view.tsx(19388-19400)",
       "src/components/dashboard/dashboard-view.tsx(20062-20074)",
@@ -6789,6 +6853,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(10785-10802)",
       "src/components/dashboard/dashboard-view.tsx(11674-11691)",
+      "src/components/dashboard/dashboard-view.tsx(19397-19414)",
       "src/components/dashboard/dashboard-view.tsx(19954-19971)",
       "src/components/dashboard/dashboard-view.tsx(20034-20051)",
       "src/components/dashboard/dashboard-view.tsx(20708-20725)",
@@ -6821,6 +6886,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(11245-11259)",
       "src/components/dashboard/dashboard-view.tsx(12134-12148)",
+      "src/components/dashboard/dashboard-view.tsx(19848-19862)",
       "src/components/dashboard/dashboard-view.tsx(20405-20419)",
       "src/components/dashboard/dashboard-view.tsx(20485-20499)",
       "src/components/dashboard/dashboard-view.tsx(21159-21173)",
@@ -6853,6 +6919,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(11698-11710)",
       "src/components/dashboard/dashboard-view.tsx(12587-12599)",
+      "src/components/dashboard/dashboard-view.tsx(20292-20304)",
       "src/components/dashboard/dashboard-view.tsx(20849-20861)",
       "src/components/dashboard/dashboard-view.tsx(20929-20941)",
       "src/components/dashboard/dashboard-view.tsx(21603-21615)",
@@ -6885,6 +6952,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(12148-12167)",
       "src/components/dashboard/dashboard-view.tsx(13037-13056)",
+      "src/components/dashboard/dashboard-view.tsx(20733-20752)",
       "src/components/dashboard/dashboard-view.tsx(21290-21309)",
       "src/components/dashboard/dashboard-view.tsx(21370-21389)",
       "src/components/dashboard/dashboard-view.tsx(22044-22063)",
@@ -6917,6 +6985,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(12608-12629)",
       "src/components/dashboard/dashboard-view.tsx(13497-13518)",
+      "src/components/dashboard/dashboard-view.tsx(21184-21205)",
       "src/components/dashboard/dashboard-view.tsx(21741-21762)",
       "src/components/dashboard/dashboard-view.tsx(21821-21842)",
       "src/components/dashboard/dashboard-view.tsx(22495-22516)",
@@ -6949,6 +7018,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(13357-13367)",
       "src/components/dashboard/dashboard-view.tsx(14246-14256)",
+      "src/components/dashboard/dashboard-view.tsx(21919-21929)",
       "src/components/dashboard/dashboard-view.tsx(22476-22486)",
       "src/components/dashboard/dashboard-view.tsx(22556-22566)",
       "src/components/dashboard/dashboard-view.tsx(23230-23240)",
@@ -6981,6 +7051,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(14596-14620)",
       "src/components/dashboard/dashboard-view.tsx(15485-15509)",
+      "src/components/dashboard/dashboard-view.tsx(23128-23152)",
       "src/components/dashboard/dashboard-view.tsx(23685-23709)",
       "src/components/dashboard/dashboard-view.tsx(23765-23789)",
       "src/components/dashboard/dashboard-view.tsx(24439-24463)",
@@ -7013,6 +7084,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(15415-15424)",
       "src/components/dashboard/dashboard-view.tsx(16304-16313)",
+      "src/components/dashboard/dashboard-view.tsx(23930-23939)",
       "src/components/dashboard/dashboard-view.tsx(24487-24496)",
       "src/components/dashboard/dashboard-view.tsx(24567-24576)",
       "src/components/dashboard/dashboard-view.tsx(25241-25250)",
@@ -7045,6 +7117,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(15760-15767)",
       "src/components/dashboard/dashboard-view.tsx(16649-16656)",
+      "src/components/dashboard/dashboard-view.tsx(24236-24243)",
       "src/components/dashboard/dashboard-view.tsx(24793-24800)",
       "src/components/dashboard/dashboard-view.tsx(24873-24880)",
       "src/components/dashboard/dashboard-view.tsx(25547-25554)",
@@ -7077,6 +7150,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(15998-16012)",
       "src/components/dashboard/dashboard-view.tsx(16887-16901)",
+      "src/components/dashboard/dashboard-view.tsx(24469-24483)",
       "src/components/dashboard/dashboard-view.tsx(25026-25040)",
       "src/components/dashboard/dashboard-view.tsx(25106-25120)",
       "src/components/dashboard/dashboard-view.tsx(25780-25794)",
@@ -7109,6 +7183,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(16674-16684)",
       "src/components/dashboard/dashboard-view.tsx(17563-17573)",
+      "src/components/dashboard/dashboard-view.tsx(25133-25143)",
       "src/components/dashboard/dashboard-view.tsx(25690-25700)",
       "src/components/dashboard/dashboard-view.tsx(25770-25780)",
       "src/components/dashboard/dashboard-view.tsx(26444-26454)",
@@ -7141,6 +7216,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(17155-17162)",
       "src/components/dashboard/dashboard-view.tsx(18044-18051)",
+      "src/components/dashboard/dashboard-view.tsx(25654-25661)",
       "src/components/dashboard/dashboard-view.tsx(26211-26218)",
       "src/components/dashboard/dashboard-view.tsx(26291-26298)",
       "src/components/dashboard/dashboard-view.tsx(26965-26972)",
@@ -7173,6 +7249,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(17348-17358)",
       "src/components/dashboard/dashboard-view.tsx(18237-18247)",
+      "src/components/dashboard/dashboard-view.tsx(25884-25894)",
       "src/components/dashboard/dashboard-view.tsx(26441-26451)",
       "src/components/dashboard/dashboard-view.tsx(26521-26531)",
       "src/components/dashboard/dashboard-view.tsx(27195-27205)",
@@ -7205,6 +7282,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(18008-18020)",
       "src/components/dashboard/dashboard-view.tsx(18897-18909)",
+      "src/components/dashboard/dashboard-view.tsx(26532-26544)",
       "src/components/dashboard/dashboard-view.tsx(27089-27101)",
       "src/components/dashboard/dashboard-view.tsx(27169-27181)",
       "src/components/dashboard/dashboard-view.tsx(27843-27855)",
@@ -7237,6 +7315,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(18393-18408)",
       "src/components/dashboard/dashboard-view.tsx(19282-19297)",
+      "src/components/dashboard/dashboard-view.tsx(26910-26925)",
       "src/components/dashboard/dashboard-view.tsx(27467-27482)",
       "src/components/dashboard/dashboard-view.tsx(27547-27562)",
       "src/components/dashboard/dashboard-view.tsx(28221-28236)",
@@ -7269,6 +7348,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(19221-19240)",
       "src/components/dashboard/dashboard-view.tsx(20110-20129)",
+      "src/components/dashboard/dashboard-view.tsx(27721-27740)",
       "src/components/dashboard/dashboard-view.tsx(28278-28297)",
       "src/components/dashboard/dashboard-view.tsx(28358-28377)",
       "src/components/dashboard/dashboard-view.tsx(29032-29051)",
@@ -7301,6 +7381,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(19402-19413)",
       "src/components/dashboard/dashboard-view.tsx(20291-20302)",
+      "src/components/dashboard/dashboard-view.tsx(27899-27910)",
       "src/components/dashboard/dashboard-view.tsx(28456-28467)",
       "src/components/dashboard/dashboard-view.tsx(28536-28547)",
       "src/components/dashboard/dashboard-view.tsx(29210-29221)",
@@ -7333,6 +7414,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(19816-19825)",
       "src/components/dashboard/dashboard-view.tsx(20705-20714)",
+      "src/components/dashboard/dashboard-view.tsx(28302-28311)",
       "src/components/dashboard/dashboard-view.tsx(28859-28868)",
       "src/components/dashboard/dashboard-view.tsx(28939-28948)",
       "src/components/dashboard/dashboard-view.tsx(29613-29622)",
@@ -7367,11 +7449,13 @@
       "src/components/dashboard/dashboard-view.tsx(21216-21224)",
       "src/components/dashboard/dashboard-view.tsx(22417-22425)",
       "src/components/dashboard/dashboard-view.tsx(23306-23314)",
+      "src/components/dashboard/dashboard-view.tsx(28819-28827)",
       "src/components/dashboard/dashboard-view.tsx(29376-29384)",
       "src/components/dashboard/dashboard-view.tsx(29456-29464)",
       "src/components/dashboard/dashboard-view.tsx(30130-30138)",
       "src/components/dashboard/dashboard-view.tsx(30483-30491)",
       "src/components/dashboard/dashboard-view.tsx(30850-30858)",
+      "src/components/dashboard/dashboard-view.tsx(30996-31004)",
       "src/components/dashboard/dashboard-view.tsx(31553-31561)",
       "src/components/dashboard/dashboard-view.tsx(31633-31641)",
       "src/components/dashboard/dashboard-view.tsx(32307-32315)",
@@ -7404,6 +7488,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(20561-20571)",
       "src/components/dashboard/dashboard-view.tsx(21450-21460)",
+      "src/components/dashboard/dashboard-view.tsx(29123-29133)",
       "src/components/dashboard/dashboard-view.tsx(29680-29690)",
       "src/components/dashboard/dashboard-view.tsx(29760-29770)",
       "src/components/dashboard/dashboard-view.tsx(30434-30444)",
@@ -7436,6 +7521,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(20575-20583)",
       "src/components/dashboard/dashboard-view.tsx(21464-21472)",
+      "src/components/dashboard/dashboard-view.tsx(29137-29145)",
       "src/components/dashboard/dashboard-view.tsx(29694-29702)",
       "src/components/dashboard/dashboard-view.tsx(29774-29782)",
       "src/components/dashboard/dashboard-view.tsx(30448-30456)",
@@ -7468,6 +7554,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(21286-21302)",
       "src/components/dashboard/dashboard-view.tsx(22175-22191)",
+      "src/components/dashboard/dashboard-view.tsx(29833-29849)",
       "src/components/dashboard/dashboard-view.tsx(30390-30406)",
       "src/components/dashboard/dashboard-view.tsx(30470-30486)",
       "src/components/dashboard/dashboard-view.tsx(31144-31160)",
@@ -7500,6 +7587,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(21462-21468)",
       "src/components/dashboard/dashboard-view.tsx(22351-22357)",
+      "src/components/dashboard/dashboard-view.tsx(30026-30032)",
       "src/components/dashboard/dashboard-view.tsx(30583-30589)",
       "src/components/dashboard/dashboard-view.tsx(30663-30669)",
       "src/components/dashboard/dashboard-view.tsx(31337-31343)",
@@ -7532,6 +7620,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(21513-21519)",
       "src/components/dashboard/dashboard-view.tsx(22402-22408)",
+      "src/components/dashboard/dashboard-view.tsx(30077-30083)",
       "src/components/dashboard/dashboard-view.tsx(30634-30640)",
       "src/components/dashboard/dashboard-view.tsx(30714-30720)",
       "src/components/dashboard/dashboard-view.tsx(31388-31394)",
@@ -7564,6 +7653,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(21525-21534)",
       "src/components/dashboard/dashboard-view.tsx(22414-22423)",
+      "src/components/dashboard/dashboard-view.tsx(30109-30118)",
       "src/components/dashboard/dashboard-view.tsx(30666-30675)",
       "src/components/dashboard/dashboard-view.tsx(30746-30755)",
       "src/components/dashboard/dashboard-view.tsx(31420-31429)",
@@ -7596,6 +7686,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(21936-21945)",
       "src/components/dashboard/dashboard-view.tsx(22825-22834)",
+      "src/components/dashboard/dashboard-view.tsx(30509-30518)",
       "src/components/dashboard/dashboard-view.tsx(31066-31075)",
       "src/components/dashboard/dashboard-view.tsx(31146-31155)",
       "src/components/dashboard/dashboard-view.tsx(31820-31829)",
@@ -7628,6 +7719,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(22628-22638)",
       "src/components/dashboard/dashboard-view.tsx(23517-23527)",
+      "src/components/dashboard/dashboard-view.tsx(31260-31270)",
       "src/components/dashboard/dashboard-view.tsx(31817-31827)",
       "src/components/dashboard/dashboard-view.tsx(31897-31907)",
       "src/components/dashboard/dashboard-view.tsx(32571-32581)",
@@ -15564,8 +15656,10 @@
       "src/stores/engine-store.ts(6654-6680)",
       "src/stores/engine-store.ts(7082-7108)",
       "src/stores/engine-store.ts(7141-7167)",
+      "src/stores/engine-store.ts(7739-7765)",
       "src/stores/engine-store.ts(7813-7839)",
-      "src/stores/engine-store.ts(7872-7898)"
+      "src/stores/engine-store.ts(7872-7898)",
+      "src/stores/engine-store.ts(8470-8496)"
     ],
     "$id": 1472,
     "$reviewed": {
@@ -15595,8 +15689,10 @@
       "src/stores/engine-store.ts(6694-6721)",
       "src/stores/engine-store.ts(7122-7149)",
       "src/stores/engine-store.ts(7181-7208)",
+      "src/stores/engine-store.ts(7779-7806)",
       "src/stores/engine-store.ts(7853-7880)",
-      "src/stores/engine-store.ts(7912-7939)"
+      "src/stores/engine-store.ts(7912-7939)",
+      "src/stores/engine-store.ts(8510-8537)"
     ],
     "$id": 1473,
     "$reviewed": {
@@ -15624,7 +15720,8 @@
     "$files": [
       "src/stores/engine-store.ts(7103-7135)",
       "src/stores/engine-store.ts(8262-8294)",
-      "src/stores/engine-store.ts(8321-8353)"
+      "src/stores/engine-store.ts(8321-8353)",
+      "src/stores/engine-store.ts(8919-8951)"
     ],
     "$id": 1474,
     "$reviewed": {
@@ -15742,9 +15839,11 @@
       "src/stores/engine-store.ts(13303-13324)",
       "src/stores/engine-store.ts(13362-13383)",
       "src/stores/engine-store.ts(13570-13591)",
+      "src/stores/engine-store.ts(14203-14224)",
       "src/stores/engine-store.ts(17244-17265)",
       "src/stores/engine-store.ts(17303-17324)",
-      "src/stores/engine-store.ts(17542-17563)"
+      "src/stores/engine-store.ts(17542-17563)",
+      "src/stores/engine-store.ts(18175-18196)"
     ],
     "$id": 1478,
     "$reviewed": {
@@ -15911,7 +16010,8 @@
     "$files": [
       "src/api/download-task-poller.ts(1550-1559)",
       "src/lib/backend-i18n.ts(8027-8036)",
-      "src/lib/backend-i18n.ts(8804-8813)"
+      "src/lib/backend-i18n.ts(8804-8813)",
+      "src/lib/backend-i18n.ts(8997-9006)"
     ],
     "$id": 1612,
     "$reviewed": {
@@ -16602,6 +16702,7 @@
     "$files": [
       "src/lib/backend-i18n.ts(10737-10811)",
       "src/lib/backend-i18n.ts(11514-11588)",
+      "src/lib/backend-i18n.ts(11707-11781)",
       "src/lib/backend-i18n.ts(3714-3792)",
       "src/lib/backend-i18n.ts(4398-4476)"
     ],
@@ -16631,6 +16732,7 @@
     "$files": [
       "src/lib/backend-i18n.ts(10921-10992)",
       "src/lib/backend-i18n.ts(11726-11797)",
+      "src/lib/backend-i18n.ts(11919-11990)",
       "src/lib/backend-i18n.ts(3917-3979)",
       "src/lib/backend-i18n.ts(4601-4663)"
     ],
@@ -16660,6 +16762,7 @@
     "$files": [
       "src/lib/backend-i18n.ts(11106-11161)",
       "src/lib/backend-i18n.ts(11939-11994)",
+      "src/lib/backend-i18n.ts(12132-12187)",
       "src/lib/backend-i18n.ts(4054-4109)",
       "src/lib/backend-i18n.ts(4738-4793)"
     ],
@@ -16689,6 +16792,7 @@
     "$files": [
       "src/lib/backend-i18n.ts(11286-11360)",
       "src/lib/backend-i18n.ts(12147-12221)",
+      "src/lib/backend-i18n.ts(12340-12414)",
       "src/lib/backend-i18n.ts(4192-4257)",
       "src/lib/backend-i18n.ts(4876-4941)"
     ],
@@ -16718,6 +16822,7 @@
     "$files": [
       "src/lib/backend-i18n.ts(11470-11507)",
       "src/lib/backend-i18n.ts(12359-12396)",
+      "src/lib/backend-i18n.ts(12552-12589)",
       "src/lib/backend-i18n.ts(4335-4372)",
       "src/lib/backend-i18n.ts(5019-5056)"
     ],
@@ -16744,7 +16849,11 @@
     "de-DE": "Die installierte Engine, die dem Computer-Backend {backend} entspricht, wurde nicht gefunden. Bitte laden Sie es zuerst herunter und installieren Sie es.",
     "fr-FR": "Le moteur installé correspondant au backend informatique {backend} n'a pas été trouvé. Veuillez d'abord le télécharger et l'installer.",
     "ko-KR": "컴퓨팅 백엔드 {backend}에 해당하는 설치된 엔진을 찾을 수 없습니다. 먼저 다운로드하여 설치해 주세요.",
-    "$files": ["src/lib/backend-i18n.ts(6011-6048)", "src/lib/backend-i18n.ts(6718-6755)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6011-6048)",
+      "src/lib/backend-i18n.ts(6718-6755)",
+      "src/lib/backend-i18n.ts(6911-6948)"
+    ],
     "$id": 1645,
     "$reviewed": {
       "ar-EG": "a101827d",
@@ -16768,7 +16877,11 @@
     "de-DE": "Der Dienst konnte nach dem Engine-Wechsel nicht gestartet werden: {detail}",
     "fr-FR": "Échec du démarrage du service après le changement de moteur : {detail}",
     "ko-KR": "엔진 전환 후 서비스 시작 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(6151-6176)", "src/lib/backend-i18n.ts(6872-6897)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6151-6176)",
+      "src/lib/backend-i18n.ts(6872-6897)",
+      "src/lib/backend-i18n.ts(7065-7090)"
+    ],
     "$id": 1646,
     "$reviewed": {
       "ar-EG": "89127ee2",
@@ -16792,7 +16905,11 @@
     "de-DE": "Erfolgreicher Wechsel und Neustart zur {backend}-Engine",
     "fr-FR": "Basculement et redémarrage réussis vers le moteur {backend}",
     "ko-KR": "성공적으로 전환하고 {backend} 엔진으로 다시 시작했습니다.",
-    "$files": ["src/lib/backend-i18n.ts(6262-6288)", "src/lib/backend-i18n.ts(6983-7009)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6262-6288)",
+      "src/lib/backend-i18n.ts(6983-7009)",
+      "src/lib/backend-i18n.ts(7176-7202)"
+    ],
     "$id": 1647,
     "$reviewed": {
       "ar-EG": "d24bcc00",
@@ -16816,7 +16933,11 @@
     "de-DE": "Die bevorzugte Engine wurde auf {backend} umgestellt, was nach dem Starten des Dienstes wirksam wird",
     "fr-FR": "Le moteur préféré a été basculé sur {backend}, ce qui prendra effet après le démarrage du service",
     "ko-KR": "기본 엔진이 {backend}로 전환되었으며, 이는 서비스 시작 후에 적용됩니다.",
-    "$files": ["src/lib/backend-i18n.ts(6374-6404)", "src/lib/backend-i18n.ts(7109-7139)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6374-6404)",
+      "src/lib/backend-i18n.ts(7109-7139)",
+      "src/lib/backend-i18n.ts(7302-7332)"
+    ],
     "$id": 1648,
     "$reviewed": {
       "ar-EG": "fdb4979d",
@@ -16840,7 +16961,11 @@
     "de-DE": "Die aktuell aktive Engine kann nicht gelöscht werden. Bitte wechseln Sie zuerst zu einer anderen Engine.",
     "fr-FR": "Le moteur actuellement actif ne peut pas être supprimé. Veuillez d'abord passer à un autre moteur.",
     "ko-KR": "현재 활성 엔진은 삭제할 수 없습니다. 먼저 다른 엔진으로 전환해 주세요.",
-    "$files": ["src/lib/backend-i18n.ts(6497-6526)", "src/lib/backend-i18n.ts(7246-7275)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6497-6526)",
+      "src/lib/backend-i18n.ts(7246-7275)",
+      "src/lib/backend-i18n.ts(7439-7468)"
+    ],
     "$id": 1649,
     "$reviewed": {
       "ar-EG": "21e68db4",
@@ -16864,7 +16989,11 @@
     "de-DE": "Das installierte Engine-Verzeichnis, das dem Berechnungs-Backend {backend} entspricht, wurde nicht gefunden",
     "fr-FR": "Le répertoire du moteur installé correspondant au backend de calcul {backend} n'a pas été trouvé",
     "ko-KR": "계산 백엔드 {backend}에 해당하는 설치된 엔진 디렉터리를 찾을 수 없습니다.",
-    "$files": ["src/lib/backend-i18n.ts(6586-6618)", "src/lib/backend-i18n.ts(7335-7367)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6586-6618)",
+      "src/lib/backend-i18n.ts(7335-7367)",
+      "src/lib/backend-i18n.ts(7528-7560)"
+    ],
     "$id": 1650,
     "$reviewed": {
       "ar-EG": "7a47fbe2",
@@ -16888,7 +17017,11 @@
     "de-DE": "Ziel-Engine-Verzeichnis existiert nicht",
     "fr-FR": "Le répertoire du moteur cible n'existe pas",
     "ko-KR": "대상 엔진 디렉터리가 존재하지 않습니다.",
-    "$files": ["src/lib/backend-i18n.ts(6702-6715)", "src/lib/backend-i18n.ts(7465-7478)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6702-6715)",
+      "src/lib/backend-i18n.ts(7465-7478)",
+      "src/lib/backend-i18n.ts(7658-7671)"
+    ],
     "$id": 1651,
     "$reviewed": {
       "ar-EG": "44803190",
@@ -16912,7 +17045,11 @@
     "de-DE": "Löschen von Verzeichnissen außerhalb der llama-Engine verweigert",
     "fr-FR": "Refus de supprimer un répertoire n'appartenant pas au moteur llama",
     "ko-KR": "llama 엔진이 아닌 디렉터리 삭제 거부",
-    "$files": ["src/lib/backend-i18n.ts(6776-6796)", "src/lib/backend-i18n.ts(7539-7559)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6776-6796)",
+      "src/lib/backend-i18n.ts(7539-7559)",
+      "src/lib/backend-i18n.ts(7732-7752)"
+    ],
     "$id": 1652,
     "$reviewed": {
       "ar-EG": "573d0993",
@@ -16936,7 +17073,11 @@
     "de-DE": "Engine-Verzeichnis konnte nicht gelöscht werden: {detail}",
     "fr-FR": "Échec de la suppression du répertoire du moteur : {detail}",
     "ko-KR": "엔진 디렉터리 삭제 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(6844-6866)", "src/lib/backend-i18n.ts(7607-7629)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6844-6866)",
+      "src/lib/backend-i18n.ts(7607-7629)",
+      "src/lib/backend-i18n.ts(7800-7822)"
+    ],
     "$id": 1653,
     "$reviewed": {
       "ar-EG": "80cbc697",
@@ -16960,7 +17101,11 @@
     "de-DE": "Das aktuelle System unterstützt das Berechnungs-Engine-Backend nicht: {backend}",
     "fr-FR": "Le système actuel ne prend pas en charge le backend du moteur de calcul : {backend}",
     "ko-KR": "현재 시스템은 계산 엔진 백엔드를 지원하지 않습니다: {backend}",
-    "$files": ["src/lib/backend-i18n.ts(6953-6982)", "src/lib/backend-i18n.ts(7716-7745)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(6953-6982)",
+      "src/lib/backend-i18n.ts(7716-7745)",
+      "src/lib/backend-i18n.ts(7909-7938)"
+    ],
     "$id": 1654,
     "$reviewed": {
       "ar-EG": "bf658521",
@@ -16984,7 +17129,11 @@
     "de-DE": "Dekomprimierung der Bereitstellungs-Engine fehlgeschlagen: {detail}",
     "fr-FR": "Échec de la décompression du moteur de déploiement : {detail}",
     "ko-KR": "배포 엔진의 압축을 풀지 못했습니다: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(7066-7088)", "src/lib/backend-i18n.ts(7843-7865)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7066-7088)",
+      "src/lib/backend-i18n.ts(7843-7865)",
+      "src/lib/backend-i18n.ts(8036-8058)"
+    ],
     "$id": 1655,
     "$reviewed": {
       "ar-EG": "a9f400e7",
@@ -17008,7 +17157,11 @@
     "de-DE": "Die Dekomprimierung der Engine ist unvollständig und es wurde kein ausführbares Programm gefunden.",
     "fr-FR": "La décompression du moteur est incomplète et aucun programme exécutable n'a été trouvé.",
     "ko-KR": "엔진 압축 해제가 불완전하고 실행 가능한 프로그램을 찾을 수 없습니다.",
-    "$files": ["src/lib/backend-i18n.ts(7174-7194)", "src/lib/backend-i18n.ts(7951-7971)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7174-7194)",
+      "src/lib/backend-i18n.ts(7951-7971)",
+      "src/lib/backend-i18n.ts(8144-8164)"
+    ],
     "$id": 1656,
     "$reviewed": {
       "ar-EG": "263427dd",
@@ -17032,7 +17185,11 @@
     "de-DE": "Keine installierte oder hardwarekompatible Compute-Engine erkannt. Bitte laden Sie zuerst ein kompatibles Engine-Paket in der Engine-Verwaltung herunter.",
     "fr-FR": "Aucun moteur informatique installé ou compatible avec le matériel n'a été détecté. Veuillez d'abord télécharger le package d'adaptation du moteur dans la gestion moteur.",
     "ko-KR": "설치된 컴퓨팅 엔진이나 하드웨어 호환 컴퓨팅 엔진이 감지되지 않았습니다. 먼저 엔진 관리에서 적응 엔진 패키지를 다운로드하세요.",
-    "$files": ["src/lib/backend-i18n.ts(7258-7295)", "src/lib/backend-i18n.ts(8035-8072)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7258-7295)",
+      "src/lib/backend-i18n.ts(8035-8072)",
+      "src/lib/backend-i18n.ts(8228-8265)"
+    ],
     "$id": 1657,
     "$reviewed": {
       "ar-EG": "e3696329",
@@ -17056,7 +17213,11 @@
     "de-DE": "Es wurde kein verfügbares Einbettungsvektormodell erkannt. Bitte laden Sie zuerst das WeMM- oder BGE-Modell in der Modellverwaltung herunter",
     "fr-FR": "Aucun modèle vectoriel d'intégration disponible n'a été détecté, veuillez d'abord télécharger le modèle WeMM ou bge dans la gestion des modèles",
     "ko-KR": "사용 가능한 임베딩 벡터 모델이 감지되지 않았습니다. 먼저 모델 관리에서 WeMM 또는 bge 모델을 다운로드하세요.",
-    "$files": ["src/lib/backend-i18n.ts(7348-7390)", "src/lib/backend-i18n.ts(8125-8167)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7348-7390)",
+      "src/lib/backend-i18n.ts(8125-8167)",
+      "src/lib/backend-i18n.ts(8318-8360)"
+    ],
     "$id": 1658,
     "$reviewed": {
       "ar-EG": "475dfc8f",
@@ -17080,7 +17241,11 @@
     "de-DE": "Embedding Worker gestartet und bereit",
     "fr-FR": "Embedding Worker démarré et prêt",
     "ko-KR": "Embedding Worker가 시작되어 준비되었습니다",
-    "$files": ["src/lib/backend-i18n.ts(7440-7466)", "src/lib/backend-i18n.ts(8217-8243)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7440-7466)",
+      "src/lib/backend-i18n.ts(8217-8243)",
+      "src/lib/backend-i18n.ts(8410-8436)"
+    ],
     "$id": 1659,
     "$reviewed": {
       "ar-EG": "250aa5c7",
@@ -17104,7 +17269,11 @@
     "de-DE": "Language Worker gestartet und bereit",
     "fr-FR": "Language Worker démarré et prêt",
     "ko-KR": "Language Worker가 시작되어 준비되었습니다",
-    "$files": ["src/lib/backend-i18n.ts(7515-7540)", "src/lib/backend-i18n.ts(8292-8317)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7515-7540)",
+      "src/lib/backend-i18n.ts(8292-8317)",
+      "src/lib/backend-i18n.ts(8485-8510)"
+    ],
     "$id": 1660,
     "$reviewed": {
       "ar-EG": "6c59bbc0",
@@ -17128,7 +17297,11 @@
     "de-DE": "Der Dienst wurde gestoppt",
     "fr-FR": "Le service s'est arrêté",
     "ko-KR": "서비스가 중지되었습니다",
-    "$files": ["src/lib/backend-i18n.ts(7583-7592)", "src/lib/backend-i18n.ts(8360-8369)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7583-7592)",
+      "src/lib/backend-i18n.ts(8360-8369)",
+      "src/lib/backend-i18n.ts(8553-8562)"
+    ],
     "$id": 1661,
     "$reviewed": {
       "ar-EG": "9b1bd5c8",
@@ -17152,7 +17325,11 @@
     "de-DE": "Aufgabe existiert nicht",
     "fr-FR": "La tâche n'existe pas",
     "ko-KR": "작업이 존재하지 않습니다.",
-    "$files": ["src/lib/backend-i18n.ts(7634-7643)", "src/lib/backend-i18n.ts(8411-8420)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7634-7643)",
+      "src/lib/backend-i18n.ts(8411-8420)",
+      "src/lib/backend-i18n.ts(8604-8613)"
+    ],
     "$id": 1662,
     "$reviewed": {
       "ar-EG": "b8c64232",
@@ -17176,7 +17353,11 @@
     "de-DE": "Verzeichnis konnte nicht erstellt werden: {detail}",
     "fr-FR": "Échec de la création du répertoire : {detail}",
     "ko-KR": "디렉터리 생성 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(7688-7708)", "src/lib/backend-i18n.ts(8465-8485)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7688-7708)",
+      "src/lib/backend-i18n.ts(8465-8485)",
+      "src/lib/backend-i18n.ts(8658-8678)"
+    ],
     "$id": 1663,
     "$reviewed": {
       "ar-EG": "1c8ab60c",
@@ -17200,7 +17381,11 @@
     "de-DE": "Hardware-Erkennung fehlgeschlagen: {detail}",
     "fr-FR": "Échec de la détection du matériel : {detail}",
     "ko-KR": "하드웨어 감지 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(7791-7811)", "src/lib/backend-i18n.ts(8568-8588)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7791-7811)",
+      "src/lib/backend-i18n.ts(8568-8588)",
+      "src/lib/backend-i18n.ts(8761-8781)"
+    ],
     "$id": 1664,
     "$reviewed": {
       "ar-EG": "5b1b1815",
@@ -17224,7 +17409,11 @@
     "de-DE": "Netzwerk-Client konnte nicht erstellt werden: {detail}",
     "fr-FR": "Échec de la création du client réseau : {detail}",
     "ko-KR": "네트워크 클라이언트 생성 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(7897-7920)", "src/lib/backend-i18n.ts(8674-8697)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(7897-7920)",
+      "src/lib/backend-i18n.ts(8674-8697)",
+      "src/lib/backend-i18n.ts(8867-8890)"
+    ],
     "$id": 1665,
     "$reviewed": {
       "ar-EG": "9c653e74",
@@ -17248,7 +17437,11 @@
     "de-DE": "Alle Download-Quellen sind fehlgeschlagen",
     "fr-FR": "Toutes les sources de téléchargement ont échoué",
     "ko-KR": "모든 다운로드 소스 시도에 실패했습니다",
-    "$files": ["src/lib/backend-i18n.ts(8091-8105)", "src/lib/backend-i18n.ts(8868-8882)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8091-8105)",
+      "src/lib/backend-i18n.ts(8868-8882)",
+      "src/lib/backend-i18n.ts(9061-9075)"
+    ],
     "$id": 1666,
     "$reviewed": {
       "ar-EG": "2d7f9b62",
@@ -17272,7 +17465,11 @@
     "de-DE": "Versuch fehlgeschlagen: {detail}",
     "fr-FR": "La tentative a échoué : {detail}",
     "ko-KR": "시도 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(8157-8175)", "src/lib/backend-i18n.ts(8934-8952)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8157-8175)",
+      "src/lib/backend-i18n.ts(8934-8952)",
+      "src/lib/backend-i18n.ts(9127-9145)"
+    ],
     "$id": 1667,
     "$reviewed": {
       "ar-EG": "77973f08",
@@ -17296,7 +17493,11 @@
     "de-DE": "Modellverzeichnis konnte nicht erstellt werden: {detail}",
     "fr-FR": "Échec de la création du répertoire du modèle : {detail}",
     "ko-KR": "모델 디렉터리 생성 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(8268-8290)", "src/lib/backend-i18n.ts(9045-9067)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8268-8290)",
+      "src/lib/backend-i18n.ts(9045-9067)",
+      "src/lib/backend-i18n.ts(9238-9260)"
+    ],
     "$id": 1668,
     "$reviewed": {
       "ar-EG": "055b265b",
@@ -17320,7 +17521,11 @@
     "de-DE": "Die Download-Komponente fehlt und das Modell konnte nicht heruntergeladen werden. Details: {detail}",
     "fr-FR": "Le composant de téléchargement est manquant et le téléchargement du modèle a échoué. Détails: {detail}",
     "ko-KR": "다운로드 구성 요소가 누락되어 모델을 다운로드하지 못했습니다. 세부정보: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(8377-8406)", "src/lib/backend-i18n.ts(9154-9183)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8377-8406)",
+      "src/lib/backend-i18n.ts(9154-9183)",
+      "src/lib/backend-i18n.ts(9347-9376)"
+    ],
     "$id": 1669,
     "$reviewed": {
       "ar-EG": "bcdae073",
@@ -17344,7 +17549,11 @@
     "de-DE": "Download-Tool konnte nicht gestartet werden: {detail}",
     "fr-FR": "Échec du démarrage de l'outil de téléchargement : {detail}",
     "ko-KR": "다운로드 도구를 시작하지 못했습니다: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(8494-8516)", "src/lib/backend-i18n.ts(9271-9293)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8494-8516)",
+      "src/lib/backend-i18n.ts(9271-9293)",
+      "src/lib/backend-i18n.ts(9464-9486)"
+    ],
     "$id": 1670,
     "$reviewed": {
       "ar-EG": "1582b253",
@@ -17368,7 +17577,11 @@
     "de-DE": "Die Download-Komponente wurde abnormal beendet ({detail}), was möglicherweise an einer veralteten Version der Systembetriebsumgebung liegt. Bitte aktualisieren Sie die Software oder installieren Sie die neueste Version der Microsoft-Laufzeitbibliothek und versuchen Sie es erneut.",
     "fr-FR": "Le composant de téléchargement s'est terminé anormalement ({detail}), ce qui peut être dû à une version obsolète de l'environnement d'exploitation du système. Veuillez mettre à jour le logiciel ou installer la dernière version de la bibliothèque d'exécution Microsoft et réessayer.",
     "ko-KR": "다운로드 구성 요소가 비정상적으로 종료되었습니다({detail}). 이는 오래된 버전의 시스템 운영 환경으로 인해 발생할 수 있습니다. 소프트웨어를 업데이트하거나 최신 버전의 Microsoft 런타임 라이브러리를 설치하고 다시 시도하십시오.",
-    "$files": ["src/lib/backend-i18n.ts(8602-8669)", "src/lib/backend-i18n.ts(9379-9446)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8602-8669)",
+      "src/lib/backend-i18n.ts(9379-9446)",
+      "src/lib/backend-i18n.ts(9572-9639)"
+    ],
     "$id": 1671,
     "$reviewed": {
       "ar-EG": "e0a590cf",
@@ -17392,7 +17605,11 @@
     "de-DE": "Der Downloadvorgang wurde nicht normal beendet ({detail})",
     "fr-FR": "Le processus de téléchargement ne s'est pas terminé normalement ({detail})",
     "ko-KR": "다운로드 프로세스가 정상적으로 종료되지 않았습니다({detail}).",
-    "$files": ["src/lib/backend-i18n.ts(8775-8798)", "src/lib/backend-i18n.ts(9552-9575)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8775-8798)",
+      "src/lib/backend-i18n.ts(9552-9575)",
+      "src/lib/backend-i18n.ts(9745-9768)"
+    ],
     "$id": 1672,
     "$reviewed": {
       "ar-EG": "83d83c2a",
@@ -17416,7 +17633,11 @@
     "de-DE": "Der Downloader meldet einen Download-Fehler",
     "fr-FR": "Le téléchargeur signale un échec de téléchargement",
     "ko-KR": "다운로더가 다운로드 실패를 보고합니다.",
-    "$files": ["src/lib/backend-i18n.ts(8884-8897)", "src/lib/backend-i18n.ts(9661-9674)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8884-8897)",
+      "src/lib/backend-i18n.ts(9661-9674)",
+      "src/lib/backend-i18n.ts(9854-9867)"
+    ],
     "$id": 1673,
     "$reviewed": {
       "ar-EG": "9df9870f",
@@ -17440,7 +17661,11 @@
     "de-DE": "Die Hauptmodelldatei wurde nicht vollständig geschrieben (keine GGUF-Datei gefunden, die der Ziel-Quantisierung und Benennung entspricht)",
     "fr-FR": "Le fichier du modèle principal n'a pas été entièrement écrit (aucun fichier GGUF correspondant à la quantification et au nommage attendus n'a été trouvé)",
     "ko-KR": "메인 모델 파일이 완전히 기록되지 않았습니다(대상 양자화 및 이름 규칙에 일치하는 GGUF 파일을 찾을 수 없음)",
-    "$files": ["src/lib/backend-i18n.ts(8950-8987)", "src/lib/backend-i18n.ts(9727-9764)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(8950-8987)",
+      "src/lib/backend-i18n.ts(9727-9764)",
+      "src/lib/backend-i18n.ts(9920-9957)"
+    ],
     "$id": 1674,
     "$reviewed": {
       "ar-EG": "96dcbc09",
@@ -17464,7 +17689,11 @@
     "de-DE": "Das Modellverzeichnis konnte nicht gefunden werden",
     "fr-FR": "Impossible de localiser le répertoire du modèle",
     "ko-KR": "모델 디렉터리를 찾을 수 없습니다.",
-    "$files": ["src/lib/backend-i18n.ts(9104-9116)", "src/lib/backend-i18n.ts(9881-9893)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10074-10086)",
+      "src/lib/backend-i18n.ts(9104-9116)",
+      "src/lib/backend-i18n.ts(9881-9893)"
+    ],
     "$id": 1675,
     "$reviewed": {
       "ar-EG": "80746454",
@@ -17488,7 +17717,11 @@
     "de-DE": "Das Zielverzeichnis befindet sich nicht im Modellspeicherverzeichnis oder enthält keine Modelldateien und das Löschen wurde abgelehnt.",
     "fr-FR": "Le répertoire cible ne se trouve pas dans le répertoire de stockage du modèle ou ne contient pas de fichiers de modèle et la suppression a été refusée.",
     "ko-KR": "대상 디렉터리가 모델 저장소 디렉터리에 없거나 모델 파일을 포함하지 않아 삭제가 거부되었습니다.",
-    "$files": ["src/lib/backend-i18n.ts(9165-9195)", "src/lib/backend-i18n.ts(9942-9972)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10135-10165)",
+      "src/lib/backend-i18n.ts(9165-9195)",
+      "src/lib/backend-i18n.ts(9942-9972)"
+    ],
     "$id": 1676,
     "$reviewed": {
       "ar-EG": "c4a6a5d1",
@@ -17512,7 +17745,11 @@
     "de-DE": "Kein entsprechender benutzerdefinierter Modelleintrag gefunden",
     "fr-FR": "Aucune entrée de modèle personnalisé correspondante trouvée",
     "ko-KR": "해당 맞춤 모델 항목을 찾을 수 없습니다.",
-    "$files": ["src/lib/backend-i18n.ts(10022-10039)", "src/lib/backend-i18n.ts(9245-9262)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10022-10039)",
+      "src/lib/backend-i18n.ts(10215-10232)",
+      "src/lib/backend-i18n.ts(9245-9262)"
+    ],
     "$id": 1677,
     "$reviewed": {
       "ar-EG": "449310b6",
@@ -17536,7 +17773,11 @@
     "de-DE": "Die Modell-Download-Adresse ist leer",
     "fr-FR": "L'adresse de téléchargement du modèle est vide",
     "ko-KR": "모델 다운로드 주소가 비어 있습니다.",
-    "$files": ["src/lib/backend-i18n.ts(10089-10101)", "src/lib/backend-i18n.ts(9312-9324)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10089-10101)",
+      "src/lib/backend-i18n.ts(10282-10294)",
+      "src/lib/backend-i18n.ts(9312-9324)"
+    ],
     "$id": 1678,
     "$reviewed": {
       "ar-EG": "76a4504e",
@@ -17560,7 +17801,11 @@
     "de-DE": "In der URL fehlt der Pfadteil",
     "fr-FR": "Il manque une partie du chemin dans l'URL",
     "ko-KR": "URL에 경로 부분이 누락되었습니다.",
-    "$files": ["src/lib/backend-i18n.ts(10153-10167)", "src/lib/backend-i18n.ts(9376-9390)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10153-10167)",
+      "src/lib/backend-i18n.ts(10346-10360)",
+      "src/lib/backend-i18n.ts(9376-9390)"
+    ],
     "$id": 1679,
     "$reviewed": {
       "ar-EG": "2357514b",
@@ -17584,7 +17829,11 @@
     "de-DE": "Das ModelScope-URL-Format wird nicht unterstützt; bitte verwenden Sie das Format /models/org/repo/file/view/...",
     "fr-FR": "Le format d'URL ModelScope n'est pas pris en charge ; veuillez utiliser le format /models/org/repo/file/view/...",
     "ko-KR": "ModelScope URL 형식이 지원되지 않습니다. /models/org/repo/file/view/... 형식을 사용하세요",
-    "$files": ["src/lib/backend-i18n.ts(10230-10290)", "src/lib/backend-i18n.ts(9453-9513)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10230-10290)",
+      "src/lib/backend-i18n.ts(10423-10483)",
+      "src/lib/backend-i18n.ts(9453-9513)"
+    ],
     "$id": 1680,
     "$reviewed": {
       "ar-EG": "68c13bba",
@@ -17608,7 +17857,11 @@
     "de-DE": "Das HuggingFace-URL-Format wird nicht unterstützt; bitte verwenden Sie das Format /org/repo/blob/... oder /resolve/...",
     "fr-FR": "Le format d'URL HuggingFace n'est pas pris en charge ; veuillez utiliser le format /org/repo/blob/... ou /resolve/...",
     "ko-KR": "HuggingFace URL 형식이 지원되지 않습니다. /org/repo/blob/... 또는 /resolve/... 형식을 사용하세요",
-    "$files": ["src/lib/backend-i18n.ts(10354-10418)", "src/lib/backend-i18n.ts(9577-9641)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10354-10418)",
+      "src/lib/backend-i18n.ts(10547-10611)",
+      "src/lib/backend-i18n.ts(9577-9641)"
+    ],
     "$id": 1681,
     "$reviewed": {
       "ar-EG": "79d49fca",
@@ -17632,7 +17885,11 @@
     "de-DE": "Nicht unterstützte Modell-Hosting-Website: {host}",
     "fr-FR": "Site d'hébergement de modèles non pris en charge : {host}",
     "ko-KR": "지원되지 않는 모델 호스팅 사이트: {host}",
-    "$files": ["src/lib/backend-i18n.ts(10475-10497)", "src/lib/backend-i18n.ts(9698-9720)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10475-10497)",
+      "src/lib/backend-i18n.ts(10668-10690)",
+      "src/lib/backend-i18n.ts(9698-9720)"
+    ],
     "$id": 1682,
     "$reviewed": {
       "ar-EG": "6ee53f21",
@@ -17656,7 +17913,11 @@
     "de-DE": "Die URL verweist nicht auf eine bestimmte Modelldatei",
     "fr-FR": "L'URL ne pointe pas vers un fichier de modèle spécifique",
     "ko-KR": "URL이 특정 모델 파일을 가리키지 않습니다.",
-    "$files": ["src/lib/backend-i18n.ts(10574-10591)", "src/lib/backend-i18n.ts(9797-9814)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10574-10591)",
+      "src/lib/backend-i18n.ts(10767-10784)",
+      "src/lib/backend-i18n.ts(9797-9814)"
+    ],
     "$id": 1683,
     "$reviewed": {
       "ar-EG": "52d4b854",
@@ -17680,7 +17941,11 @@
     "de-DE": "Die dem Modell [{model}] entsprechende physische Datei wurde nicht gefunden. Bitte bestätigen Sie, ob es heruntergeladen wurde.",
     "fr-FR": "Le fichier physique correspondant au modèle [{model}] est introuvable. Veuillez confirmer s'il a été téléchargé.",
     "ko-KR": "모델 [{model}]에 해당하는 실제 파일을 찾을 수 없습니다. 다운로드가 되었는지 확인해주세요.",
-    "$files": ["src/lib/backend-i18n.ts(10645-10679)", "src/lib/backend-i18n.ts(9868-9902)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10645-10679)",
+      "src/lib/backend-i18n.ts(10838-10872)",
+      "src/lib/backend-i18n.ts(9868-9902)"
+    ],
     "$id": 1684,
     "$reviewed": {
       "ar-EG": "29ffe367",
@@ -17704,7 +17969,11 @@
     "de-DE": "Im aktuellen Modellspeicherverzeichnis werden keine GGUF-Modelldateien erkannt. Bitte laden Sie das Modell zunächst in der Modellverwaltung herunter.",
     "fr-FR": "Aucun fichier de modèle GGUF n'est détecté dans le répertoire de stockage de modèle actuel. Veuillez d'abord télécharger le modèle dans la gestion des modèles.",
     "ko-KR": "현재 모델 저장 디렉터리에서 GGUF 모델 파일이 감지되지 않습니다. 먼저 모델 관리에서 모델을 다운로드해주세요.",
-    "$files": ["src/lib/backend-i18n.ts(10772-10814)", "src/lib/backend-i18n.ts(9995-10037)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10772-10814)",
+      "src/lib/backend-i18n.ts(10965-11007)",
+      "src/lib/backend-i18n.ts(9995-10037)"
+    ],
     "$id": 1685,
     "$reviewed": {
       "ar-EG": "d02e6b06",
@@ -17728,7 +17997,11 @@
     "de-DE": "Die Modelldatei existiert nicht: {path}, bitte laden Sie sie in der Modellverwaltung erneut herunter",
     "fr-FR": "Le fichier modèle n'existe pas : {path}, veuillez le télécharger à nouveau dans la gestion des modèles",
     "ko-KR": "모델 파일이 존재하지 않습니다: {path}, 모델 관리에서 다시 다운로드하십시오.",
-    "$files": ["src/lib/backend-i18n.ts(10086-10117)", "src/lib/backend-i18n.ts(10863-10894)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10086-10117)",
+      "src/lib/backend-i18n.ts(10863-10894)",
+      "src/lib/backend-i18n.ts(11056-11087)"
+    ],
     "$id": 1686,
     "$reviewed": {
       "ar-EG": "b5116a0c",
@@ -17752,7 +18025,11 @@
     "de-DE": "Die Engine-Startaufgabe wurde abnormal beendet: {detail}",
     "fr-FR": "La tâche de démarrage du moteur s'est terminée anormalement : {detail}",
     "ko-KR": "엔진 시작 작업이 비정상적으로 종료되었습니다: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(10199-10223)", "src/lib/backend-i18n.ts(10976-11000)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10199-10223)",
+      "src/lib/backend-i18n.ts(10976-11000)",
+      "src/lib/backend-i18n.ts(11169-11193)"
+    ],
     "$id": 1687,
     "$reviewed": {
       "ar-EG": "601d034d",
@@ -17776,7 +18053,11 @@
     "de-DE": "Die dem Vektormodell [{model}] entsprechende physische Datei wurde nicht gefunden",
     "fr-FR": "Le fichier physique correspondant au modèle vectoriel [{model}] n'a pas été trouvé",
     "ko-KR": "벡터 모델 [{model}]에 해당하는 실제 파일을 찾을 수 없습니다.",
-    "$files": ["src/lib/backend-i18n.ts(10314-10341)", "src/lib/backend-i18n.ts(11091-11118)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10314-10341)",
+      "src/lib/backend-i18n.ts(11091-11118)",
+      "src/lib/backend-i18n.ts(11284-11311)"
+    ],
     "$id": 1688,
     "$reviewed": {
       "ar-EG": "1e898c78",
@@ -17800,7 +18081,11 @@
     "de-DE": "Vektormodelldatei existiert nicht: {path}",
     "fr-FR": "Le fichier de modèle vectoriel n'existe pas : {path}",
     "ko-KR": "벡터 모델 파일이 존재하지 않습니다: {path}",
-    "$files": ["src/lib/backend-i18n.ts(10431-10452)", "src/lib/backend-i18n.ts(11208-11229)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10431-10452)",
+      "src/lib/backend-i18n.ts(11208-11229)",
+      "src/lib/backend-i18n.ts(11401-11422)"
+    ],
     "$id": 1689,
     "$reviewed": {
       "ar-EG": "79ff5804",
@@ -17824,7 +18109,11 @@
     "de-DE": "Embedding Worker konnte nicht gestartet werden: {detail}",
     "fr-FR": "Échec du démarrage d'Embedding Worker : {detail}",
     "ko-KR": "Embedding Worker 시작 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(10538-10573)", "src/lib/backend-i18n.ts(11315-11350)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(10538-10573)",
+      "src/lib/backend-i18n.ts(11315-11350)",
+      "src/lib/backend-i18n.ts(11508-11543)"
+    ],
     "$id": 1690,
     "$reviewed": {
       "ar-EG": "f9926da8",
@@ -17848,7 +18137,11 @@
     "de-DE": "Der aktuellen CPU fehlt der erweiterte Befehlssatz, der von der Engine benötigt wird (z. B. AVX2/AVX), und der Prozess löst eine ungültige Befehlsausnahme (0xC000001D) aus, die markiert und isoliert wurde",
     "fr-FR": "Le processeur actuel ne dispose pas du jeu d'instructions avancées requis par le moteur (tel que AVX2/AVX) et le processus déclenche une exception d'instruction illégale (0xC000001D), qui a été marquée et isolée.",
     "ko-KR": "현재 CPU에는 엔진(예: AVX2/AVX)에 필요한 고급 명령어 세트가 부족하고 프로세스가 표시되고 격리된 불법 명령어 예외(0xC000001D)를 트리거합니다.",
-    "$files": ["src/lib/backend-i18n.ts(11675-11750)", "src/lib/backend-i18n.ts(12592-12667)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(11675-11750)",
+      "src/lib/backend-i18n.ts(12592-12667)",
+      "src/lib/backend-i18n.ts(12785-12860)"
+    ],
     "$id": 1691,
     "$reviewed": {
       "ar-EG": "5b13e13f",
@@ -17872,7 +18165,11 @@
     "de-DE": "Unzureichender Videospeicher (OOM), wurde automatisch auf eine Engine mit geringer Rechenleistung herabgestuft",
     "fr-FR": "Mémoire vidéo insuffisante (OOM), rétrogradation automatique vers un moteur à plus faible puissance de calcul",
     "ko-KR": "비디오 메모리 부족(OOM)이 자동으로 낮은 컴퓨팅 성능 엔진으로 다운그레이드되었습니다.",
-    "$files": ["src/lib/backend-i18n.ts(11799-11824)", "src/lib/backend-i18n.ts(12716-12741)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(11799-11824)",
+      "src/lib/backend-i18n.ts(12716-12741)",
+      "src/lib/backend-i18n.ts(12909-12934)"
+    ],
     "$id": 1692,
     "$reviewed": {
       "ar-EG": "ae92621b",
@@ -17896,7 +18193,11 @@
     "de-DE": "Die NVIDIA-Treiberversion ist zu alt. Es wird empfohlen, den Treiber zu aktualisieren, um die CUDA-Beschleunigung zu aktivieren.",
     "fr-FR": "La version du pilote NVIDIA est trop ancienne. Il est recommandé de mettre à jour le pilote pour activer l'accélération CUDA.",
     "ko-KR": "NVIDIA 드라이버 버전이 너무 오래되었습니다. CUDA 가속을 활성화하려면 드라이버를 업데이트하는 것이 좋습니다.",
-    "$files": ["src/lib/backend-i18n.ts(11875-11910)", "src/lib/backend-i18n.ts(12792-12827)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(11875-11910)",
+      "src/lib/backend-i18n.ts(12792-12827)",
+      "src/lib/backend-i18n.ts(12985-13020)"
+    ],
     "$id": 1693,
     "$reviewed": {
       "ar-EG": "f2b15cee",
@@ -17920,7 +18221,11 @@
     "de-DE": "Die erforderliche Laufzeitbibliotheksdatei (DLL) fehlt und die Engine kann nicht gestartet werden.",
     "fr-FR": "Le fichier de bibliothèque d'exécution (DLL) nécessaire est manquant et le moteur ne peut pas démarrer.",
     "ko-KR": "필요한 런타임 라이브러리 파일(DLL)이 누락되어 엔진을 시작할 수 없습니다.",
-    "$files": ["src/lib/backend-i18n.ts(11955-11981)", "src/lib/backend-i18n.ts(12872-12898)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(11955-11981)",
+      "src/lib/backend-i18n.ts(12872-12898)",
+      "src/lib/backend-i18n.ts(13065-13091)"
+    ],
     "$id": 1694,
     "$reviewed": {
       "ar-EG": "b9bd51b4",
@@ -17944,7 +18249,11 @@
     "de-DE": "Die Zuweisung des Vulkan-Videospeichers ist fehlgeschlagen und wurde automatisch herabgestuft",
     "fr-FR": "L'allocation de mémoire vidéo Vulkan a échoué et a été automatiquement rétrogradée",
     "ko-KR": "Vulkan 비디오 메모리 할당이 실패하여 자동으로 다운그레이드되었습니다.",
-    "$files": ["src/lib/backend-i18n.ts(12025-12048)", "src/lib/backend-i18n.ts(12942-12965)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(12025-12048)",
+      "src/lib/backend-i18n.ts(12942-12965)",
+      "src/lib/backend-i18n.ts(13135-13158)"
+    ],
     "$id": 1695,
     "$reviewed": {
       "ar-EG": "e7631d6e",
@@ -17968,7 +18277,11 @@
     "de-DE": "Engine-Startfehler: {detail}",
     "fr-FR": "Anomalie de démarrage du moteur : {detail}",
     "ko-KR": "엔진 시동 이상: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(12099-12119)", "src/lib/backend-i18n.ts(13016-13036)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(12099-12119)",
+      "src/lib/backend-i18n.ts(13016-13036)",
+      "src/lib/backend-i18n.ts(13209-13229)"
+    ],
     "$id": 1696,
     "$reviewed": {
       "ar-EG": "b2a4fd30",
@@ -17992,7 +18305,11 @@
     "de-DE": "llama-server konnte nicht gestartet werden: {detail}",
     "fr-FR": "Échec du démarrage de llama-server : {detail}",
     "ko-KR": "llama-server 시작 실패: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(12198-12230)", "src/lib/backend-i18n.ts(13115-13147)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(12198-12230)",
+      "src/lib/backend-i18n.ts(13115-13147)",
+      "src/lib/backend-i18n.ts(13308-13340)"
+    ],
     "$id": 1697,
     "$reviewed": {
       "ar-EG": "21953b28",
@@ -18016,7 +18333,11 @@
     "de-DE": "Fehler beim Erstellen des Health-Check-Clients: {detail}",
     "fr-FR": "Échec de la création du client de vérification de l'état : {detail}",
     "ko-KR": "상태 확인 클라이언트를 빌드하지 못했습니다: {detail}",
-    "$files": ["src/lib/backend-i18n.ts(12317-12342)", "src/lib/backend-i18n.ts(13234-13259)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(12317-12342)",
+      "src/lib/backend-i18n.ts(13234-13259)",
+      "src/lib/backend-i18n.ts(13427-13452)"
+    ],
     "$id": 1698,
     "$reviewed": {
       "ar-EG": "20be727d",
@@ -18040,7 +18361,11 @@
     "de-DE": "Zeitüberschreitung beim Starten von llama-server ({secs} Sek.), Port {port} nicht erreichbar",
     "fr-FR": "Délai de démarrage de llama-server dépassé ({secs} s), le port {port} est inaccessible",
     "ko-KR": "llama-server 시작 시간 초과({secs}초), 포트 {port}에 연결할 수 없습니다",
-    "$files": ["src/lib/backend-i18n.ts(12424-12468)", "src/lib/backend-i18n.ts(13341-13385)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(12424-12468)",
+      "src/lib/backend-i18n.ts(13341-13385)",
+      "src/lib/backend-i18n.ts(13534-13578)"
+    ],
     "$id": 1699,
     "$reviewed": {
       "ar-EG": "962aaf3e",
@@ -18064,7 +18389,11 @@
     "de-DE": "Der untergeordnete llama-server-Prozess wurde beendet, Port {port} kann nicht bereit sein",
     "fr-FR": "Le processus enfant de llama-server s'est arrêté, le port {port} ne peut pas être prêt",
     "ko-KR": "llama-server 하위 프로세스가 종료되어 포트 {port}을(를) 준비할 수 없습니다",
-    "$files": ["src/lib/backend-i18n.ts(12592-12630)", "src/lib/backend-i18n.ts(13509-13547)"],
+    "$files": [
+      "src/lib/backend-i18n.ts(12592-12630)",
+      "src/lib/backend-i18n.ts(13509-13547)",
+      "src/lib/backend-i18n.ts(13702-13740)"
+    ],
     "$id": 1700,
     "$reviewed": {
       "ar-EG": "66334554",
@@ -18258,7 +18587,8 @@
     "ko-KR": "서비스 시작 시 예외",
     "$files": [
       "src/stores/engine-store.ts(32758-32768)",
-      "src/stores/engine-store.ts(32997-33007)"
+      "src/stores/engine-store.ts(32997-33007)",
+      "src/stores/engine-store.ts(33607-33617)"
     ],
     "$id": 1708,
     "$reviewed": {
@@ -18285,7 +18615,8 @@
     "ko-KR": "서비스를 중지하지 못했습니다.",
     "$files": [
       "src/stores/engine-store.ts(33193-33203)",
-      "src/stores/engine-store.ts(33432-33442)"
+      "src/stores/engine-store.ts(33432-33442)",
+      "src/stores/engine-store.ts(34028-34038)"
     ],
     "$id": 1709,
     "$reviewed": {
@@ -18312,7 +18643,8 @@
     "ko-KR": "서비스 중지 중 오류 발생",
     "$files": [
       "src/stores/engine-store.ts(33338-33348)",
-      "src/stores/engine-store.ts(33577-33587)"
+      "src/stores/engine-store.ts(33577-33587)",
+      "src/stores/engine-store.ts(34164-34174)"
     ],
     "$id": 1710,
     "$reviewed": {
@@ -18339,6 +18671,7 @@
     "ko-KR": "Qwen 3.5 0.8B (빠른 내장)",
     "$files": [
       "src/components/common/Footer.tsx(3152-3176)",
+      "src/components/common/Footer.tsx(3209-3233)",
       "src/components/common/Footer.tsx(3212-3236)"
     ],
     "$id": 1711,
