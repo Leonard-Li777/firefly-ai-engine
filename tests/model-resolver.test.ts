@@ -84,6 +84,31 @@ describe('ModelResolver 路径探测算法 (1:1 移植)', () => {
 
     expect(result).toBeNull()
   })
+
+  it('ADR-0022 路径同源纪律：传入 Windows 原生反斜杠路径时，返回结果必须原样保留反斜杠而不被改写为正斜杠', () => {
+    const winBaseDir = 'C:\\Users\\demo\\models'
+    const winModelPath =
+      'C:\\Users\\demo\\models\\hub\\models\\Qwen\\Qwen2-VL-2B-Instruct-GGUF\\qwen2-vl-2b-instruct-q4_k_m.gguf'
+    const winMmprojPath =
+      'C:\\Users\\demo\\models\\hub\\models\\Qwen\\Qwen2-VL-2B-Instruct-GGUF\\mmproj-qwen2-vl-2b-instruct-f16.gguf'
+    const winDraftPath =
+      'C:\\Users\\demo\\models\\hub\\models\\Qwen\\Qwen2-VL-2B-Instruct-GGUF\\qwen2-vl-draft-q4_k_m.gguf'
+
+    const result = ModelResolver.resolve(
+      'Qwen/Qwen2-VL-2B-Instruct-GGUF',
+      winBaseDir,
+      [winModelPath, winMmprojPath, winDraftPath],
+      'modelscope'
+    )
+
+    expect(result).not.toBeNull()
+    expect(result?.dirType).toBe('modelscope')
+    expect(result?.modelPath).toBe(winModelPath)
+    expect(result?.mmprojPath).toBe(winMmprojPath)
+    expect(result?.draftPath).toBe(winDraftPath)
+    expect(result?.dirPath).toBe('C:\\Users\\demo\\models\\hub\\models\\Qwen\\Qwen2-VL-2B-Instruct-GGUF')
+    expect(result?.modelPath.includes('/')).toBe(false)
+  })
 })
 
 // ─── mergeScannedWithRecommended 匹配启发式 ────────────────

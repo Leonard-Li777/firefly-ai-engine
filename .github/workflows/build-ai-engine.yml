@@ -18,6 +18,21 @@ on:
         required: false
         type: boolean
         default: true
+      publish_mode:
+        description: '编排器传入的发布模式 (candidate / official)'
+        required: false
+        type: string
+        default: 'official'
+      candidate_version:
+        description: '编排器传入的联合发版候选版本号'
+        required: false
+        type: string
+        default: ''
+      correlation_id:
+        description: '编排器 Stage 1 跨仓关联 ID'
+        required: false
+        type: string
+        default: ''
   push:
     branches:
       - release

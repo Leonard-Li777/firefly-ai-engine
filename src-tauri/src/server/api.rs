@@ -4915,6 +4915,64 @@ pub(crate) fn is_model_matching_active(model_id: &str, active_slot: Option<&str>
     act_id == target_id || (!target_tail.is_empty() && act_id.contains(&target_tail))
 }
 
+/// 判断运行态记录的模型路径/标识是否指向待删除的模型文件或其所在目录。
+/// 遵循 ADR-0022 路径同源纪律：物理路径比对优先通过操作系统原生 `std::fs::canonicalize`
+/// 完成真实路径等价判断（原生处理 Windows 盘符大小写、8.3 短路径、符号链接），禁止手工 `/` 替换。
+fn is_running_model_in_dir(
+    candidate: &str,
+    model_id: &str,
+    model_file: &std::path::Path,
+    canonical_file: Option<&std::path::Path>,
+    model_dir: &std::path::Path,
+    canonical_dir: Option<&std::path::Path>,
+) -> bool {
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    let cand_path = std::path::Path::new(trimmed);
+
+    // 1. 优先走操作系统原生 canonicalize 比对（同源真实 PathBuf）
+    if let Ok(cand_canon) = std::fs::canonicalize(cand_path) {
+        if let Some(cf) = canonical_file {
+            if cand_canon == cf {
+                return true;
+            }
+        }
+        if let Some(cd) = canonical_dir {
+            if cand_canon.starts_with(cd) {
+                return true;
+            }
+        }
+    }
+
+    // 2. 文件已被移走或尚未落盘时的原生 Path 同源兜底（Windows 仅容忍大小写与末尾分隔符，不改写分隔符）
+    if cand_path == model_file || cand_path.starts_with(model_dir) {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let trim_sep = |s: &str| s.trim_end_matches(['\\', '/']).to_lowercase();
+        let cand_l = trim_sep(trimmed);
+        let file_l = trim_sep(&model_file.to_string_lossy());
+        let dir_l = trim_sep(&model_dir.to_string_lossy());
+        if cand_l == file_l
+            || cand_l == dir_l
+            || cand_l.starts_with(&format!("{}\\", dir_l))
+        {
+            return true;
+        }
+    }
+
+    // 3. 若 candidate 存的是逻辑模型 ID（而非磁盘路径），通过激活模型匹配规则兜底
+    if !trimmed.contains('\\') && !trimmed.contains('/') {
+        return is_model_matching_active(model_id, Some(trimmed));
+    }
+
+    false
+}
+
 /// POST /api/models/delete
 /// 删除指定模型所在目录（含 GGUF 文件与附属文件），并清理自定义模型条目与专属参数
 async fn delete_model(
@@ -4999,35 +5057,72 @@ async fn delete_model(
         );
     }
 
-    // 若删除的模型当前正在运行中，先停止引擎服务以释放 Windows 进程文件锁
-    let is_currently_running = {
+    // 若删除的模型当前正在运行中（同时检查主语言模型 running_model/active_model 与独立向量模型 running_embedding_model），
+    // 必须先停止对应服务以释放 Windows 进程文件锁，避免模型已删除但首页仍显示「停止服务」。
+    let canonical_file = std::fs::canonicalize(&model_file).ok();
+    let is_lang_model_running = {
+        let running_model = state.coordinator.running_model.lock().await;
         let active_model = state.coordinator.active_model.lock().await;
-        if let Some(ref current) = *active_model {
-            current == &model_file.to_string_lossy().to_string()
-                || std::path::Path::new(current).starts_with(&model_dir)
-        } else {
-            false
-        }
+        let hit_running = running_model.as_deref().map_or(false, |cur| {
+            is_running_model_in_dir(
+                cur,
+                &payload.model_id,
+                &model_file,
+                canonical_file.as_deref(),
+                &model_dir,
+                canonical_dir.as_deref(),
+            )
+        });
+        let hit_active = active_model.as_deref().map_or(false, |cur| {
+            is_running_model_in_dir(
+                cur,
+                &payload.model_id,
+                &model_file,
+                canonical_file.as_deref(),
+                &model_dir,
+                canonical_dir.as_deref(),
+            )
+        });
+        hit_running || hit_active
     };
 
-    if is_currently_running {
-        debug!("被删除的模型当前正在运行中，先停止引擎服务以释放文件句柄: {}", model_dir.display());
-        if let Err(e) = state.coordinator.stop_service().await {
-            warn!("停止运行中引擎服务遇到错误（继续尝试删除）: {}", e);
+    let is_embedding_model_running = {
+        let running_emb = state.coordinator.running_embedding_model.lock().await;
+        running_emb.as_deref().map_or(false, |cur| {
+            is_running_model_in_dir(
+                cur,
+                &payload.model_id,
+                &model_file,
+                canonical_file.as_deref(),
+                &model_dir,
+                canonical_dir.as_deref(),
+            )
+        })
+    };
+
+    if is_lang_model_running {
+        let proc_status = state.coordinator.guard.status().await;
+        if proc_status == crate::engine::ProcessStatus::Running
+            || proc_status == crate::engine::ProcessStatus::Starting
+        {
+            debug!("被删除的主语言模型当前正在运行中，先停止引擎服务以释放文件句柄: {}", model_dir.display());
+            if let Err(e) = state.coordinator.stop_service().await {
+                warn!("停止运行中引擎服务遇到错误（继续尝试删除）: {}", e);
+            }
+        }
+    } else if is_embedding_model_running {
+        debug!("被删除的向量嵌入模型当前正在运行中，先停止向量 Worker 以释放文件句柄: {}", model_dir.display());
+        if let Err(e) = state.coordinator.stop_embedding_worker().await {
+            warn!("停止运行中向量 Worker 遇到错误（继续尝试删除）: {}", e);
         }
     }
 
-    // 重置内存中的 active_model
-    {
-        let mut active_model = state.coordinator.active_model.lock().await;
-        if let Some(ref current) = *active_model {
-            if current == &model_file.to_string_lossy().to_string()
-                || std::path::Path::new(current).starts_with(&model_dir)
-            {
-                *active_model = None;
-                debug!("已重置运行态 active_model");
-            }
-        }
+    // 重置内存中的主语言模型运行态字段（避免旧模型名残留在首页或下次启动）
+    if is_lang_model_running {
+        *state.coordinator.active_model.lock().await = None;
+        *state.coordinator.active_model_name.lock().await = None;
+        *state.coordinator.active_model_names.lock().await = None;
+        debug!("已重置运行态 active_model / active_model_name / active_model_names");
     }
 
     match std::fs::remove_dir_all(&model_dir) {
@@ -6666,6 +6761,69 @@ mod tests {
             Some("en-US"),
             "持久化失败时必须保持零内存副作用，原 language 不得被改写为 ja-JP"
         );
+    }
+
+    #[test]
+    fn test_is_running_model_in_dir_canonical_and_native() {
+        let tmp = tempfile::tempdir().unwrap();
+        let model_dir = tmp.path().join("hub").join("models").join("Qwen").join("Qwen2.5-1.5B-GGUF");
+        let other_dir = tmp.path().join("hub").join("models").join("Other").join("Other-GGUF");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        std::fs::create_dir_all(&other_dir).unwrap();
+
+        let model_file = model_dir.join("qwen2.5-1.5b-q4_k_m.gguf");
+        let companion_file = model_dir.join("mmproj-qwen2.5-f16.gguf");
+        let other_file = other_dir.join("other-q4_k_m.gguf");
+        std::fs::write(&model_file, b"gguf").unwrap();
+        std::fs::write(&companion_file, b"mmproj").unwrap();
+        std::fs::write(&other_file, b"other").unwrap();
+
+        let canonical_file = std::fs::canonicalize(&model_file).ok();
+        let canonical_dir = std::fs::canonicalize(&model_dir).ok();
+
+        // 1. 原生绝对路径精确命中
+        assert!(is_running_model_in_dir(
+            &model_file.to_string_lossy(),
+            "Qwen/Qwen2.5-1.5B-GGUF",
+            &model_file,
+            canonical_file.as_deref(),
+            &model_dir,
+            canonical_dir.as_deref(),
+        ));
+
+        // 2. 同目录下的伴随文件命中
+        assert!(is_running_model_in_dir(
+            &companion_file.to_string_lossy(),
+            "Qwen/Qwen2.5-1.5B-GGUF",
+            &model_file,
+            canonical_file.as_deref(),
+            &model_dir,
+            canonical_dir.as_deref(),
+        ));
+
+        // 3. Windows 下盘符/路径大小写差异通过 canonicalize 原生命中
+        #[cfg(windows)]
+        {
+            let upper_path = model_file.to_string_lossy().to_uppercase();
+            assert!(is_running_model_in_dir(
+                &upper_path,
+                "Qwen/Qwen2.5-1.5B-GGUF",
+                &model_file,
+                canonical_file.as_deref(),
+                &model_dir,
+                canonical_dir.as_deref(),
+            ));
+        }
+
+        // 4. 其他目录的模型不得误判命中
+        assert!(!is_running_model_in_dir(
+            &other_file.to_string_lossy(),
+            "Qwen/Qwen2.5-1.5B-GGUF",
+            &model_file,
+            canonical_file.as_deref(),
+            &model_dir,
+            canonical_dir.as_deref(),
+        ));
     }
 }
 

@@ -509,7 +509,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
 
                 <div className="p-2.5 rounded-lg bg-muted/30 border border-border/60">
                   <span className="text-[10px] text-muted-foreground font-semibold uppercase block">
-                    {t('-b (Batch Size)')}
+                    -b (Batch Size)
                   </span>
                   <span className="text-sm font-mono font-black text-foreground mt-0.5 block">
                     {effectiveParams.batch_size}
@@ -518,7 +518,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
 
                 <div className="p-2.5 rounded-lg bg-muted/30 border border-border/60">
                   <span className="text-[10px] text-muted-foreground font-semibold uppercase block">
-                    {t('-ub (uBatch Size)')}
+                    -ub (uBatch Size)
                   </span>
                   <span className="text-sm font-mono font-black text-foreground mt-0.5 block">
                     {effectiveParams.ubatch_size}

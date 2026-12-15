@@ -1,5 +1,17 @@
 import { ModelItem, ModelResolution, EngineStatusResponse } from '../api/types'
 import { estimateRequiredVRAM } from './model-metadata-service'
+import { isWindowsPlatform } from './path-utils'
+
+/**
+ * 同源原生路径相等比较（遵循 ADR-0022：比较层不做分隔符转换，仅容忍末尾单个分隔符；Windows 下忽略大小写）
+ */
+function isSameNativePath(a: string, b: string): boolean {
+  const stripTrailing = (p: string) =>
+    p.length > 1 && (p.endsWith('\\') || p.endsWith('/')) ? p.slice(0, -1) : p
+  const na = stripTrailing(a)
+  const nb = stripTrailing(b)
+  return isWindowsPlatform() ? na.toLowerCase() === nb.toLowerCase() : na === nb
+}
 
 /**
  * 虚拟文件系统条目（供前端纯逻辑探测或测试使用）
@@ -41,9 +53,39 @@ export class ModelResolver {
       actualFiles = existingFiles
     }
 
-    // 标准化斜杠
+    // 仅构建内部只读匹配视图（斜杠视图仅用于仓库层级前缀匹配，绝不将改写后的路径返回给调用方，遵循 ADR-0022）
     const normBaseDir = baseDir.replace(/\\/g, '/').replace(/\/$/, '')
-    const files = actualFiles.map(f => f.replace(/\\/g, '/'))
+    const rawByNormPath = new Map<string, string>()
+    const files = actualFiles.map(raw => {
+      const norm = raw.replace(/\\/g, '/')
+      if (!rawByNormPath.has(norm)) {
+        rawByNormPath.set(norm, raw)
+      }
+      return norm
+    })
+
+    const restoreNativeResult = (
+      res: Omit<ModelResolution, 'dirType'>,
+      dirType: ModelResolution['dirType']
+    ): ModelResolution => {
+      const nativeModelPath = rawByNormPath.get(res.modelPath) ?? res.modelPath
+      const nativeMmprojPath = res.mmprojPath
+        ? (rawByNormPath.get(res.mmprojPath) ?? res.mmprojPath)
+        : undefined
+      const nativeDraftPath = res.draftPath
+        ? (rawByNormPath.get(res.draftPath) ?? res.draftPath)
+        : undefined
+      const lastSepIdx = Math.max(nativeModelPath.lastIndexOf('\\'), nativeModelPath.lastIndexOf('/'))
+      const nativeDirPath = lastSepIdx >= 0 ? nativeModelPath.slice(0, lastSepIdx) : res.dirPath
+      return {
+        modelId: res.modelId,
+        modelPath: nativeModelPath,
+        mmprojPath: nativeMmprojPath,
+        draftPath: nativeDraftPath,
+        dirPath: nativeDirPath,
+        dirType
+      }
+    }
 
     // 生成候选 [repoId, cleanTag] 列表，兼容带冒号及连字符格式的变体
     const candidates: Array<{ repoId: string; cleanTag: string }> = []
@@ -71,7 +113,7 @@ export class ModelResolver {
         const msMatched = files.filter(f => f.startsWith(msPrefix))
         const res = this.findGgufInList(modelId, msMatched, cleanTag)
         if (res) {
-          const outRes: ModelResolution = { ...res, dirType: 'modelscope' }
+          const outRes = restoreNativeResult(res, 'modelscope')
           this.attachCompanionResolution(outRes, baseDir, actualFiles, actualSource, companionMeta)
           return outRes
         }
@@ -84,7 +126,7 @@ export class ModelResolver {
         const hfMatched = files.filter(f => f.startsWith(hfPrefix))
         const res = this.findGgufInList(modelId, hfMatched, cleanTag)
         if (res) {
-          const outRes: ModelResolution = { ...res, dirType: 'modern' }
+          const outRes = restoreNativeResult(res, 'modern')
           this.attachCompanionResolution(outRes, baseDir, actualFiles, actualSource, companionMeta)
           return outRes
         }
@@ -98,7 +140,7 @@ export class ModelResolver {
           const legMatched = files.filter(f => f.startsWith(lp))
           const legRes = this.findGgufInList(modelId, legMatched, cleanTag)
           if (legRes) {
-            const outRes: ModelResolution = { ...legRes, dirType: 'legacy' }
+            const outRes = restoreNativeResult(legRes, 'legacy')
             this.attachCompanionResolution(outRes, baseDir, actualFiles, actualSource, companionMeta)
             return outRes
           }
@@ -115,7 +157,7 @@ export class ModelResolver {
       if (effectiveTag) {
         const rootRes = this.findGgufInList(modelId, rootMatched, effectiveTag)
         if (rootRes) {
-          const res: ModelResolution = { ...rootRes, dirType: 'legacy' }
+          const res = restoreNativeResult(rootRes, 'legacy')
           this.attachCompanionResolution(res, baseDir, actualFiles, actualSource, companionMeta)
           return res
         }
@@ -405,7 +447,7 @@ export function mergeScannedWithRecommended(recommendedList: ModelItem[], scanne
       if (
         enriched.localPath &&
         m.localPath &&
-        m.localPath.replace(/\\/g, '/').toLowerCase() === enriched.localPath.replace(/\\/g, '/').toLowerCase()
+        isSameNativePath(m.localPath, enriched.localPath)
       ) {
         return true
       }
