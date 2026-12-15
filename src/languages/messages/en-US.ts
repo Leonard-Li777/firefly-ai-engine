@@ -127,8 +127,6 @@ export default  {
     "573": "-ngl (GPU layers)",
     "574": "-c (context window)",
     "575": "-t (number of threads)",
-    "576": "-b (Batch Size)",
-    "577": "-ub (uBatch Size)",
     "578": "Full launch command",
     "579": "There is no startup record yet. The complete command line will be displayed after the service is started.",
     "580": "Installed Models",

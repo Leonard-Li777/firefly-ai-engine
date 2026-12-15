@@ -127,8 +127,6 @@ export default  {
     "573": "-ngl (Camadas de GPU)",
     "574": "-c (janela de contexto)",
     "575": "-t (número de threads)",
-    "576": "-b (Tamanho do Lote)",
-    "577": "-ub (Tamanho do uLote)",
     "578": "Comando de inicialização completo",
     "579": "Ainda não há registro de inicialização. A linha de comando completa será exibida após o início do serviço.",
     "580": "Modelos instalados",

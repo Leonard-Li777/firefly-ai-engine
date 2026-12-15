@@ -127,8 +127,6 @@ export default  {
     "573": "-ngl (Capas de GPU)",
     "574": "-c (ventana contextual)",
     "575": "-t (número de hilos)",
-    "576": "-b (Tamaño de lote)",
-    "577": "-ub (Tamaño de uLote)",
     "578": "Comando de inicio completo",
     "579": "Aún no hay registro de inicio. La línea de comando completa se mostrará después de que se inicie el servicio.",
     "580": "Modelos instalados",

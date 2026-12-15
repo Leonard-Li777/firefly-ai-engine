@@ -127,8 +127,6 @@ export default  {
     "573": "-ngl (Couches GPU)",
     "574": "-c (fenêtre contextuelle)",
     "575": "-t (nombre de threads)",
-    "576": "-b (Taille du lot)",
-    "577": "-ub (Taille du uLot)",
     "578": "Commande de démarrage complète",
     "579": "Il n'y a pas encore d'enregistrement de démarrage. La ligne de commande complète sera affichée après le démarrage du service.",
     "580": "Modèles installés",

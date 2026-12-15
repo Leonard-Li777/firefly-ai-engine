@@ -127,8 +127,6 @@ export default  {
     "573": "-ngl (GPU-Layer)",
     "574": "-c (Kontextfenster)",
     "575": "-t (Anzahl der Threads)",
-    "576": "-b (Batch-Größe)",
-    "577": "-ub (uBatch-Größe)",
     "578": "Vollständiger Startbefehl",
     "579": "Es gibt noch keinen Startdatensatz. Die vollständige Befehlszeile wird nach dem Start des Dienstes angezeigt.",
     "580": "Installierte Modelle",
