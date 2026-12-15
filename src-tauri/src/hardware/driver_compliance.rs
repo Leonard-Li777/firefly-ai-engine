@@ -45,6 +45,23 @@ pub enum DowngradeReason {
     Unknown,
 }
 
+impl DowngradeReason {
+    /// 是否属于「引擎二进制或底层驱动/指令集不兼容」错误，需拉黑当前引擎并触发降级。
+    ///
+    /// - `GpuDriverOutdated` / `DllMissing` / `CpuInstructionUnsupported`：引擎本身无法在当前环境运行，
+    ///   应拉黑并尝试回退至其他已安装引擎。
+    /// - `GpuOom` / `Unknown`：属于单次模型显存不足、模型文件或启动参数异常，并非引擎不兼容，
+    ///   严禁永久拉黑已安装 GPU 引擎（否则切回小模型仍会误报「未安装引擎」并触发驱动升级告警）。
+    pub fn is_engine_incompatibility(&self) -> bool {
+        matches!(
+            self,
+            DowngradeReason::GpuDriverOutdated
+                | DowngradeReason::DllMissing
+                | DowngradeReason::CpuInstructionUnsupported
+        )
+    }
+}
+
 /// 驱动合规性检测结果
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ComplianceResult {

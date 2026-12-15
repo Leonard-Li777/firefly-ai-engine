@@ -4,13 +4,14 @@ import { Card } from '../ui/card'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { useEngineStore } from '../../stores/engine-store'
-import { formatBackendLabel } from '../../lib/backend-i18n'
+import { formatBackendLabel, formatBackendMessage } from '../../lib/backend-i18n'
 import { t } from '../../languages'
 
 export const HardwareCard: React.FC = () => {
   const { engineStatus, loading } = useEngineStore()
   const hw = engineStatus?.hardware
   const downgradeInfo = engineStatus?.downgrade_info
+  const isDriverOutdated = downgradeInfo?.reason === 'GPU_DRIVER_OUTDATED'
 
   const openExternal = (url: string) => {
     if (typeof window !== 'undefined') {
@@ -50,25 +51,29 @@ export const HardwareCard: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      {/* 驱动升级告警与自动降级诊断 - 1:1 完美复刻 Desktop 样式与交互 */}
+      {/* 驱动升级告警与自动降级诊断：仅在确认为驱动过旧时提示升级显卡驱动，其他降级原因按后端受控文案展示 */}
       {downgradeInfo?.downgraded && (
         <div className="bg-yellow-500/10 border border-yellow-500/20 p-4 rounded-2xl flex flex-col gap-3 shadow-xs">
           <div className="flex items-start gap-3">
             <AlertTriangle className="text-yellow-600 dark:text-yellow-500 h-5 w-5 shrink-0 mt-0.5" />
             <span className="text-sm font-medium text-yellow-800 dark:text-yellow-500 leading-relaxed">
-              {t('目前使用兼容模式，能发挥您显卡70% AI算力，显卡驱动需要升级，才能发挥满血性能')}
+              {isDriverOutdated
+                ? t('目前使用兼容模式，能发挥您显卡70% AI算力，显卡驱动需要升级，才能发挥满血性能')
+                : formatBackendMessage(downgradeInfo.message)}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 sm:pl-8">
-            <Button
-              variant="destructive"
-              size="sm"
-              className="font-bold text-xs shadow-xs"
-              onClick={() => openExternal(getDriverUpdateUrl())}
-            >
-              <ExternalLink className="h-3.5 w-3.5 mr-1" />
-              {t('升级显卡驱动')}
-            </Button>
+            {isDriverOutdated && (
+              <Button
+                variant="destructive"
+                size="sm"
+                className="font-bold text-xs shadow-xs"
+                onClick={() => openExternal(getDriverUpdateUrl())}
+              >
+                <ExternalLink className="h-3.5 w-3.5 mr-1" />
+                {t('升级显卡驱动')}
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="sm"

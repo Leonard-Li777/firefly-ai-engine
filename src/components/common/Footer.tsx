@@ -171,12 +171,24 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
   // 次级提示 1：服务错误详情
   const showAiError = rawStatus === 'error' || Boolean(lastError)
 
-  // 次级提示 2：最佳引擎升级警告
+  // 次级提示 2：最佳引擎升级警告（按加速层级归一化比较，避免 cuda134 与 cuda 被误判为不同层级）
+  const normalizeTierKey = (tier?: string | null) => {
+    const raw = (tier || '').trim().toLowerCase()
+    if (!raw) return ''
+    if (raw.startsWith('cuda')) return 'cuda'
+    if (raw.startsWith('rocm') || raw === 'hip') return 'hip'
+    return raw
+  }
   const bestTier = formatBackendLabel(hw?.best_tier).toUpperCase()
   const currentTier = formatBackendLabel(hw?.current_tier || engineStatus?.active_backend).toUpperCase()
+  const bestTierKey = normalizeTierKey(hw?.best_tier)
+  const currentTierKey = normalizeTierKey(hw?.current_tier || engineStatus?.active_backend)
   const isDowngraded = Boolean(engineStatus?.downgrade_info?.downgraded)
   const accelerationBelowBest = Boolean(
-    bestTier && currentTier && bestTier !== currentTier && (isDowngraded || currentTier === 'CPU')
+    bestTierKey &&
+      currentTierKey &&
+      bestTierKey !== currentTierKey &&
+      (isDowngraded || currentTierKey === 'cpu')
   )
 
   // 次级提示 3：显卡推荐提示（高性能显卡 VRAM >= 4GB 且当前模型智能等级为「小学生」level 1 时显示）

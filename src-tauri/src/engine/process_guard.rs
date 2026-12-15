@@ -473,11 +473,13 @@ impl ProcessGuard {
                         match action {
                             StderrClassifiedAction::FailStartup => {
                                 warn!("启动期检测到致命错误 ({:?}): {}", reason, line);
-                                let binary_str =
-                                    engine_clone.binary_path.to_string_lossy().to_string();
-                                compliance
-                                    .mark_non_compliant(&binary_str, reason.clone(), None)
-                                    .await;
+                                if reason.is_engine_incompatibility() {
+                                    let binary_str =
+                                        engine_clone.binary_path.to_string_lossy().to_string();
+                                    compliance
+                                        .mark_non_compliant(&binary_str, reason.clone(), None)
+                                        .await;
+                                }
                                 let proc_err = ProcessError {
                                     kind: reason,
                                     message: friendly_msg,
@@ -644,13 +646,16 @@ impl ProcessGuard {
                                     ))
                                     .await;
 
-                                // 仅当退出码/信号或同代诊断槽给出明确归因时才标记不合规，通用退出码交由 watchdog 重启
+                                // 仅当退出码/信号或同代诊断槽给出明确归因时才发送 FatalError；
+                                // 仅引擎不兼容类错误（驱动过旧 / 缺 DLL / 非法指令）才拉黑二进制，OOM 等非兼容错误绝不拉黑
                                 if let Some((reason, msg)) = classified {
-                                    let binary_str =
-                                        engine_clone.binary_path.to_string_lossy().to_string();
-                                    compliance_clone
-                                        .mark_non_compliant(&binary_str, reason.clone(), None)
-                                        .await;
+                                    if reason.is_engine_incompatibility() {
+                                        let binary_str =
+                                            engine_clone.binary_path.to_string_lossy().to_string();
+                                        compliance_clone
+                                            .mark_non_compliant(&binary_str, reason.clone(), None)
+                                            .await;
+                                    }
                                     guard_arc
                                         .append_log(format!("[guard] {}", msg))
                                         .await;
@@ -769,7 +774,10 @@ impl ProcessGuard {
     /// 生成受控错误码（由 UI 层通过 t() 本地化展示，严禁后端硬编码中文）
     fn friendly_error_message(raw: &str) -> String {
         let lower = raw.to_lowercase();
-        if lower.contains("cuda out of memory") || lower.contains("failed to allocate") {
+        if lower.contains("cuda out of memory")
+            || lower.contains("failed to allocate")
+            || lower.contains("out of memory")
+        {
             "[I18N:GUARD_VRAM_OOM]".to_string()
         } else if lower.contains("cuda error") || lower.contains("driver version insufficient") {
             "[I18N:GUARD_NVIDIA_DRIVER_LOW]".to_string()

@@ -978,11 +978,18 @@ impl EngineCoordinator {
                 }
             };
 
-            // 尝试自动切换至其他已安装备选引擎（如 cuda134 → cuda → vulkan → cpu）
+            // 仅当失败原因属于「引擎二进制/驱动/指令集不兼容」时，才拉黑当前引擎并尝试切换备选引擎；
+            // 显存 OOM 或未知模型加载失败属于单次加载问题，绝不拉黑当前已安装的 GPU 引擎。
             if attempt + 1 < MAX_ENGINE_FALLBACK_ATTEMPTS {
                 let reason = classify_fallback_downgrade_reason(&start_err);
 
-                if let Some(fallback_engine) = self
+                if !reason.is_engine_incompatibility() {
+                    tracing::warn!(
+                        "引擎 {} 启动失败（原因 {:?} 非引擎不兼容），保留当前引擎不拉黑不降级",
+                        selected_engine.dir_name,
+                        reason
+                    );
+                } else if let Some(fallback_engine) = self
                     .scheduler
                     .handle_engine_failure(&selected_engine, reason, &resources)
                     .await
@@ -2455,10 +2462,22 @@ mod tests {
             DowngradeReason::DllMissing
         );
 
-        // 非法指令 / OOM / 驱动过旧
+        // 非法指令 / OOM / 驱动过旧（含结构化守卫错误码）
         assert_eq!(
             classify_fallback_downgrade_reason("[I18N:GUARD_ILLEGAL_INSTRUCTION]"),
             DowngradeReason::CpuInstructionUnsupported
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("[I18N:GUARD_VRAM_OOM]"),
+            DowngradeReason::GpuOom
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("[I18N:GUARD_VULKAN_OOM]"),
+            DowngradeReason::GpuOom
+        );
+        assert_eq!(
+            classify_fallback_downgrade_reason("[I18N:GUARD_NVIDIA_DRIVER_LOW]"),
+            DowngradeReason::GpuDriverOutdated
         );
         assert_eq!(
             classify_fallback_downgrade_reason("CUDA out of memory while loading model"),
@@ -2468,6 +2487,13 @@ mod tests {
             classify_fallback_downgrade_reason("insufficient driver version"),
             DowngradeReason::GpuDriverOutdated
         );
+
+        // 仅引擎不兼容类原因允许拉黑，OOM 与 Unknown 绝不允许拉黑引擎
+        assert!(DowngradeReason::GpuDriverOutdated.is_engine_incompatibility());
+        assert!(DowngradeReason::DllMissing.is_engine_incompatibility());
+        assert!(DowngradeReason::CpuInstructionUnsupported.is_engine_incompatibility());
+        assert!(!DowngradeReason::GpuOom.is_engine_incompatibility());
+        assert!(!DowngradeReason::Unknown.is_engine_incompatibility());
     }
 }
 
@@ -2477,6 +2503,12 @@ pub(crate) fn classify_fallback_downgrade_reason(
     start_err: &str,
 ) -> crate::hardware::DowngradeReason {
     let err_lower = start_err.to_lowercase();
+    if err_lower.contains("guard_vram_oom") || err_lower.contains("guard_vulkan_oom") {
+        return crate::hardware::DowngradeReason::GpuOom;
+    }
+    if err_lower.contains("guard_nvidia_driver_low") {
+        return crate::hardware::DowngradeReason::GpuDriverOutdated;
+    }
     if err_lower.contains("missing_dll") {
         return crate::hardware::DowngradeReason::DllMissing;
     }

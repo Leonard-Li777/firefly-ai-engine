@@ -536,6 +536,15 @@ impl EngineScheduler {
         reason: DowngradeReason,
         resources: &SystemResources,
     ) -> Option<InstalledEngine> {
+        // 防御性守卫：非引擎不兼容原因（如显存 OOM / 未知模型加载错误）严禁拉黑二进制或记录虚假降级
+        if !reason.is_engine_incompatibility() {
+            warn!(
+                "引擎 {} 失败原因 {:?} 不属于引擎不兼容，跳过拉黑与降级",
+                failed_engine.dir_name, reason
+            );
+            return None;
+        }
+
         let binary_str = failed_engine.binary_path.to_string_lossy().to_string();
 
         // 标记失败引擎不合规
@@ -568,41 +577,58 @@ impl EngineScheduler {
             }
         }
 
-        // 仅当同层级再无可用备选引擎时，才将该层级整体标记为已降级
+        // 若同层级无其他合规引擎，先标记该层级已降级，再尝试选择实际可用的备选引擎
         if !has_same_tier_alternative {
-            let fallback_tier = get_fallback_tier(&failed_engine.tier);
-            if let Some(ref next_tier) = fallback_tier {
-                let message = DriverComplianceService::make_downgrade_message(
-                    &reason,
-                    failed_engine.tier.as_str(),
-                    next_tier.as_str(),
-                );
-                self.compliance
-                    .set_downgrade_info(DowngradeInfo {
-                        downgraded: true,
-                        gpu_name: gpu_name.clone(),
-                        best_tier: failed_engine.tier.as_str().to_string(),
-                        current_tier: next_tier.as_str().to_string(),
-                        reason,
-                        message,
-                    })
-                    .await;
-
-                // 更新已降级层级记录（防止死循环重启）
-                {
-                    let mut guard = self.degraded_tier.lock().await;
-                    *guard = Some(failed_engine.tier.clone());
-                }
-            }
+            let mut guard = self.degraded_tier.lock().await;
+            *guard = Some(failed_engine.tier.clone());
         }
 
         // 尝试降级选择
         match self.select_engine(resources, None).await {
             Ok(engine) => {
+                // 仅在真正跨层级回退到更低层级引擎时，以实际目标层级写入 downgrade_info
+                if !has_same_tier_alternative && engine.tier != failed_engine.tier {
+                    let message = DriverComplianceService::make_downgrade_message(
+                        &reason,
+                        failed_engine.tier.as_str(),
+                        engine.tier.as_str(),
+                    );
+                    self.compliance
+                        .set_downgrade_info(DowngradeInfo {
+                            downgraded: true,
+                            gpu_name,
+                            best_tier: failed_engine.tier.as_str().to_string(),
+                            current_tier: engine.tier.as_str().to_string(),
+                            reason,
+                            message,
+                        })
+                        .await;
+                }
                 info!("降级成功，切换到: {}", engine.dir_name);
                 Some(engine)
             }
             Err(e) => {
+                // 无备选引擎可切换：仅当确认为驱动过旧时才记录降级/驱动升级提示，
+                // 严禁在未安装 Vulkan 时对非驱动错误虚构「已降级至兼容模式」横幅
+                if !has_same_tier_alternative && reason == DowngradeReason::GpuDriverOutdated {
+                    if let Some(next_tier) = get_fallback_tier(&failed_engine.tier) {
+                        let message = DriverComplianceService::make_downgrade_message(
+                            &reason,
+                            failed_engine.tier.as_str(),
+                            next_tier.as_str(),
+                        );
+                        self.compliance
+                            .set_downgrade_info(DowngradeInfo {
+                                downgraded: true,
+                                gpu_name,
+                                best_tier: failed_engine.tier.as_str().to_string(),
+                                current_tier: next_tier.as_str().to_string(),
+                                reason,
+                                message,
+                            })
+                            .await;
+                    }
+                }
                 error!("降级失败，无可用引擎: {}", e);
                 None
             }
@@ -1279,5 +1305,114 @@ mod tests {
             .await
             .expect("cuda134 失败后必须自动回退到同层级已安装的 cuda 12.4");
         assert_eq!(fallback.backend_id(), "cuda");
+    }
+
+    /// 显存 OOM 或未知模型加载失败绝不可拉黑唯一已安装的 cuda134，也不得写入虚假降级提示
+    #[tokio::test]
+    async fn test_handle_engine_failure_does_not_blacklist_on_oom_or_unknown() {
+        use crate::hardware::{CpuInfo, GpuInfo, GpuVendor, MemoryInfo};
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        let cuda13_dir = temp.path().join("llama-b13171-bin-win-cuda-13.5-x64");
+        std::fs::create_dir_all(&cuda13_dir).unwrap();
+        std::fs::write(cuda13_dir.join(bin_name), b"stub13").unwrap();
+
+        let compliance = DriverComplianceService::new();
+        let scheduler = EngineScheduler::new(vec![temp.path().to_path_buf()], compliance.clone());
+        let resources = SystemResources {
+            cpu: CpuInfo {
+                model: "Test CPU".to_string(),
+                cores: 6,
+                threads: 12,
+                speed_mhz: 3600,
+                has_avx2: true,
+                has_avx: true,
+                has_fma: true,
+            },
+            memory: MemoryInfo { total_mb: 32768, available_mb: 16384 },
+            gpus: vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 3060".to_string(),
+                memory_mb: 12288,
+                memory_free_mb: Some(11800),
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: true,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            }],
+            best_acceleration_tier: AccelerationTier::Cuda,
+        };
+
+        let first = scheduler.select_engine(&resources, None).await.unwrap();
+        assert_eq!(first.backend_id(), "cuda134");
+
+        for reason in [DowngradeReason::GpuOom, DowngradeReason::Unknown] {
+            let fallback = scheduler
+                .handle_engine_failure(&first, reason, &resources)
+                .await;
+            assert!(fallback.is_none());
+            assert!(
+                compliance.get_downgrade_info().await.is_none(),
+                "OOM/Unknown 绝不可写入 downgrade_info"
+            );
+            let again = scheduler
+                .select_engine(&resources, None)
+                .await
+                .expect("OOM/Unknown 后切回小模型必须仍能选中 cuda134");
+            assert_eq!(again.backend_id(), "cuda134");
+        }
+    }
+
+    /// 仅安装 cuda134 且发生 DllMissing（非驱动过旧）且无备选引擎时，不得虚构「已降级至 Vulkan」提示
+    #[tokio::test]
+    async fn test_handle_engine_failure_no_fake_vulkan_downgrade_when_no_fallback_installed() {
+        use crate::hardware::{CpuInfo, GpuInfo, GpuVendor, MemoryInfo};
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        let cuda13_dir = temp.path().join("llama-b13171-bin-win-cuda-13.5-x64");
+        std::fs::create_dir_all(&cuda13_dir).unwrap();
+        std::fs::write(cuda13_dir.join(bin_name), b"stub13").unwrap();
+
+        let compliance = DriverComplianceService::new();
+        let scheduler = EngineScheduler::new(vec![temp.path().to_path_buf()], compliance.clone());
+        let resources = SystemResources {
+            cpu: CpuInfo {
+                model: "Test CPU".to_string(),
+                cores: 6,
+                threads: 12,
+                speed_mhz: 3600,
+                has_avx2: true,
+                has_avx: true,
+                has_fma: true,
+            },
+            memory: MemoryInfo { total_mb: 32768, available_mb: 16384 },
+            gpus: vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 3060".to_string(),
+                memory_mb: 12288,
+                memory_free_mb: Some(11800),
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: true,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            }],
+            best_acceleration_tier: AccelerationTier::Cuda,
+        };
+
+        let first = scheduler.select_engine(&resources, None).await.unwrap();
+        let fallback = scheduler
+            .handle_engine_failure(&first, DowngradeReason::DllMissing, &resources)
+            .await;
+        assert!(fallback.is_none());
+        assert!(
+            compliance.get_downgrade_info().await.is_none(),
+            "未安装 Vulkan 时 DllMissing 不应虚构降级至兼容模式提示"
+        );
     }
 }
