@@ -132,12 +132,22 @@ jobs:
           Add-Content $env:GITHUB_ENV "VULKAN_SDK=$vulkanSdkPath"
           Add-Content $env:GITHUB_PATH "$vulkanSdkPath\bin"
 
+      - name: Setup Ninja
+        uses: ashutoshvarma/setup-ninja@master
+        with:
+          version: 1.11.1
+
+      - name: Configure MSVC Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Install CUDA Toolkit (multi-arch)
         if: matrix.backend == 'cuda'
         uses: Jimver/cuda-toolkit@v0.2.21
         with:
           cuda: '12.6.3'
-          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev", "visual_studio_integration"]'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev"]'
 
       - name: Configure & Build (${{ matrix.resource_id }} / ${{ matrix.backend }})
         shell: pwsh
@@ -150,8 +160,7 @@ jobs:
           $commonArgs = @(
             '-S', $srcDir,
             '-B', $buildDir,
-            '-G', 'Visual Studio 17 2022',
-            '-A', 'x64',
+            '-G', 'Ninja',
             '-DCMAKE_BUILD_TYPE=Release',
             '-DBUILD_SHARED_LIBS=ON',
             '-DLLAMA_CURL=OFF',
@@ -178,6 +187,7 @@ jobs:
               '-DGGML_CUDA=ON',
               '-DGGML_VULKAN=OFF',
               "-DCMAKE_CUDA_ARCHITECTURES=$archs",
+              '-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler',
               '-DGGML_CUDA_FA_ALL_QUANTS=OFF'
             )
           }
@@ -194,7 +204,9 @@ jobs:
           $ver = "${{ inputs.wemm_version }}"
           $rid = "${{ matrix.resource_id }}"
           $backend = "${{ matrix.backend }}"
-          $buildBin = "$PWD\build-$rid-$backend\bin\Release"
+          $buildBinRelease = "$PWD\build-$rid-$backend\bin\Release"
+          $buildBinFlat = "$PWD\build-$rid-$backend\bin"
+          $buildBin = if (Test-Path -LiteralPath $buildBinRelease -PathType Container) { $buildBinRelease } else { $buildBinFlat }
           $stageDir = "$PWD\dist\$rid-$ver-win32-$backend-x64"
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
