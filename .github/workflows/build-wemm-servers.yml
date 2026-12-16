@@ -221,6 +221,56 @@ jobs:
             "$stageDir\mtmd.dll",
             "$stageDir\${{ matrix.backend_dll }}"
           )
+          if ($backend -eq 'cuda') {
+            # 依本机 CUDA 13.1 POC dumpbin 推定（cudart 静态链接，ggml-cuda.dll 动态依赖 cublas64_12.dll -> cublasLt64_12.dll），
+            # 下方于 CI 12.6.3 首轮制品直接运行 dumpbin /dependents 实证复核
+            $cudaBinCandidates = @("$env:CUDA_PATH\bin\x64", "$env:CUDA_PATH\bin") | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) }
+            foreach ($cudaDll in @('cublas64_12.dll', 'cublasLt64_12.dll')) {
+              $foundDll = $null
+              foreach ($candDir in $cudaBinCandidates) {
+                $p = Join-Path $candDir $cudaDll
+                if (Test-Path -LiteralPath $p -PathType Leaf) { $foundDll = $p; break }
+              }
+              if (-not $foundDll) {
+                Write-Host "::error::[stage-gate] 未在 CUDA_PATH ($env:CUDA_PATH) 下找到必需运行库: $cudaDll"
+                exit 1
+              }
+              Copy-Item -Path $foundDll -Destination $stageDir -Force
+              $required += "$stageDir\$cudaDll"
+            }
+          }
+
+          # 全后端统一依赖闭包门禁（vulkan + cuda）：非系统依赖必须 100% 位于包内
+          # 白名单仅含 OS / VC 运行库（由 vcrt-and-companions 补齐）与显卡驱动提供的 nvcuda.dll / vulkan-1.dll
+          if (-not (Get-Command dumpbin -ErrorAction SilentlyContinue)) {
+            Write-Host "::error::[stage-gate] dumpbin 不可用，禁止静默跳过依赖门禁"
+            exit 1
+          }
+          $sysDllPattern = '^(KERNEL32|ADVAPI32|USER32|SHELL32|OLE32|WS2_32|bcrypt|api-ms-win-.*|MSVCP140.*|VCRUNTIME140.*|ucrtbase|nvcuda|vulkan-1)\.dll$'
+          # 检查范围覆盖包内全部 exe/dll（含 ggml-base/ggml-cpu 与随包 cuBLAS）；VCOMP140.DLL 刻意不入白名单，
+          # 以拦截 GGML_OPENMP=OFF 失效导致的 OpenMP 运行库泄漏（本机 POC 实测 ggml-base/ggml-cpu 曾依赖之）
+          $inspectList = @(Get-ChildItem -LiteralPath $stageDir -File | Where-Object { $_.Extension -in '.exe', '.dll' } | Sort-Object Name | ForEach-Object { $_.Name })
+          foreach ($inspectDll in $inspectList) {
+            $inspectPath = "$stageDir\$inspectDll"
+            Write-Host "=== [stage-gate] dumpbin /dependents $inspectDll ($backend) ==="
+            $rawOut = dumpbin /dependents $inspectPath 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              $rawOut | ForEach-Object { Write-Host $_ }
+              Write-Host "::error::[stage-gate] dumpbin 执行失败 ($inspectDll, exit=$LASTEXITCODE)"
+              exit 1
+            }
+            $deps = @($rawOut | Select-String '^\s+(\S+\.dll)\s*$' | ForEach-Object { $_.Matches[0].Groups[1].Value })
+            Write-Host ($deps -join "`n")
+            if ($deps.Count -eq 0) {
+              Write-Host "::error::[stage-gate] 未解析到 $inspectDll 的任何 DLL 依赖，拒绝静默放行"
+              exit 1
+            }
+            $missingDeps = @($deps | Where-Object { $_ -notmatch $sysDllPattern -and -not (Test-Path -LiteralPath "$stageDir\$_" -PathType Leaf) })
+            if ($missingDeps.Count -gt 0) {
+              Write-Host "::error::[stage-gate] $inspectDll 包内缺失非系统依赖: $($missingDeps -join ', ')"
+              exit 1
+            }
+          }
           foreach ($req in $required) {
             if (-not (Test-Path -LiteralPath $req -PathType Leaf) -or (Get-Item -LiteralPath $req -Force).Length -le 0) {
               Write-Host "::error::[stage-gate] 缺失或为空的关键产物: $req"
