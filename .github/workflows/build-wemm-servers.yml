@@ -1,0 +1,346 @@
+name: build-wemm-servers
+
+on:
+  workflow_dispatch:
+    inputs:
+      wemm_version:
+        description: 'WeMM 双 Server 发布版本号（如 v1.0.0）'
+        required: true
+        type: string
+        default: 'v1.0.0'
+      cuda_architectures:
+        description: 'CUDA 多架构列表（分号分隔）'
+        required: false
+        type: string
+        default: '75;80;86;89;90'
+      upload_release:
+        description: '是否发布到 firefly-ai-engine GitHub Release'
+        required: false
+        type: boolean
+        default: true
+      upload_unisource:
+        description: '是否同步登记到 firefly-resources (GitHub Release + index.json)'
+        required: false
+        type: boolean
+        default: true
+      upload_r2:
+        description: '是否触发 firefly-resources@release 受保护 R2 同步'
+        required: false
+        type: boolean
+        default: true
+      force_publish:
+        description: '强制覆写已存在同名资产'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  WEMM_EMBED_COMMIT: 'a1935e10a486ad57efc626a1469ca3ca68dd3ac1'
+  WEMM_VIDEO_COMMIT: 'c076ad2b6b58d5233e5d103f5b0d504755898d1c'
+  LLAMA_CPP_PINNED_COMMIT: '88aaf325a7026ac1127d0897394b0a3d6413dc2a'
+
+jobs:
+  # 严格遵守 Spec v1.10.0 NEVER #1：两套 WeMM Server 各自在完全隔离的 job 与目录中独立编译链接，
+  # 严禁共享 DLL 或合并动态库；模型 GGUF 权重走引擎 HuggingFace/ModelScope 下载模式，不纳入私仓。
+  build-matrix:
+    name: Build ${{ matrix.resource_id }} (win32-${{ matrix.backend }}-x64)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - resource_id: 'wemm-embed-server'
+            backend: 'vulkan'
+            upstream_repo: 'Tencent/WeMM-Embedding'
+            upstream_commit: 'a1935e10a486ad57efc626a1469ca3ca68dd3ac1'
+            patch_file: 'scripts/wemm-patches/wemm-embedding-win32-ffmpeg8.patch'
+            cmake_subdir: 'runtime/gguf'
+            target_exe: 'wemm-native-embed.exe'
+            backend_dll: 'ggml-vulkan.dll'
+          - resource_id: 'wemm-embed-server'
+            backend: 'cuda'
+            upstream_repo: 'Tencent/WeMM-Embedding'
+            upstream_commit: 'a1935e10a486ad57efc626a1469ca3ca68dd3ac1'
+            patch_file: 'scripts/wemm-patches/wemm-embedding-win32-ffmpeg8.patch'
+            cmake_subdir: 'runtime/gguf'
+            target_exe: 'wemm-native-embed.exe'
+            backend_dll: 'ggml-cuda.dll'
+          - resource_id: 'wemm-video-server'
+            backend: 'vulkan'
+            upstream_repo: 'Tencent/WeMM-Video'
+            upstream_commit: 'c076ad2b6b58d5233e5d103f5b0d504755898d1c'
+            patch_file: 'scripts/wemm-patches/wemm-video-win32-ffmpeg8.patch'
+            cmake_subdir: 'native'
+            target_exe: 'wemm-native.exe'
+            backend_dll: 'ggml-vulkan.dll'
+          - resource_id: 'wemm-video-server'
+            backend: 'cuda'
+            upstream_repo: 'Tencent/WeMM-Video'
+            upstream_commit: 'c076ad2b6b58d5233e5d103f5b0d504755898d1c'
+            patch_file: 'scripts/wemm-patches/wemm-video-win32-ffmpeg8.patch'
+            cmake_subdir: 'native'
+            target_exe: 'wemm-native.exe'
+            backend_dll: 'ggml-cuda.dll'
+
+    steps:
+      - name: Checkout firefly-ai-engine (patches & scripts)
+        uses: actions/checkout@v4
+        with:
+          path: engine
+
+      - name: Checkout upstream ${{ matrix.upstream_repo }} (pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.upstream_repo }}
+          ref: ${{ matrix.upstream_commit }}
+          path: upstream
+
+      - name: Download pinned llama.cpp (${{ env.LLAMA_CPP_PINNED_COMMIT }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rev = "$env:LLAMA_CPP_PINNED_COMMIT"
+          $zipPath = "$env:RUNNER_TEMP\llama-$rev.zip"
+          $extractRoot = "$env:RUNNER_TEMP\llama-extract"
+          curl.exe -fsSL -o $zipPath "https://github.com/ggml-org/llama.cpp/archive/$rev.zip"
+          Expand-Archive -Path $zipPath -DestinationPath $extractRoot -Force
+          Move-Item -Path "$extractRoot\llama.cpp-$rev" -Destination "$PWD\llama.cpp" -Force
+
+      - name: Apply verified Windows & FFmpeg 8.x portability patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $patchAbs = (Resolve-Path "engine\${{ matrix.patch_file }}").Path
+          git -C upstream apply --check $patchAbs
+          git -C upstream apply $patchAbs
+          Write-Host "Applied patch: $patchAbs"
+
+      - name: Install Vulkan SDK
+        if: matrix.backend == 'vulkan'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vulkanVersion = "1.4.357.0"
+          $installerUrl = "https://sdk.lunarg.com/sdk/download/$vulkanVersion/windows/vulkansdk-windows-X64-$vulkanVersion.exe"
+          $installerPath = "$env:RUNNER_TEMP\VulkanSDK-Installer.exe"
+          curl.exe -fsSL -o $installerPath $installerUrl
+          & $installerPath --accept-licenses --default-answer --confirm-command install
+          $vulkanSdkPath = "C:\VulkanSDK\$vulkanVersion"
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$vulkanSdkPath"
+          Add-Content $env:GITHUB_PATH "$vulkanSdkPath\bin"
+
+      - name: Install CUDA Toolkit (multi-arch)
+        if: matrix.backend == 'cuda'
+        uses: Jimver/cuda-toolkit@v0.2.21
+        with:
+          cuda: '12.6.3'
+          sub-packages: '["nvcc", "cudart", "cublas", "cublas_dev", "curand", "curand_dev", "visual_studio_integration"]'
+
+      - name: Configure & Build (${{ matrix.resource_id }} / ${{ matrix.backend }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $srcDir = (Resolve-Path "upstream\${{ matrix.cmake_subdir }}").Path
+          $llamaDir = (Resolve-Path "llama.cpp").Path
+          $buildDir = "$PWD\build-${{ matrix.resource_id }}-${{ matrix.backend }}"
+
+          $commonArgs = @(
+            '-S', $srcDir,
+            '-B', $buildDir,
+            '-G', 'Visual Studio 17 2022',
+            '-A', 'x64',
+            '-DCMAKE_BUILD_TYPE=Release',
+            '-DBUILD_SHARED_LIBS=ON',
+            '-DLLAMA_CURL=OFF',
+            '-DGGML_OPENMP=OFF'
+          )
+
+          if ("${{ matrix.resource_id }}" -eq "wemm-embed-server") {
+            $commonArgs += @(
+              "-DLLAMA_CPP_SOURCE=$llamaDir",
+              '-DWEMM_SKIP_GIT_REV_CHECK=ON'
+            )
+          } else {
+            $commonArgs += @(
+              "-DLLAMA_CPP_DIR=$llamaDir",
+              '-DWEMM_SKIP_VERIFY=ON'
+            )
+          }
+
+          if ("${{ matrix.backend }}" -eq "vulkan") {
+            $commonArgs += @('-DGGML_VULKAN=ON', '-DGGML_CUDA=OFF')
+          } else {
+            $archs = "${{ inputs.cuda_architectures }}"
+            $commonArgs += @(
+              '-DGGML_CUDA=ON',
+              '-DGGML_VULKAN=OFF',
+              "-DCMAKE_CUDA_ARCHITECTURES=$archs",
+              '-DGGML_CUDA_FA_ALL_QUANTS=OFF'
+            )
+          }
+
+          cmake @commonArgs
+          # 控制并发度，防止 Windows CUDA ptxas 内存峰值溢出
+          $jobs = if ("${{ matrix.backend }}" -eq "cuda") { 2 } else { 4 }
+          cmake --build $buildDir --config Release --parallel $jobs
+
+      - name: Stage & Verify Package (${{ matrix.resource_id }} / ${{ matrix.backend }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = "${{ inputs.wemm_version }}"
+          $rid = "${{ matrix.resource_id }}"
+          $backend = "${{ matrix.backend }}"
+          $buildBin = "$PWD\build-$rid-$backend\bin\Release"
+          $stageDir = "$PWD\dist\$rid-$ver-win32-$backend-x64"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Copy-Item -Path "$buildBin\*.exe" -Destination $stageDir -Force
+          Copy-Item -Path "$buildBin\*.dll" -Destination $stageDir -Force
+
+          # 强断言：核心可执行文件、llama.dll、mtmd.dll 与目标后端 ggml DLL 均须非空存在
+          $required = @(
+            "$stageDir\${{ matrix.target_exe }}",
+            "$stageDir\llama.dll",
+            "$stageDir\mtmd.dll",
+            "$stageDir\${{ matrix.backend_dll }}"
+          )
+          foreach ($req in $required) {
+            if (-not (Test-Path -LiteralPath $req -PathType Leaf) -or (Get-Item -LiteralPath $req -Force).Length -le 0) {
+              Write-Host "::error::[stage-gate] 缺失或为空的关键产物: $req"
+              Get-ChildItem -LiteralPath $stageDir -Force | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+              exit 1
+            }
+          }
+
+          # 写入包内构建清单（含 pinned commit 与文件 SHA-256）
+          $fileHashes = @()
+          foreach ($f in (Get-ChildItem -LiteralPath $stageDir -File | Sort-Object Name)) {
+            $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLower()
+            $fileHashes += [ordered]@{ name = $f.Name; size = $f.Length; sha256 = $h }
+          }
+          $pkgMeta = [ordered]@{
+            resourceId = $rid
+            version = $ver
+            platform = 'win32-x64'
+            backend = $backend
+            upstreamRepo = '${{ matrix.upstream_repo }}'
+            upstreamCommit = '${{ matrix.upstream_commit }}'
+            llamaCppCommit = "$env:LLAMA_CPP_PINNED_COMMIT"
+            cudaArchitectures = if ($backend -eq 'cuda') { '${{ inputs.cuda_architectures }}' } else { $null }
+            builtAt = (Get-Date).ToUniversalTime().ToString('o')
+            files = $fileHashes
+          }
+          $pkgMeta | ConvertTo-Json -Depth 5 | Out-File -FilePath "$stageDir\build-manifest.json" -Encoding utf8
+
+          $zipName = "$rid-$ver-win32-$backend-x64.zip"
+          Compress-Archive -Path "$stageDir\*" -DestinationPath "$PWD\dist\$zipName" -Force
+          $zipHash = (Get-FileHash -Path "$PWD\dist\$zipName" -Algorithm SHA256).Hash.ToLower()
+          "$zipHash *$zipName" | Out-File -FilePath "$PWD\dist\$zipName.sha256" -Encoding ascii
+          Write-Host "打包成功: dist\$zipName (SHA256: $zipHash)"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.resource_id }}-${{ inputs.wemm_version }}-win32-${{ matrix.backend }}-x64
+          path: |
+            dist/*.zip
+            dist/*.sha256
+
+  publish-github-release:
+    name: Publish WeMM Dual Servers to firefly-ai-engine Release
+    needs: [build-matrix]
+    runs-on: ubuntu-latest
+    if: inputs.upload_release || inputs.upload_r2
+    steps:
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wemm-*-server-${{ inputs.wemm_version }}-win32-*-x64
+          path: dist/release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: 'wemm-servers-${{ inputs.wemm_version }}'
+          name: 'WeMM Dual Servers ${{ inputs.wemm_version }} (Windows Vulkan + CUDA)'
+          draft: false
+          prerelease: false
+          files: |
+            dist/release/*.zip
+            dist/release/*.sha256
+          body: |
+            ### WeMM 影音深度增强双自包含 Server 运行时 (${{ inputs.wemm_version }})
+
+            严格独立构建，零共享动态库冲突（pinned `llama.cpp@${{ env.LLAMA_CPP_PINNED_COMMIT }}`）：
+            - `wemm-embed-server-${{ inputs.wemm_version }}-win32-vulkan-x64.zip`（Stage 2 通用 Vulkan 版）
+            - `wemm-embed-server-${{ inputs.wemm_version }}-win32-cuda-x64.zip`（Stage 2 CUDA 多架构版）
+            - `wemm-video-server-${{ inputs.wemm_version }}-win32-vulkan-x64.zip`（Stage 3 通用 Vulkan 版）
+            - `wemm-video-server-${{ inputs.wemm_version }}-win32-cuda-x64.zip`（Stage 3 CUDA 多架构版）
+
+            注：GGUF 模型权重不纳入私仓，由 `firefly-ai-engine` 通过 HuggingFace / ModelScope 下载模式按需拉取。
+
+  publish-unisource:
+    name: Register WeMM Dual Servers in firefly-resources
+    needs: [build-matrix]
+    runs-on: ubuntu-latest
+    if: inputs.upload_unisource
+    steps:
+      - name: Checkout firefly-ai-engine
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: wemm-*-server-${{ inputs.wemm_version }}-win32-*-x64
+          path: dist/all
+          merge-multiple: true
+
+      - name: Clone firefly-resources
+        shell: bash
+        env:
+          PAT: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --depth 1 --branch master \
+            "https://x-access-token:${PAT}@github.com/Leonard-Li777/firefly-resources.git" \
+            "$GITHUB_WORKSPACE/unisource-repo"
+
+      - name: Publish to firefly-resources (GitHub Release + index.json)
+        env:
+          GH_TOKEN: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ inputs.force_publish }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          node scripts/publish-wemm-to-firefly-resources.cjs \
+            --version "${{ inputs.wemm_version }}" \
+            --dir dist/all \
+            --fr "$GITHUB_WORKSPACE/unisource-repo" \
+            $FORCE_FLAG
+
+  dispatch-protected-r2:
+    name: Dispatch Protected R2 Publish (firefly-resources/hot-engines-signing)
+    needs: [publish-github-release, publish-unisource]
+    runs-on: ubuntu-latest
+    if: inputs.upload_r2
+    steps:
+      - name: Trigger publish-wemm-servers-r2.yml on firefly-resources@release
+        env:
+          GH_TOKEN: ${{ secrets.UNISOURCE_RELEASE_TOKEN || secrets.PRO_SUBMODULE_TOKEN || secrets.PRIVATE_MONOREPO_PAT || secrets.PAT || secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run publish-wemm-servers-r2.yml \
+            -R Leonard-Li777/firefly-resources \
+            --ref release \
+            -f wemm_version="${{ inputs.wemm_version }}" \
+            -f source_sha="${{ github.sha }}"

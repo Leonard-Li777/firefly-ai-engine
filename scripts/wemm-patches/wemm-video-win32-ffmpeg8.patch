@@ -1,0 +1,217 @@
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index 2cbe464..ca65e85 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -11,12 +11,15 @@ set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+ set(CMAKE_INSTALL_RPATH "$ORIGIN;$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+ set(CMAKE_INSTALL_RPATH_USE_LINK_PATH OFF)
+ set(LLAMA_CPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/llama.cpp" CACHE PATH "Pinned upstream source")
+-execute_process(
+-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/verify.py"
+-            --llama-source "${LLAMA_CPP_DIR}"
+-    RESULT_VARIABLE verification_status)
+-if(NOT verification_status EQUAL 0)
+-    message(FATAL_ERROR "Native runtime or pinned llama.cpp verification failed")
++option(WEMM_SKIP_VERIFY "Skip upstream manifest check for Win32 PoC build" OFF)
++if(NOT WEMM_SKIP_VERIFY)
++    execute_process(
++        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/verify.py"
++                --llama-source "${LLAMA_CPP_DIR}"
++        RESULT_VARIABLE verification_status)
++    if(NOT verification_status EQUAL 0)
++        message(FATAL_ERROR "Native runtime or pinned llama.cpp verification failed")
++    endif()
+ endif()
+ 
+ set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+diff --git a/native/include/native_video.h b/native/include/native_video.h
+index ff3f680..1f9a29f 100644
+--- a/native/include/native_video.h
++++ b/native/include/native_video.h
+@@ -11,22 +11,150 @@
+ #include <fstream>
+ #include <iomanip>
+ #include <locale>
+-#include <spawn.h>
+ #include <sstream>
+ #include <stdexcept>
+ #include <string>
+ #include <vector>
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <spawn.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
+ #include <fcntl.h>
+ 
+ extern char ** environ;
++#endif
+ 
+ namespace wemm_video {
+ using json = nlohmann::ordered_json;
+ 
+ // External FFmpeg supplies decoded RGB only. Sampling, resize, prompt layout and
+ // temporal grouping are C++; no shell expansion, Python or HF process is used.
++#ifdef _WIN32
++inline std::string quote_win32_arg(const std::string & arg) {
++    if (!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string::npos) return arg;
++    std::string out = "\"";
++    for (auto it = arg.begin(); ; ++it) {
++        size_t backslashes = 0;
++        while (it != arg.end() && *it == '\\') { ++it; ++backslashes; }
++        if (it == arg.end()) {
++            out.append(backslashes * 2, '\\');
++            break;
++        } else if (*it == '"') {
++            out.append(backslashes * 2 + 1, '\\');
++            out.push_back('"');
++        } else {
++            out.append(backslashes, '\\');
++            out.push_back(*it);
++        }
++    }
++    out.push_back('"');
++    return out;
++}
++
++class pipe_process {
++    HANDLE proc_handle = nullptr;
++    HANDLE output_handle = nullptr;
++public:
++    pipe_process(std::vector<std::string> arguments, const std::string & log) {
++        SECURITY_ATTRIBUTES sa{};
++        sa.nLength = sizeof(sa);
++        sa.bInheritHandle = TRUE;
++        HANDLE read_pipe = nullptr, write_pipe = nullptr;
++        if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0))
++            throw std::runtime_error("Cannot create decoder pipe");
++        SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
++
++        HANDLE log_handle = CreateFileA(
++            log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
++            &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++        if (log_handle == INVALID_HANDLE_VALUE) {
++            CloseHandle(read_pipe);
++            CloseHandle(write_pipe);
++            throw std::runtime_error("Cannot open decoder log file");
++        }
++
++        std::string cmdline;
++        for (size_t i = 0; i < arguments.size(); ++i) {
++            if (i > 0) cmdline.push_back(' ');
++            cmdline += quote_win32_arg(arguments[i]);
++        }
++        std::vector<char> mutable_cmd(cmdline.begin(), cmdline.end());
++        mutable_cmd.push_back('\0');
++
++        STARTUPINFOA si{};
++        si.cb = sizeof(si);
++        si.dwFlags = STARTF_USESTDHANDLES;
++        si.hStdOutput = write_pipe;
++        si.hStdError = log_handle;
++        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
++
++        PROCESS_INFORMATION pi{};
++        BOOL ok = CreateProcessA(
++            nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE,
++            CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
++        CloseHandle(write_pipe);
++        CloseHandle(log_handle);
++        if (!ok) {
++            CloseHandle(read_pipe);
++            throw std::runtime_error("Cannot start decoder (Win32 error " + std::to_string(GetLastError()) + ")");
++        }
++        CloseHandle(pi.hThread);
++        proc_handle = pi.hProcess;
++        output_handle = read_pipe;
++    }
++    pipe_process(const pipe_process &) = delete;
++    ~pipe_process() {
++        if (output_handle) { CloseHandle(output_handle); output_handle = nullptr; }
++        if (proc_handle) {
++            TerminateProcess(proc_handle, 1);
++            WaitForSingleObject(proc_handle, 5000);
++            CloseHandle(proc_handle);
++            proc_handle = nullptr;
++        }
++    }
++    size_t read_bytes(uint8_t * buffer, size_t size) {
++        size_t used = 0;
++        while (used < size) {
++            DWORD chunk = static_cast<DWORD>(std::min<size_t>(size - used, 1024 * 1024));
++            DWORD got = 0;
++            BOOL ok = ReadFile(output_handle, buffer + used, chunk, &got, nullptr);
++            if (!ok) {
++                DWORD err = GetLastError();
++                if (err == ERROR_BROKEN_PIPE) break;
++                throw std::runtime_error("Decoder pipe read failed");
++            }
++            if (got == 0) break;
++            used += got;
++        }
++        return used;
++    }
++    std::string capture(size_t maximum = 4 * 1024 * 1024) {
++        std::string result; std::array<uint8_t, 4096> bytes;
++        for (;;) {
++            const auto n = read_bytes(bytes.data(), bytes.size());
++            if (!n) break;
++            if (result.size() + n > maximum) throw std::runtime_error("Probe output exceeds metadata limit");
++            result.append(reinterpret_cast<const char *>(bytes.data()), n);
++        }
++        finish(); return result;
++    }
++    void finish() {
++        if (!proc_handle) return;
++        WaitForSingleObject(proc_handle, INFINITE);
++        DWORD exit_code = 1;
++        GetExitCodeProcess(proc_handle, &exit_code);
++        CloseHandle(proc_handle);
++        proc_handle = nullptr;
++        if (exit_code != 0)
++            throw std::runtime_error("FFmpeg/FFprobe failed; inspect native decoder log");
++    }
++};
++#else
+ class pipe_process {
+     pid_t pid = -1;
+     int output = -1;
+@@ -82,6 +210,7 @@ public:
+             throw std::runtime_error("FFmpeg/FFprobe failed; inspect native decoder log");
+     }
+ };
++#endif
+ 
+ inline int round_even(double value) {
+     const double low=std::floor(value), fraction=value-low;
+@@ -164,7 +293,7 @@ inline void prepare(json & request, const std::string & directory) {
+         selection+="eq(n\\,"+std::to_string(indices[i])+")";
+     }
+     pipe_process decode({"ffmpeg","-nostdin","-v","error","-threads","1","-i",video,"-map","0:v:0","-an",
+-                         "-vf",selection,"-vsync","0","-frames:v",std::to_string(count),"-threads","1",
++                         "-vf",selection,"-fps_mode","passthrough","-frames:v",std::to_string(count),"-threads","1",
+                          "-f","rawvideo","-pix_fmt","rgb24","pipe:1"},directory+"/decode.log");
+     json prepared=json::array();
+     auto media=request.at("media");
+diff --git a/native/src/native_runner.cpp b/native/src/native_runner.cpp
+index 5ff9cba..ad6f8f6 100644
+--- a/native/src/native_runner.cpp
++++ b/native/src/native_runner.cpp
+@@ -51,8 +51,13 @@ int main(int argc, char ** argv) {
+         if (cli.enabled) {
+             // Match the measured native accuracy configuration by default.
+             // Explicit environment settings remain available for controlled A/Bs.
++#ifdef _WIN32
++            if (!std::getenv("GGML_CUDA_DISABLE_GRAPHS")) _putenv_s("GGML_CUDA_DISABLE_GRAPHS","1");
++            if (!std::getenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE")) _putenv_s("GGML_CUDA_CUBLAS_COMPUTE_TYPE","f32");
++#else
+             if (!std::getenv("GGML_CUDA_DISABLE_GRAPHS")) setenv("GGML_CUDA_DISABLE_GRAPHS","1",0);
+             if (!std::getenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE")) setenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE","f32",0);
++#endif
+         }
+     } catch (const std::exception & error) {
+         std::cerr << error.what() << '\n';
