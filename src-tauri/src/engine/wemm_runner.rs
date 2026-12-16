@@ -912,18 +912,23 @@ mod tests {
             "0123456789abcdef0123456789abcdef".to_string(),
             WeMMVramProfile::default(),
         );
+        let allowed_root = std::env::temp_dir().join("allowed_ws");
+        let allowed_clip = allowed_root.join("clip.mp4");
+        let other_clip = std::env::temp_dir().join("other_ws").join("clip.mp4");
+        let traversal_clip = allowed_root.join("..").join("etc").join("passwd");
+
         assert!(runner.assert_allowed_media_path("").is_err());
         assert!(runner.assert_allowed_media_path("relative/video.mp4").is_err());
         assert!(runner
-            .assert_allowed_media_path("/tmp/ws/../etc/passwd")
+            .assert_allowed_media_path(traversal_clip.to_str().unwrap())
             .is_err());
 
-        runner.set_allowed_media_roots(vec![PathBuf::from("/tmp/allowed_ws")]);
+        runner.set_allowed_media_roots(vec![allowed_root]);
         assert!(runner
-            .assert_allowed_media_path("/tmp/allowed_ws/clip.mp4")
+            .assert_allowed_media_path(allowed_clip.to_str().unwrap())
             .is_ok());
         assert!(runner
-            .assert_allowed_media_path("/tmp/other_ws/clip.mp4")
+            .assert_allowed_media_path(other_clip.to_str().unwrap())
             .is_err());
     }
 

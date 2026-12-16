@@ -1161,13 +1161,14 @@ mod tests {
             .unwrap();
 
         // 60s 视频分成 3 片 (0, 1, 2)，传入 start_chunk_idx = 2 -> 只编码 chunk 2
+        let demo_path = std::env::temp_dir().join("ws_1").join("demo.mp4");
         let payload = json!({
             "request_id": "req_resume_1",
             "lease_id": grant.lease_id,
             "lease_seq": grant.lease_seq,
             "workspace_id": "ws_1",
             "mode": "media_segment",
-            "media_path": "/tmp/ws_1/demo.mp4",
+            "media_path": demo_path.to_string_lossy(),
             "seg_index": 0,
             "start_sec": 0.0,
             "end_sec": 60.0,
@@ -1281,12 +1282,13 @@ mod tests {
             .await
             .unwrap();
 
+        let clip_path = std::env::temp_dir().join("ws_1").join("clip.mp4");
         let payload = json!({
             "request_id": "req_v_1",
             "lease_id": grant.lease_id,
             "lease_seq": grant.lease_seq,
             "workspace_id": "ws_1",
-            "media_path": "/tmp/ws_1/clip.mp4",
+            "media_path": clip_path.to_string_lossy(),
             "seg_index": 0,
             "start_sec": 0.0,
             "end_sec": 30.0,
