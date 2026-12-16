@@ -197,6 +197,28 @@ index ff3f680..1f9a29f 100644
                           "-f","rawvideo","-pix_fmt","rgb24","pipe:1"},directory+"/decode.log");
      json prepared=json::array();
      auto media=request.at("media");
+diff --git a/native/src/native_audio_tool.cpp b/native/src/native_audio_tool.cpp
+--- a/native/src/native_audio_tool.cpp
++++ b/native/src/native_audio_tool.cpp
+@@ -1,14 +1,18 @@
+ #include "native_audio_encoder.h"
+ #include <chrono>
+ #include <iostream>
++#ifndef _WIN32
+ #include <execinfo.h>
++#endif
+ 
+ int main(int argc,char ** argv) {
+     using namespace wemm_audio;
++#ifndef _WIN32
+     std::signal(SIGSEGV,[](int signum) {
+         void * frames[48];const int count=backtrace(frames,48);
+         backtrace_symbols_fd(frames,count,STDERR_FILENO);_exit(128+signum);
+     });
++#endif
+     try {
+         std::string source,model,output,mel_file;
+         bool use_gpu=false,prepare_only=false,bf16=true;
 diff --git a/native/src/native_runner.cpp b/native/src/native_runner.cpp
 index 5ff9cba..ad6f8f6 100644
 --- a/native/src/native_runner.cpp
