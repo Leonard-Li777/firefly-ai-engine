@@ -22,6 +22,8 @@ const {
 const MAX_RETRIES = 3
 const RETRY_DELAY = 3000
 const REGION = 'auto'
+const DEFAULT_LLAMA_CPP_R2_KEEP = 1
+const PROTECTED_LLAMA_TOP_KEYS = new Set(['llama-cpp/manifest.json', 'llama-cpp/latest.json'])
 
 function log(msg) {
   console.log(`[${new Date().toLocaleTimeString()}] ${msg}`)
@@ -67,20 +69,176 @@ function sortVersionsDesc(versions) {
 }
 
 /**
- * 识别待淘汰的历史版本列表（只保留最新的保留数量，默认 2）
+ * 比较两个 llama tag 版本（返回 >0 表示 a > b，0 相等，<0 表示 a < b）
  */
-function identifyPrunableVersions(allVersions, keepCount = 2) {
+function compareLlamaTags(a, b) {
+  if (a === b) return 0
+  const matchA = String(a || '').match(/^b(\d+)$/i)
+  const matchB = String(b || '').match(/^b(\d+)$/i)
+  if (matchA && matchB) {
+    return parseInt(matchA[1], 10) - parseInt(matchB[1], 10)
+  }
+  return String(a || '').localeCompare(String(b || ''), undefined, {
+    numeric: true,
+    sensitivity: 'base'
+  })
+}
+
+/**
+ * 单调版本校验 (I-7): 防止并发旧 tag 回退覆写新 tag
+ */
+function assertMonotonicLlamaTag(targetTag, currentLatest, { allowDowngrade = false } = {}) {
+  if (!currentLatest || allowDowngrade) return
+  if (compareLlamaTags(targetTag, currentLatest) < 0) {
+    throw new Error(
+      `ERR_LLAMA_TAG_DOWNGRADE: targetTag (${targetTag}) 早于现网 latestVersion (${currentLatest})，拒绝回退覆写（如需强制回退请显式传 --allow-downgrade）`
+    )
+  }
+}
+
+function encodeRfc3986(value) {
+  return encodeURIComponent(String(value)).replace(
+    /[!'()*]/g,
+    c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+}
+
+function buildCanonicalQuery(searchParams) {
+  const pairs = []
+  searchParams.forEach((val, key) => {
+    pairs.push([encodeRfc3986(key), encodeRfc3986(val)])
+  })
+  pairs.sort((a, b) => (a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+  return pairs.map(([k, v]) => `${k}=${v}`).join('&')
+}
+
+/**
+ * 解析 S3 ListObjectsV2 XML 响应
+ */
+function unescapeXml(str) {
+  return String(str || '').replace(/&(amp|lt|gt|quot|apos);/g, (_, ent) => {
+    switch (ent) {
+      case 'amp':
+        return '&'
+      case 'lt':
+        return '<'
+      case 'gt':
+        return '>'
+      case 'quot':
+        return '"'
+      case 'apos':
+        return "'"
+      default:
+        return `&${ent};`
+    }
+  })
+}
+
+function parseListObjectsV2Xml(xml) {
+  const keys = []
+  const keyMatches = String(xml || '').matchAll(/<Key>(.*?)<\/Key>/g)
+  for (const m of keyMatches) {
+    keys.push(unescapeXml(m[1]))
+  }
+  const isTruncated = /<IsTruncated>\s*true\s*<\/IsTruncated>/i.test(String(xml || ''))
+  const tokenMatch = String(xml || '').match(
+    /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/
+  )
+  const nextContinuationToken = tokenMatch ? unescapeXml(tokenMatch[1].trim()) : null
+  return { keys, isTruncated, nextContinuationToken }
+}
+
+/**
+ * 识别待淘汰的历史版本列表（默认仅保留最新 1 版 r2Keep=1）
+ */
+function identifyPrunableVersions(allVersions, keepCount = DEFAULT_LLAMA_CPP_R2_KEEP) {
+  const safeKeep = Math.max(1, Number(keepCount) || DEFAULT_LLAMA_CPP_R2_KEEP)
   const sorted = sortVersionsDesc(allVersions)
-  if (sorted.length <= keepCount) {
+  if (sorted.length <= safeKeep) {
     return {
       activeVersions: sorted,
       prunableVersions: []
     }
   }
   return {
-    activeVersions: sorted.slice(0, keepCount),
-    prunableVersions: sorted.slice(keepCount)
+    activeVersions: sorted.slice(0, safeKeep),
+    prunableVersions: sorted.slice(safeKeep)
   }
+}
+
+/**
+ * 安全裁剪 llama-cpp/ 下过期 tag 目录：
+ * - 硬保护顶层 llama-cpp/manifest.json 与 llama-cpp/latest.json (I-5)
+ * - 强制要求 keepTag 在 R2 中存在至少 1 个对象，否则 Fail-Closed 零删除 (I-6)
+ */
+async function pruneOldLlamaKeys({
+  allKeys,
+  keepTag,
+  keepCount = DEFAULT_LLAMA_CPP_R2_KEEP,
+  expectedArchiveNames = [],
+  deleteObjectFn,
+  apply = true
+}) {
+  const detectedVersions = new Set()
+  const keySet = new Set(allKeys || [])
+  let keepTagArchiveCount = 0
+
+  for (const k of allKeys || []) {
+    if (PROTECTED_LLAMA_TOP_KEYS.has(k)) continue
+    const m = k.match(/^llama-cpp\/([^/]+)\/(.+)$/)
+    if (m && m[1]) {
+      detectedVersions.add(m[1])
+      const rel = m[2].toLowerCase()
+      if (m[1] === keepTag && (rel.endsWith('.zip') || rel.endsWith('.tar.gz'))) {
+        keepTagArchiveCount++
+      }
+    }
+  }
+
+  if (keepTag && keepTagArchiveCount === 0) {
+    throw new Error(
+      `ERR_LLAMA_KEEP_TAG_MISSING: R2 中未找到目标版本 llama-cpp/${keepTag}/ 任何有效归档 (.zip/.tar.gz)，Fail-Closed 中止裁剪`
+    )
+  }
+
+  if (keepTag && Array.isArray(expectedArchiveNames) && expectedArchiveNames.length > 0) {
+    const missingExpected = expectedArchiveNames.filter(
+      name => name && !keySet.has(`llama-cpp/${keepTag}/${name}`)
+    )
+    if (missingExpected.length > 0) {
+      throw new Error(
+        `ERR_LLAMA_KEEP_TAG_INCOMPLETE: 目标版本 llama-cpp/${keepTag}/ 缺失预期归档 [${missingExpected.join(', ')}]，Fail-Closed 中止裁剪`
+      )
+    }
+  }
+
+  if (keepTag) detectedVersions.add(keepTag)
+  const safeKeep = Math.max(1, Number(keepCount) || DEFAULT_LLAMA_CPP_R2_KEEP)
+  const sorted = sortVersionsDesc(Array.from(detectedVersions))
+  const activeSet = new Set(keepTag ? [keepTag] : [])
+  for (const v of sorted) {
+    if (activeSet.size >= safeKeep) break
+    activeSet.add(v)
+  }
+  const activeVersions = sorted.filter(v => activeSet.has(v))
+  const prunableVersions = sorted.filter(v => !activeSet.has(v))
+
+  const keysToDelete = []
+  for (const oldVer of prunableVersions) {
+    const dirPrefix = `llama-cpp/${oldVer}/`
+    for (const k of allKeys || []) {
+      if (PROTECTED_LLAMA_TOP_KEYS.has(k)) continue
+      if (k.startsWith(dirPrefix)) keysToDelete.push(k)
+    }
+  }
+
+  if (apply && typeof deleteObjectFn === 'function') {
+    for (const k of keysToDelete) {
+      await deleteObjectFn(k)
+    }
+  }
+
+  return { activeVersions, prunableVersions, deletedKeys: apply ? keysToDelete : [], plannedKeys: keysToDelete }
 }
 
 /**
@@ -115,12 +273,7 @@ function createR2Client(credentials) {
         options.contentHash || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
       const urlObj = new URL(`https://${host}${pathStr}`)
       const canonicalUri = urlObj.pathname
-      const queryParams = []
-      urlObj.searchParams.forEach((val, key) => {
-        queryParams.push(`${encodeURIComponent(key)}=${encodeURIComponent(val)}`)
-      })
-      queryParams.sort()
-      const canonicalQueryString = queryParams.join('&')
+      const canonicalQueryString = buildCanonicalQuery(urlObj.searchParams)
 
       const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${contentHash}\nx-amz-date:${amzDate}\n`
       const signedHeaders = 'host;x-amz-content-sha256;x-amz-date'
@@ -216,21 +369,48 @@ function createR2Client(credentials) {
   }
 
   async function listObjects(prefix = '') {
-    const query = prefix ? `?prefix=${encodeURIComponent(prefix)}` : ''
-    const xml = await r2Request('GET', `/${query}`)
-    const keys = []
-    const keyMatches = xml.matchAll(/<Key>(.*?)<\/Key>/g)
-    for (const m of keyMatches) {
-      keys.push(m[1])
+    const allKeys = []
+    let continuationToken = null
+    let page = 0
+    while (true) {
+      page++
+      if (page > 1000) {
+        throw new Error('ERR_R2_PAGINATION_LOOP: ListObjectsV2 超过最大分页上限')
+      }
+      const params = ['list-type=2']
+      if (prefix) params.push(`prefix=${encodeRfc3986(prefix)}`)
+      if (continuationToken) {
+        params.push(`continuation-token=${encodeRfc3986(continuationToken)}`)
+      }
+      const xml = await r2Request('GET', `/?${params.join('&')}`)
+      const parsed = parseListObjectsV2Xml(xml)
+      allKeys.push(...parsed.keys)
+      if (!parsed.isTruncated) break
+      if (!parsed.nextContinuationToken) {
+        throw new Error(
+          'ERR_R2_PAGINATION_TRUNCATED: ListObjectsV2 返回 IsTruncated=true 但缺少 NextContinuationToken'
+        )
+      }
+      continuationToken = parsed.nextContinuationToken
     }
-    return keys
+    return allKeys
+  }
+
+  async function getJsonObject(key) {
+    try {
+      const text = await r2Request('GET', `/${encodeURI(key)}`)
+      return JSON.parse(text)
+    } catch (err) {
+      if (String(err.message || '').includes('404')) return null
+      throw err
+    }
   }
 
   async function deleteObject(key) {
     await r2Request('DELETE', `/${encodeURI(key)}`)
   }
 
-  return { uploadFile, uploadString, listObjects, deleteObject }
+  return { uploadFile, uploadString, listObjects, getJsonObject, deleteObject }
 }
 
 async function run() {
@@ -238,6 +418,10 @@ async function run() {
   let targetTag = process.env.LLAMA_TAG || ''
   let artifactsDir = path.resolve(__dirname, '../dist')
   let reportPath = ''
+  let keepCount = DEFAULT_LLAMA_CPP_R2_KEEP
+  let skipPrune = false
+  let pruneOnly = false
+  let allowDowngrade = false
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--tag' && args[i + 1]) {
@@ -249,11 +433,23 @@ async function run() {
     } else if (args[i] === '--report' && args[i + 1]) {
       reportPath = path.resolve(process.cwd(), args[i + 1])
       i++
+    } else if (args[i] === '--keep-count' && args[i + 1]) {
+      keepCount = parseInt(args[i + 1], 10)
+      i++
+    } else if (args[i] === '--skip-prune') {
+      skipPrune = true
+    } else if (args[i] === '--prune-only') {
+      pruneOnly = true
+    } else if (args[i] === '--allow-downgrade') {
+      allowDowngrade = true
     }
   }
 
   if (!targetTag) {
     throw new Error('必须通过 --tag 或环境变量 LLAMA_TAG 指定发布版本号！')
+  }
+  if (!Number.isInteger(keepCount) || keepCount < 1 || keepCount > 5) {
+    throw new Error(`--keep-count 必须为 1..5 的整数，收到 ${keepCount}`)
   }
 
   const envs = getEnvValues(
@@ -278,6 +474,44 @@ async function run() {
     bucketName: envs.R2_BUCKET_NAME,
     accountId: envs.R2_ACCOUNT_ID
   })
+
+  // 0. 单调版本校验 (I-7): 无论上传还是 --prune-only，均先防止旧 tag 回退覆写/误删现网 latestVersion
+  const existingManifest = await r2.getJsonObject('llama-cpp/manifest.json')
+  if (existingManifest && existingManifest.latestVersion) {
+    assertMonotonicLlamaTag(targetTag, existingManifest.latestVersion, { allowDowngrade })
+  }
+
+  // --prune-only 模式：在 verify-llama-manifest.cjs 校验通过后独立执行旧版裁剪 (I-6)
+  if (pruneOnly) {
+    log(`正在查询 R2 桶中所有 llama-cpp 历史版本（prune-only, keepCount=${keepCount}）...`)
+    const allKeys = await r2.listObjects('llama-cpp/')
+    const expectedArchiveNames =
+      existingManifest &&
+      existingManifest.latestVersion === targetTag &&
+      existingManifest.packages &&
+      typeof existingManifest.packages === 'object'
+        ? [
+            ...new Set(
+              Object.values(existingManifest.packages)
+                .map(p => p && p.file)
+                .filter(Boolean)
+            )
+          ]
+        : []
+    const pruneRes = await pruneOldLlamaKeys({
+      allKeys,
+      keepTag: targetTag,
+      keepCount,
+      expectedArchiveNames,
+      deleteObjectFn: k => r2.deleteObject(k),
+      apply: true
+    })
+    log(`当前活跃保留版本: ${pruneRes.activeVersions.join(', ')}`)
+    log(
+      `已淘汰历史版本: ${pruneRes.prunableVersions.length > 0 ? pruneRes.prunableVersions.join(', ') : '无'} (共删除 ${pruneRes.deletedKeys.length} 个对象)`
+    )
+    return
+  }
 
   // 1. 扫描待上传文件
   const filesToUpload = []
@@ -369,20 +603,21 @@ async function run() {
   const detectedVersions = new Set([targetTag])
 
   for (const k of allKeys) {
+    if (PROTECTED_LLAMA_TOP_KEYS.has(k)) continue
     const m = k.match(/^llama-cpp\/([^/]+)\//)
-    if (m && m[1] && m[1] !== 'manifest.json') {
+    if (m && m[1]) {
       detectedVersions.add(m[1])
     }
   }
 
   const { activeVersions, prunableVersions } = identifyPrunableVersions(
     Array.from(detectedVersions),
-    2
+    keepCount
   )
   log(`当前活跃保留版本: ${activeVersions.join(', ')} (最新: ${activeVersions[0]})`)
   log(`待淘汰历史版本: ${prunableVersions.length > 0 ? prunableVersions.join(', ') : '无'}`)
 
-  // 4. 生成并更新 manifest.json
+  // 4. 生成并更新 manifest.json (keepCount=1 时 previousVersion 自动为 null)
   const manifestData = buildManifest(activeVersions[0], activeVersions[1] || null, {
     [targetTag]: {
       packages: currentVersionPackages
@@ -392,17 +627,18 @@ async function run() {
   await r2.uploadString(JSON.stringify(manifestData, null, 2), 'llama-cpp/manifest.json')
   log('✓ manifest.json 更新成功！')
 
-  // 5. 后清理原则：删除旧版本
-  if (prunableVersions.length > 0) {
-    log(`正在清理旧版本目录以控制 R2 空间: ${prunableVersions.join(', ')} ...`)
-    for (const oldVer of prunableVersions) {
-      const keysToDelete = allKeys.filter(k => k.startsWith(`llama-cpp/${oldVer}/`))
-      log(`- 淘汰版本 ${oldVer} 包含 ${keysToDelete.length} 个文件，执行删除...`)
-      for (const k of keysToDelete) {
-        await r2.deleteObject(k)
-      }
-      log(`✓ 已删除版本 ${oldVer}`)
-    }
+  // 5. 后清理原则：默认仅在非 --skip-prune 模式下立即删除旧版本（CI 中先 verify 再 --prune-only）
+  if (skipPrune) {
+    log('ℹ️ 已启用 --skip-prune，跳过本阶段旧版删除（请于 verify-llama-manifest.cjs 通过后执行 --prune-only）')
+  } else if (prunableVersions.length > 0) {
+    const pruneRes = await pruneOldLlamaKeys({
+      allKeys,
+      keepTag: targetTag,
+      keepCount,
+      deleteObjectFn: k => r2.deleteObject(k),
+      apply: true
+    })
+    log(`✓ 已清理旧版本 ${pruneRes.prunableVersions.join(', ')}（共删除 ${pruneRes.deletedKeys.length} 个对象）`)
   }
 
   log('----------------------------------------')
@@ -417,8 +653,14 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_LLAMA_CPP_R2_KEEP,
+  PROTECTED_LLAMA_TOP_KEYS,
+  compareLlamaTags,
+  assertMonotonicLlamaTag,
+  parseListObjectsV2Xml,
   sortVersionsDesc,
   identifyPrunableVersions,
+  pruneOldLlamaKeys,
   inferPackageFlavor,
   buildManifest
 }

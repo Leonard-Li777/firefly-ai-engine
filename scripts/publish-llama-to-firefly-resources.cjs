@@ -143,19 +143,17 @@ async function main() {
     throw new Error(`发布 llama-cpp 至统一资源中心失败 (exit code: ${pub.status})`)
   }
 
-  // 除了主平台资产外，将长尾兼容包与扩展包（如 cpu-avx, cpu-noavx, vulkan-compat, cuda 等）
-  // 也无遗漏直传至 firefly-resources Release 与 R2
-  const r2 = require(path.join(frDir, 'lib/r2'))
+  // 除了主平台资产外，将长尾兼容包与扩展包仅补齐至 GitHub Release 冷归档；
+  // R2 侧统一由顶层 llama-cpp/<tag>/ 承载，严禁再向 firefly-resources/ 重复写入孤儿包
   const defaultGh = require(path.join(frDir, 'lib/gh'))
-  const r2Configured = r2.isConfigured()
 
-  log(`📦 检查并补齐长尾硬件兼容包与镜像扩展包至 firefly-resources 与 R2...`)
+  log(`📦 检查并补齐长尾硬件兼容包与镜像扩展包至 GitHub Release 冷归档（不再重复写入 R2 firefly-resources/）...`)
   for (const file of allFiles) {
     const fullPath = path.join(artifactsDir, file)
     const lower = file.toLowerCase()
     if (!lower.endsWith('.zip') && !lower.endsWith('.tar.gz')) continue
 
-    // 上传到 GitHub Release
+    // 仅上传到 GitHub Release 冷归档
     if (!opts.dryRun) {
       try {
         defaultGh.uploadAsset({
@@ -167,25 +165,6 @@ async function main() {
         log(`  ↑ [GitHub Release] 扩展资产: ${file}`)
       } catch (err) {
         log(`  • [GitHub Release] 扩展资产可能已存在或跳过: ${file}`)
-      }
-
-      // 上传到 R2 firefly-resources/
-      if (r2Configured) {
-        try {
-          const res = await r2.uploadAsset({
-            localPath: fullPath,
-            name: file,
-            targetPrefix: 'firefly-resources',
-            force: opts.force
-          })
-          if (res.uploaded) {
-            log(`  ☁️↑ [R2 firefly-resources] ${file}`)
-          } else {
-            log(`  ☁️• [R2] 已存在: ${file}`)
-          }
-        } catch (r2Err) {
-          log(`  ☁️✗ [R2] 上传失败 ${file}: ${r2Err.message}`)
-        }
       }
     }
   }
