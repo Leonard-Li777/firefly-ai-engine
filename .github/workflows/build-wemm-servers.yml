@@ -47,7 +47,7 @@ jobs:
   # 严禁共享 DLL 或合并动态库；模型 GGUF 权重走引擎 HuggingFace/ModelScope 下载模式，不纳入私仓。
   build-matrix:
     name: Build ${{ matrix.resource_id }} (win32-${{ matrix.backend }}-x64)
-    runs-on: windows-latest
+    runs-on: windows-2025
     strategy:
       fail-fast: false
       matrix:
