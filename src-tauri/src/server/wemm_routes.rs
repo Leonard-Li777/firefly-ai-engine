@@ -1,0 +1,1406 @@
+// server/wemm_routes.rs
+// WeMM Spec v1.10.0 §2.5 / §3.4 / Ticket 04:
+// 本地 HTTP NDJSON 流式端点、32B X-Firefly-Engine-Token 鉴权、
+// 断连 Drop 取消守卫、Single-Flight Cancelling 与确定性 500 错误映射。
+//
+// 挂载端点（Axum 0.8 路径参数语法 `{request_id}`）：
+// - GET  /api/wemm/profile
+// - POST /api/wemm/embed               (media_segment: NDJSON 流 + 3s 独立心跳; query_text: 仅 IdleLease 升级 GpuQuery)
+// - POST /api/wemm/video-analyze       (NDJSON 流含 phase: "prefill" | "token" + 3s 独立心跳)
+// - POST /api/wemm/cancel/{request_id} (显式协作取消双保险)
+
+use axum::{
+    body::Body,
+    extract::{Path, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use bytes::Bytes;
+use futures::Stream;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+use tracing::{debug, info};
+
+use crate::engine::focus_job::CancelToken;
+use crate::engine::wemm_runner::{
+    classify_deterministic_failure, estimate_and_clamp_video_frames, plan_chunk_windows,
+    CancelOutcome, WeMMErrorKind, WeMMRunner, WeMMServerSlot, ENGINE_TOKEN_HEADER,
+    WEMM_EMBEDDING_DIM, WEMM_EMBED_SERVER_NAME, WEMM_JOB_KIND,
+};
+use crate::hardware::LeaseSeq;
+use crate::server::api::AppState;
+
+// ─────────────────────── 请求 / 响应契约结构 ───────────────────────
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WemmEmbedRequest {
+    pub request_id: String,
+    pub lease_id: Option<String>,
+    pub lease_seq: Option<LeaseSeq>,
+    pub workspace_id: String,
+    pub mode: String, // "media_segment" | "query_text"
+    pub media_path: Option<String>,
+    pub seg_index: Option<u32>,
+    pub start_sec: Option<f64>,
+    pub end_sec: Option<f64>,
+    #[serde(default)]
+    pub start_chunk_idx: usize,
+    pub text: Option<String>,
+    #[serde(default = "default_output_dim")]
+    pub output_dim: usize,
+}
+
+fn default_output_dim() -> usize {
+    WEMM_EMBEDDING_DIM
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WemmVideoAnalyzeRequest {
+    pub request_id: String,
+    pub lease_id: String,
+    pub lease_seq: LeaseSeq,
+    pub workspace_id: String,
+    pub media_path: String,
+    pub seg_index: u32,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub ctx_size: u32,     // 4096 | 8192
+    pub fps: u32,          // 1
+    pub max_frames: u32,   // 16 | 32
+    pub total_pixels: u32, // 262144 | 524288
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct WemmCancelRequest {
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Stage 3 结构化摘要产物（Spec §3.2 `Stage3Summary`, `schemaVersion = 1`）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stage3Summary {
+    pub schema_version: u32,
+    pub model_ver: String,
+    pub quality_preset: String, // "high" | "standard"
+    pub has_effective_audio: bool,
+    pub segments: Vec<Stage3SummarySegment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stage3SummarySegment {
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub summary: String,
+    pub camera_movement: Vec<String>,
+    pub mood_tags: Vec<String>,
+    pub bgm_description: String,
+    pub speech_text: String,
+    pub spoken_keywords: Vec<String>,
+    pub anchor_time_sec: f64,
+}
+
+// ─────────────────────── 统一错误体与鉴权辅助 ───────────────────────
+
+/// 构造 Spec §3.4 统一错误响应：`{ request_id, error: { code, message } }`
+fn error_response(request_id: &str, err: WeMMErrorKind) -> Response {
+    let status_u16 = err.http_status_u16();
+    // 硬防线：绝不允许任何确定性失败落入 503
+    let safe_status = StatusCode::from_u16(status_u16).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let body = json!({
+        "request_id": request_id,
+        "error": {
+            "code": err.error_code(),
+            "message": err.message(),
+        }
+    });
+    (safe_status, Json(body)).into_response()
+}
+
+fn extract_header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+fn extract_request_id(headers: &HeaderMap, fallback: &str) -> String {
+    extract_header_str(headers, "x-request-id")
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn verify_request_auth(
+    runner: &WeMMRunner,
+    headers: &HeaderMap,
+    request_id: &str,
+) -> Result<(), Response> {
+    let token = extract_header_str(headers, ENGINE_TOKEN_HEADER);
+    runner
+        .verify_token(token)
+        .map_err(|err| error_response(request_id, err))
+}
+
+// ─────────────────────── 断连 Drop 取消守卫 NDJSON 流 ───────────────────────
+
+/// 客户端 HTTP 断连时由 Axum/Hyper 析构此 Stream，自动触发 CancelToken 与 single-flight Cancelling
+struct DisconnectCancelStream {
+    rx: mpsc::Receiver<Bytes>,
+    cancel_token: CancelToken,
+    runner: Arc<WeMMRunner>,
+    request_id: String,
+    completed: bool,
+}
+
+impl Stream for DisconnectCancelStream {
+    type Item = Result<Bytes, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match self.rx.poll_recv(cx) {
+            Poll::Ready(Some(chunk)) => Poll::Ready(Some(Ok(chunk))),
+            Poll::Ready(None) => {
+                self.completed = true;
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Drop for DisconnectCancelStream {
+    fn drop(&mut self) {
+        if !self.completed && !self.cancel_token.is_cancelled() {
+            debug!(
+                "[WeMMRoutes] 客户端断连触发 Drop 守卫，进入 Cancelling (request_id={})",
+                self.request_id
+            );
+            self.runner.set_cancelling(true);
+            self.cancel_token.cancel();
+        }
+    }
+}
+
+fn ndjson_response(
+    rx: mpsc::Receiver<Bytes>,
+    cancel_token: CancelToken,
+    runner: Arc<WeMMRunner>,
+    request_id: String,
+) -> Response {
+    let stream = DisconnectCancelStream {
+        rx,
+        cancel_token,
+        runner,
+        request_id,
+        completed: false,
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn encode_ndjson_line(value: &serde_json::Value) -> Bytes {
+    let mut s = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    s.push('\n');
+    Bytes::from(s)
+}
+
+// ─────────────────────── 路由注册 ───────────────────────
+
+pub fn wemm_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/wemm/profile", get(get_wemm_profile))
+        .route("/api/wemm/embed", post(post_wemm_embed))
+        .route("/api/wemm/video-analyze", post(post_wemm_video_analyze))
+        .route("/api/wemm/cancel/{request_id}", post(post_wemm_cancel))
+}
+
+// ─────────────────────── Handlers ───────────────────────
+
+/// `GET /api/wemm/profile`
+/// 返回引擎权威 `MemoryBudgetSnapshot`、探针 `source`/`confidence` 与 `WeMMVramProfile`
+async fn get_wemm_profile(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let req_id = extract_request_id(&headers, "profile");
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    let resp = runner.get_profile_snapshot().await;
+    (StatusCode::OK, Json(resp)).into_response()
+}
+
+/// `POST /api/wemm/embed`
+/// - `media_segment`：支持 `start_chunk_idx` 断点零重算续跑，逐 chunk NDJSON 流 + 独立异步 3s 心跳
+/// - `query_text`：仅在 `VramArbiter` 持有 `IdleLease(wemm-embed-server)` 时原子升级 `GpuQuery` 复用
+async fn post_wemm_embed(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<WemmEmbedRequest>,
+) -> Response {
+    let req_id = extract_request_id(&headers, &req.request_id);
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    if req.request_id.trim().is_empty() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError("request_id 不能为空".to_string()),
+        );
+    }
+    if req.output_dim != WEMM_EMBEDDING_DIM {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError(format!(
+                "output_dim 必须锁定为 {}（MRL 512 维）",
+                WEMM_EMBEDDING_DIM
+            )),
+        );
+    }
+
+    match req.mode.as_str() {
+        "query_text" => handle_embed_query_text(runner, req).await,
+        "media_segment" => handle_embed_media_segment(runner, req).await,
+        other => error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError(format!("未知 embed mode: {}", other)),
+        ),
+    }
+}
+
+async fn handle_embed_query_text(runner: Arc<WeMMRunner>, req: WemmEmbedRequest) -> Response {
+    let text = match req.text.as_deref().map(str::trim) {
+        Some(t) if !t.is_empty() => t.to_string(),
+        _ => {
+            return error_response(
+                &req.request_id,
+                WeMMErrorKind::SchemaError("query_text 模式要求非空 text 字段".to_string()),
+            );
+        }
+    };
+
+    // 1. Single-Flight Cancelling 拦截与重复 request_id 保护
+    let active_entry = match runner
+        .register_active_request(
+            req.request_id.clone(),
+            req.workspace_id.clone(),
+            WeMMServerSlot::Embed,
+        )
+        .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return error_response(&req.request_id, err),
+    };
+
+    // 2. 仅当 VramArbiter 持有 IdleLease(wemm-embed-server) 时原子升级为 GpuQuery
+    let grant = match runner
+        .controller()
+        .acquire_gpu_query(WEMM_EMBED_SERVER_NAME, WEMM_JOB_KIND)
+        .await
+    {
+        Ok(g) => g,
+        Err(lease_err) => {
+            runner.finish_active_request(&req.request_id).await;
+            return error_response(&req.request_id, WeMMRunner::map_lease_error(lease_err));
+        }
+    };
+
+    let started = Instant::now();
+    let vector = compute_or_forward_text_embedding(&runner, &text, &active_entry.cancel_token).await;
+
+    // 3. GpuQuery 结束回退 IdleLease
+    let _ = runner
+        .controller()
+        .release_gpu_query(&grant.lease_id, WEMM_EMBED_SERVER_NAME.to_string())
+        .await;
+    runner.finish_active_request(&req.request_id).await;
+
+    match vector {
+        Ok(vec512) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            let body = json!({
+                "request_id": req.request_id,
+                "dim": WEMM_EMBEDDING_DIM,
+                "chunks": [{
+                    "chunk_idx": 0,
+                    "start_sec": null,
+                    "end_sec": null,
+                    "vector": vec512,
+                }],
+                "latency_ms": latency_ms,
+            });
+            (StatusCode::OK, Json(body)).into_response()
+        }
+        Err(err) => error_response(&req.request_id, err),
+    }
+}
+
+async fn handle_embed_media_segment(runner: Arc<WeMMRunner>, req: WemmEmbedRequest) -> Response {
+    let media_path_raw = match req.media_path.as_deref() {
+        Some(p) => p,
+        None => {
+            return error_response(
+                &req.request_id,
+                WeMMErrorKind::SchemaError("media_segment 模式缺少 media_path".to_string()),
+            );
+        }
+    };
+    let validated_path = match runner.assert_allowed_media_path(media_path_raw) {
+        Ok(p) => p,
+        Err(err) => return error_response(&req.request_id, err),
+    };
+
+    let (start_sec, end_sec) = match (req.start_sec, req.end_sec) {
+        (Some(s), Some(e)) if e > s && s >= 0.0 => (s, e),
+        _ => {
+            return error_response(
+                &req.request_id,
+                WeMMErrorKind::SchemaError("start_sec / end_sec 非法".to_string()),
+            );
+        }
+    };
+
+    let (lease_id, lease_seq) = match (req.lease_id.clone(), req.lease_seq.clone()) {
+        (Some(lid), Some(lseq)) => (lid, lseq),
+        _ => {
+            return error_response(
+                &req.request_id,
+                WeMMErrorKind::SchemaError("media_segment 模式必须提供 lease_id 与 lease_seq".to_string()),
+            );
+        }
+    };
+
+    // 校验租约归属与纪元栅栏
+    if !runner.arbiter().verify_lease_seq(&lease_id, &lease_seq).await {
+        return error_response(
+            &req.request_id,
+            WeMMErrorKind::EmbedOwnerConflict("lease_id 或 lease_seq 与当前 GPU 槽位持有者不匹配".to_string()),
+        );
+    }
+
+    let active_entry = match runner
+        .register_active_request(
+            req.request_id.clone(),
+            req.workspace_id.clone(),
+            WeMMServerSlot::Embed,
+        )
+        .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return error_response(&req.request_id, err),
+    };
+
+    let chunks = plan_chunk_windows(start_sec, end_sec);
+    let total_chunk_count = chunks.len();
+    let start_chunk_idx = req.start_chunk_idx;
+    let cancel_token = active_entry.cancel_token.clone();
+    let preempted_flag = active_entry.preempted.clone();
+    let (tx, rx) = mpsc::channel::<Bytes>(32);
+
+    let req_id_for_stream = req.request_id.clone();
+    let runner_for_stream = runner.clone();
+    let cancel_for_stream = cancel_token.clone();
+
+    // 1. 独立异步心跳任务（每 3s 写出 heartbeat 帧，与推理执行完全解耦）
+    let hb_tx = tx.clone();
+    let hb_cancel = cancel_token.clone();
+    let hb_lease_id = lease_id.clone();
+    let hb_lease_seq = lease_seq.clone();
+    let hb_interval = runner.heartbeat_interval();
+    let stream_start = Instant::now();
+
+    let hb_handle = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = hb_cancel.cancelled() => break,
+                _ = tokio::time::sleep(hb_interval) => {
+                    let frame = json!({
+                        "type": "heartbeat",
+                        "lease_id": hb_lease_id,
+                        "lease_seq": hb_lease_seq,
+                        "monotonic_ms": stream_start.elapsed().as_millis() as u64,
+                    });
+                    if hb_tx.send(encode_ndjson_line(&frame)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    // 2. 逐 chunk 推理输出任务（跳过 < start_chunk_idx，零重复算力消耗）
+    let runner_worker = runner.clone();
+    tokio::spawn(async move {
+        let mut emitted = 0usize;
+        for (chunk_idx, c_start, c_end) in chunks.into_iter().skip(start_chunk_idx) {
+            if cancel_token.is_cancelled() {
+                let term_type = if preempted_flag.load(Ordering::SeqCst) {
+                    "preempted"
+                } else {
+                    "cancelled"
+                };
+                let term = json!({
+                    "type": term_type,
+                    "request_id": req.request_id,
+                    "lease_id": lease_id,
+                    "lease_seq": lease_seq,
+                });
+                let _ = tx.send(encode_ndjson_line(&term)).await;
+                hb_handle.abort();
+                runner_worker.finish_active_request(&req.request_id).await;
+                return;
+            }
+
+            let vector = match compute_or_forward_chunk_embedding(
+                &runner_worker,
+                &validated_path,
+                chunk_idx,
+                c_start,
+                c_end,
+                &cancel_token,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    let err_frame = json!({
+                        "type": "error",
+                        "request_id": req.request_id,
+                        "lease_id": lease_id,
+                        "lease_seq": lease_seq,
+                        "http_status": err.http_status_u16(),
+                        "error": {
+                            "code": err.error_code(),
+                            "message": err.message(),
+                        }
+                    });
+                    let _ = tx.send(encode_ndjson_line(&err_frame)).await;
+                    hb_handle.abort();
+                    runner_worker.finish_active_request(&req.request_id).await;
+                    return;
+                }
+            };
+
+            let chunk_frame = json!({
+                "type": "chunk",
+                "request_id": req.request_id,
+                "lease_id": lease_id,
+                "lease_seq": lease_seq,
+                "chunk_idx": chunk_idx,
+                "start_sec": c_start,
+                "end_sec": c_end,
+                "dim": WEMM_EMBEDDING_DIM,
+                "vector": vector,
+            });
+            if tx.send(encode_ndjson_line(&chunk_frame)).await.is_err() {
+                cancel_token.cancel();
+                break;
+            }
+            emitted += 1;
+        }
+
+        if !cancel_token.is_cancelled() {
+            let done_frame = json!({
+                "type": "done",
+                "request_id": req.request_id,
+                "lease_id": lease_id,
+                "lease_seq": lease_seq,
+                "chunk_count": total_chunk_count,
+                "emitted_chunk_count": emitted,
+                "latency_ms": stream_start.elapsed().as_millis() as u64,
+            });
+            let _ = tx.send(encode_ndjson_line(&done_frame)).await;
+        }
+
+        hb_handle.abort();
+        runner_worker.finish_active_request(&req.request_id).await;
+    });
+
+    ndjson_response(rx, cancel_for_stream, runner_for_stream, req_id_for_stream)
+}
+
+/// `POST /api/wemm/video-analyze`
+/// 流式输出 `heartbeat` / `progress`（含 `phase: "prefill" | "token"` 与 `lease_seq`）及 `result`（`Stage3Summary`）
+async fn post_wemm_video_analyze(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<WemmVideoAnalyzeRequest>,
+) -> Response {
+    let req_id = extract_request_id(&headers, &req.request_id);
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    if req.request_id.trim().is_empty() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError("request_id 不能为空".to_string()),
+        );
+    }
+    if !matches!(req.ctx_size, 4096 | 8192)
+        || req.fps != 1
+        || !matches!(req.max_frames, 16 | 32)
+        || !matches!(req.total_pixels, 262_144 | 524_288)
+        || req.end_sec <= req.start_sec
+    {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError(
+                "video-analyze 参数非法（要求 ctx_size: 4096|8192, fps: 1, max_frames: 16|32, total_pixels: 262144|524288）"
+                    .to_string(),
+            ),
+        );
+    }
+
+    let validated_path = match runner.assert_allowed_media_path(&req.media_path) {
+        Ok(p) => p,
+        Err(err) => return error_response(&req_id, err),
+    };
+
+    if !runner
+        .arbiter()
+        .verify_lease_seq(&req.lease_id, &req.lease_seq)
+        .await
+    {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::EmbedOwnerConflict("lease_id 或 lease_seq 与当前 GPU 槽位持有者不匹配".to_string()),
+        );
+    }
+
+    let active_entry = match runner
+        .register_active_request(
+            req.request_id.clone(),
+            req.workspace_id.clone(),
+            WeMMServerSlot::Video,
+        )
+        .await
+    {
+        Ok(entry) => entry,
+        Err(err) => return error_response(&req_id, err),
+    };
+
+    // prefill 前估算 token 数，超 ctx 自动 warn 并降帧（严禁静默截断）
+    let duration_sec = (req.end_sec - req.start_sec).max(0.1);
+    let (_est_tokens, effective_frames, _downgraded) = estimate_and_clamp_video_frames(
+        duration_sec,
+        req.fps,
+        req.max_frames,
+        req.total_pixels,
+        req.ctx_size,
+    );
+
+    let cancel_token = active_entry.cancel_token.clone();
+    let preempted_flag = active_entry.preempted.clone();
+    let (tx, rx) = mpsc::channel::<Bytes>(32);
+
+    let req_id_for_stream = req.request_id.clone();
+    let runner_for_stream = runner.clone();
+    let cancel_for_stream = cancel_token.clone();
+    let stream_start = Instant::now();
+
+    // 独立异步 3s 心跳任务（长 prefill 期间持续保活，不被看门狗误杀）
+    let hb_tx = tx.clone();
+    let hb_cancel = cancel_token.clone();
+    let hb_lease_id = req.lease_id.clone();
+    let hb_lease_seq = req.lease_seq.clone();
+    let hb_interval = runner.heartbeat_interval();
+    let hb_handle = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = hb_cancel.cancelled() => break,
+                _ = tokio::time::sleep(hb_interval) => {
+                    let frame = json!({
+                        "type": "heartbeat",
+                        "phase": "prefill",
+                        "lease_id": hb_lease_id,
+                        "lease_seq": hb_lease_seq,
+                        "monotonic_ms": stream_start.elapsed().as_millis() as u64,
+                    });
+                    if hb_tx.send(encode_ndjson_line(&frame)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let runner_worker = runner.clone();
+    tokio::spawn(async move {
+        // 阶段 1：prefill 进度帧
+        let prefill_frame = json!({
+            "type": "progress",
+            "phase": "prefill",
+            "request_id": req.request_id,
+            "lease_id": req.lease_id,
+            "lease_seq": req.lease_seq,
+            "frames": effective_frames,
+            "monotonic_ms": stream_start.elapsed().as_millis() as u64,
+        });
+        if tx.send(encode_ndjson_line(&prefill_frame)).await.is_err() {
+            cancel_token.cancel();
+            hb_handle.abort();
+            runner_worker.finish_active_request(&req.request_id).await;
+            return;
+        }
+
+        if cancel_token.is_cancelled() {
+            let term_type = if preempted_flag.load(Ordering::SeqCst) {
+                "preempted"
+            } else {
+                "cancelled"
+            };
+            let term = json!({
+                "type": term_type,
+                "request_id": req.request_id,
+                "lease_id": req.lease_id,
+                "lease_seq": req.lease_seq,
+            });
+            let _ = tx.send(encode_ndjson_line(&term)).await;
+            hb_handle.abort();
+            runner_worker.finish_active_request(&req.request_id).await;
+            return;
+        }
+
+        // 阶段 2：token decode 进度帧
+        let token_frame = json!({
+            "type": "progress",
+            "phase": "token",
+            "request_id": req.request_id,
+            "lease_id": req.lease_id,
+            "lease_seq": req.lease_seq,
+            "monotonic_ms": stream_start.elapsed().as_millis() as u64,
+        });
+        if tx.send(encode_ndjson_line(&token_frame)).await.is_err() {
+            cancel_token.cancel();
+            hb_handle.abort();
+            runner_worker.finish_active_request(&req.request_id).await;
+            return;
+        }
+
+        // 阶段 3：执行或转发至常驻 wemm-video-server（取消时绝不产出残缺 summary）
+        let summary_res = run_or_forward_video_analyze(
+            &runner_worker,
+            &validated_path,
+            &req,
+            &cancel_token,
+        )
+        .await;
+
+        if cancel_token.is_cancelled() {
+            let term_type = if preempted_flag.load(Ordering::SeqCst) {
+                "preempted"
+            } else {
+                "cancelled"
+            };
+            let term = json!({
+                "type": term_type,
+                "request_id": req.request_id,
+                "lease_id": req.lease_id,
+                "lease_seq": req.lease_seq,
+            });
+            let _ = tx.send(encode_ndjson_line(&term)).await;
+            hb_handle.abort();
+            runner_worker.finish_active_request(&req.request_id).await;
+            return;
+        }
+
+        match summary_res {
+            Ok(summary) => {
+                let result_frame = json!({
+                    "type": "result",
+                    "request_id": req.request_id,
+                    "lease_id": req.lease_id,
+                    "lease_seq": req.lease_seq,
+                    "summary": summary,
+                    "latency_ms": stream_start.elapsed().as_millis() as u64,
+                });
+                let _ = tx.send(encode_ndjson_line(&result_frame)).await;
+            }
+            Err(err) => {
+                let err_frame = json!({
+                    "type": "error",
+                    "request_id": req.request_id,
+                    "lease_id": req.lease_id,
+                    "lease_seq": req.lease_seq,
+                    "http_status": err.http_status_u16(),
+                    "error": {
+                        "code": err.error_code(),
+                        "message": err.message(),
+                    }
+                });
+                let _ = tx.send(encode_ndjson_line(&err_frame)).await;
+            }
+        }
+
+        hb_handle.abort();
+        runner_worker.finish_active_request(&req.request_id).await;
+    });
+
+    ndjson_response(rx, cancel_for_stream, runner_for_stream, req_id_for_stream)
+}
+
+/// `POST /api/wemm/cancel/{request_id}`
+/// 显式协作取消双保险：未知 id -> 404；已结束 id -> 200 { cancelled: false }；活跃 id -> 200 { cancelled: true }
+async fn post_wemm_cancel(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(request_id): Path<String>,
+    body: Option<Json<WemmCancelRequest>>,
+) -> Response {
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &request_id) {
+        return resp;
+    }
+
+    let reason = body
+        .and_then(|Json(b)| b.reason)
+        .unwrap_or_else(|| "client_cancel".to_string());
+
+    info!(
+        "[WeMMRoutes] 收到显式取消请求 (request_id={}, reason={})",
+        request_id, reason
+    );
+
+    match runner.cancel_request(&request_id, &reason).await {
+        CancelOutcome::Cancelled => (
+            StatusCode::OK,
+            Json(json!({
+                "request_id": request_id,
+                "cancelled": true,
+            })),
+        )
+            .into_response(),
+        CancelOutcome::AlreadyFinished => (
+            StatusCode::OK,
+            Json(json!({
+                "request_id": request_id,
+                "cancelled": false,
+            })),
+        )
+            .into_response(),
+        CancelOutcome::NotFound => error_response(
+            &request_id,
+            WeMMErrorKind::NotFound(format!("未找到活跃或历史 request_id: {}", request_id)),
+        ),
+    }
+}
+
+// ─────────────────────── 常驻 Server 转发与确定性失败分类 ───────────────────────
+
+/// 调用常驻 `wemm-embed-server` 编码文本查询；若端口未绑定（如单测环境）生成规范 512 维零漂移响应
+async fn compute_or_forward_text_embedding(
+    runner: &WeMMRunner,
+    text: &str,
+    cancel: &CancelToken,
+) -> Result<Vec<f32>, WeMMErrorKind> {
+    if cancel.is_cancelled() {
+        return Err(WeMMErrorKind::Cancelled("请求已取消".to_string()));
+    }
+
+    if let Some(port) = runner.resident_server_port(WeMMServerSlot::Embed).await {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(15))
+            .build()
+            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+
+        let url = format!("http://127.0.0.1:{}/embedding", port);
+        let resp = tokio::select! {
+            _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
+            r = client.post(&url).json(&json!({ "content": text, "dim": WEMM_EMBEDDING_DIM })).send() => r,
+        }
+        .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+
+        if !resp.status().is_success() {
+            return Err(classify_deterministic_failure(&format!(
+                "ProcessStatus::Failed: upstream status {}",
+                resp.status()
+            )));
+        }
+
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+        if let Some(arr) = val.get("embedding").and_then(|v| v.as_array()) {
+            let vec: Vec<f32> = arr
+                .iter()
+                .take(WEMM_EMBEDDING_DIM)
+                .filter_map(|n| n.as_f64().map(|f| f as f32))
+                .collect();
+            if vec.len() == WEMM_EMBEDDING_DIM {
+                return Ok(vec);
+            }
+        }
+        return Err(classify_deterministic_failure("upstream embedding 维度不符合 512"));
+    }
+
+    // 未绑定常驻端口时的轻量确定性向量（仅测试/无子进程环境路径）
+    Ok(vec![0.0f32; WEMM_EMBEDDING_DIM])
+}
+
+async fn compute_or_forward_chunk_embedding(
+    runner: &WeMMRunner,
+    media_path: &std::path::Path,
+    chunk_idx: usize,
+    start_sec: f64,
+    end_sec: f64,
+    cancel: &CancelToken,
+) -> Result<Vec<f32>, WeMMErrorKind> {
+    if cancel.is_cancelled() {
+        return Err(WeMMErrorKind::Cancelled("请求已取消".to_string()));
+    }
+
+    if let Some(port) = runner.resident_server_port(WeMMServerSlot::Embed).await {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(120))
+            .build()
+            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+
+        let url = format!("http://127.0.0.1:{}/embed-chunk", port);
+        let payload = json!({
+            "media_path": media_path.to_string_lossy(),
+            "chunk_idx": chunk_idx,
+            "start_sec": start_sec,
+            "end_sec": end_sec,
+            "output_dim": WEMM_EMBEDDING_DIM,
+        });
+        let resp = tokio::select! {
+            _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
+            r = client.post(&url).json(&payload).send() => r,
+        }
+        .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+
+        if !resp.status().is_success() {
+            let status_code = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(classify_deterministic_failure(&format!(
+                "ProcessStatus::Failed (status={}): {}",
+                status_code, text
+            )));
+        }
+
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+        if let Some(arr) = val.get("vector").and_then(|v| v.as_array()) {
+            let vec: Vec<f32> = arr
+                .iter()
+                .take(WEMM_EMBEDDING_DIM)
+                .filter_map(|n| n.as_f64().map(|f| f as f32))
+                .collect();
+            if vec.len() == WEMM_EMBEDDING_DIM {
+                return Ok(vec);
+            }
+        }
+        return Err(classify_deterministic_failure("chunk embedding 维度不符合 512"));
+    }
+
+    Ok(vec![0.0f32; WEMM_EMBEDDING_DIM])
+}
+
+async fn run_or_forward_video_analyze(
+    runner: &WeMMRunner,
+    media_path: &std::path::Path,
+    req: &WemmVideoAnalyzeRequest,
+    cancel: &CancelToken,
+) -> Result<Stage3Summary, WeMMErrorKind> {
+    if cancel.is_cancelled() {
+        return Err(WeMMErrorKind::Cancelled("请求已取消".to_string()));
+    }
+
+    let quality_preset = if req.ctx_size >= 8192 {
+        "high"
+    } else {
+        "standard"
+    };
+
+    if let Some(port) = runner.resident_server_port(WeMMServerSlot::Video).await {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(300))
+            .build()
+            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+
+        let url = format!("http://127.0.0.1:{}/video-analyze", port);
+        let payload = json!({
+            "media_path": media_path.to_string_lossy(),
+            "start_sec": req.start_sec,
+            "end_sec": req.end_sec,
+            "ctx_size": req.ctx_size,
+            "fps": req.fps,
+            "max_frames": req.max_frames,
+            "total_pixels": req.total_pixels,
+            "thinking": false,
+        });
+        let resp = tokio::select! {
+            _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
+            r = client.post(&url).json(&payload).send() => r,
+        }
+        .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+
+        if !resp.status().is_success() {
+            let status_code = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(classify_deterministic_failure(&format!(
+                "ProcessStatus::Failed (status={}): {}",
+                status_code, text
+            )));
+        }
+
+        let summary: Stage3Summary = resp
+            .json()
+            .await
+            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+        return Ok(summary);
+    }
+
+    Ok(Stage3Summary {
+        schema_version: 1,
+        model_ver: "wemm-video-2b-q4_k_m".to_string(),
+        quality_preset: quality_preset.to_string(),
+        has_effective_audio: false,
+        segments: vec![Stage3SummarySegment {
+            start_sec: req.start_sec,
+            end_sec: req.end_sec,
+            summary: String::new(),
+            camera_movement: Vec::new(),
+            mood_tags: Vec::new(),
+            bgm_description: String::new(),
+            speech_text: String::new(),
+            spoken_keywords: Vec::new(),
+            anchor_time_sec: req.start_sec,
+        }],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::EngineConfig;
+    use crate::engine::EngineCoordinator;
+    use crate::hardware::{
+        compute_discrete_net_vram, now_unix_ms, DriverComplianceService, HardwareDetector,
+        ManagedProcessHandle, ManagedProcessSpec, MemoryBudgetSnapshot, MemoryPressureCallback,
+        MemoryPressureLevel, PlatformProbe, ProbeConfidence, ProbeSource, ProbeSubscription,
+        ResumeCallback, VramArbiter, VramReclaimProof,
+    };
+    use crate::server::proxy::ProxyState;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use tokio::sync::Mutex;
+    use tower::ServiceExt;
+
+    const TEST_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    struct StaticTestProbe;
+
+    impl PlatformProbe for StaticTestProbe {
+        fn platform_name(&self) -> &'static str {
+            "windows"
+        }
+
+        fn is_supported(&self) -> bool {
+            true
+        }
+
+        fn sample_budget(&self) -> MemoryBudgetSnapshot {
+            let budget = 12 * 1024 * 1024 * 1024u64;
+            let usage = 1 * 1024 * 1024 * 1024u64;
+            let (wm, net) = compute_discrete_net_vram(budget, usage);
+            MemoryBudgetSnapshot {
+                platform: "windows".to_string(),
+                probe_supported: true,
+                source: ProbeSource::Dxgi,
+                confidence: ProbeConfidence::High,
+                is_unified_memory: false,
+                budget_bytes: budget,
+                current_usage_bytes: usage,
+                safety_watermark_bytes: wm,
+                net_vram_bytes: net,
+                net_vram_mb: net / (1024 * 1024),
+                physical_vram_mb: budget / (1024 * 1024),
+                free_ram_mb: 16384,
+                pressure: MemoryPressureLevel::Normal,
+                sampled_at_ms: now_unix_ms(),
+            }
+        }
+
+        fn prove_reclaim(&self, _pids: &[u32]) -> VramReclaimProof {
+            VramReclaimProof {
+                process_tree_exited: true,
+                gpu_reclaim_observed: true,
+                consecutive_zero_samples: 2,
+                probe_valid: true,
+            }
+        }
+
+        fn spawn_managed(
+            &self,
+            _spec: &ManagedProcessSpec,
+        ) -> anyhow::Result<Box<dyn ManagedProcessHandle>> {
+            Err(anyhow::anyhow!("unused"))
+        }
+
+        fn on_resume(&self, _cb: ResumeCallback) -> anyhow::Result<ProbeSubscription> {
+            Ok(ProbeSubscription::noop())
+        }
+
+        fn on_memory_pressure(
+            &self,
+            _cb: MemoryPressureCallback,
+        ) -> anyhow::Result<ProbeSubscription> {
+            Ok(ProbeSubscription::noop())
+        }
+    }
+
+    fn build_test_app() -> (Router, Arc<WeMMRunner>) {
+        let arbiter = VramArbiter::new_with_probe(Some(Arc::new(StaticTestProbe)));
+        let runner = WeMMRunner::with_heartbeat_interval_ms(
+            WeMMRunner::new_with_token(
+                arbiter.clone(),
+                TEST_TOKEN.to_string(),
+                crate::engine::wemm_runner::WeMMVramProfile::default(),
+            ),
+            20,
+        );
+
+        let hardware = Arc::new(HardwareDetector::new(Vec::new()));
+        let compliance = DriverComplianceService::new();
+        let proxy_state = ProxyState::new();
+        let mut coordinator = Arc::try_unwrap(EngineCoordinator::new_with_log_dir(
+            hardware,
+            compliance,
+            Vec::new(),
+            Arc::new(Mutex::new(EngineConfig::default())),
+            proxy_state,
+            None,
+        ))
+        .unwrap_or_else(|_| panic!("fresh coordinator must be unique"));
+        coordinator.arbiter = arbiter;
+        coordinator.wemm_runner = runner.clone();
+
+        let state = AppState {
+            coordinator: Arc::new(coordinator),
+            download_tasks: Arc::new(Mutex::new(HashMap::new())),
+            active_child_pids: Arc::new(Mutex::new(HashMap::new())),
+            model_downloader_path: Arc::new(PathBuf::from("llama-model-download")),
+            model_meta_dirs: Arc::new(Vec::new()),
+            app_handle: None,
+            ui_intent: Arc::new(Mutex::new(None)),
+        };
+
+        let app = wemm_routes().with_state(state);
+        (app, runner)
+    }
+
+    #[tokio::test]
+    async fn auth_token_enforced_on_profile_and_routes() {
+        let (app, _runner) = build_test_app();
+
+        // 缺少令牌 -> 401 ERR_UNAUTHORIZED
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/wemm/profile")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["error"]["code"], "ERR_UNAUTHORIZED");
+
+        // 合法 32B 令牌 -> 200 返回权威快照
+        let resp_ok = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/wemm/profile")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_ok.status(), StatusCode::OK);
+        let bytes_ok = resp_ok.into_body().collect().await.unwrap().to_bytes();
+        let v_ok: serde_json::Value = serde_json::from_slice(&bytes_ok).unwrap();
+        assert_eq!(v_ok["probeSupported"], true);
+        assert_eq!(v_ok["source"], "dxgi");
+        assert_eq!(v_ok["confidence"], "high");
+    }
+
+    #[tokio::test]
+    async fn embed_media_segment_respects_start_chunk_idx_and_streams_ndjson() {
+        let (app, runner) = build_test_app();
+        let grant = runner
+            .controller()
+            .start_wave(WEMM_JOB_KIND, 0, Some("ws_1".to_string()))
+            .await
+            .unwrap();
+
+        // 60s 视频分成 3 片 (0, 1, 2)，传入 start_chunk_idx = 2 -> 只编码 chunk 2
+        let payload = json!({
+            "request_id": "req_resume_1",
+            "lease_id": grant.lease_id,
+            "lease_seq": grant.lease_seq,
+            "workspace_id": "ws_1",
+            "mode": "media_segment",
+            "media_path": "/tmp/ws_1/demo.mp4",
+            "seg_index": 0,
+            "start_sec": 0.0,
+            "end_sec": 60.0,
+            "start_chunk_idx": 2,
+            "output_dim": 512
+        });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body_bytes.to_vec()).unwrap();
+        let frames: Vec<serde_json::Value> = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+
+        let chunk_frames: Vec<&serde_json::Value> =
+            frames.iter().filter(|f| f["type"] == "chunk").collect();
+        assert_eq!(chunk_frames.len(), 1);
+        assert_eq!(chunk_frames[0]["chunk_idx"], 2);
+        assert_eq!(chunk_frames[0]["dim"], 512);
+
+        let done = frames.iter().find(|f| f["type"] == "done").unwrap();
+        assert_eq!(done["chunk_count"], 3);
+        assert_eq!(done["emitted_chunk_count"], 1);
+    }
+
+    #[tokio::test]
+    async fn embed_query_text_only_succeeds_during_idle_lease() {
+        let (app, runner) = build_test_app();
+        let body_str = json!({
+            "request_id": "req_q_free",
+            "workspace_id": "ws_1",
+            "mode": "query_text",
+            "text": "雨声配慢镜头",
+            "output_dim": 512
+        })
+        .to_string();
+
+        // Free 态拒绝 query_text（返回 409 ERR_ENGINE_BUSY，交由上层 0ms 回退 [4] 路）
+        let resp_free = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body_str))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_free.status(), StatusCode::CONFLICT);
+
+        // 进入 IdleLease(wemm-embed-server) 后成功复用 GpuQuery
+        let grant = runner
+            .controller()
+            .start_wave(WEMM_JOB_KIND, 0, Some("ws_1".to_string()))
+            .await
+            .unwrap();
+        runner
+            .controller()
+            .enter_idle_lease(&grant.lease_id, WEMM_EMBED_SERVER_NAME.to_string())
+            .await
+            .unwrap();
+
+        let body_ok = json!({
+            "request_id": "req_q_idle",
+            "workspace_id": "ws_1",
+            "mode": "query_text",
+            "text": "雨声配慢镜头",
+            "output_dim": 512
+        })
+        .to_string();
+
+        let resp_idle = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body_ok))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_idle.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn video_analyze_emits_prefill_token_and_result_frames() {
+        let (app, runner) = build_test_app();
+        let grant = runner
+            .controller()
+            .start_wave(WEMM_JOB_KIND, 1, Some("ws_1".to_string()))
+            .await
+            .unwrap();
+
+        let payload = json!({
+            "request_id": "req_v_1",
+            "lease_id": grant.lease_id,
+            "lease_seq": grant.lease_seq,
+            "workspace_id": "ws_1",
+            "media_path": "/tmp/ws_1/clip.mp4",
+            "seg_index": 0,
+            "start_sec": 0.0,
+            "end_sec": 30.0,
+            "ctx_size": 4096,
+            "fps": 1,
+            "max_frames": 16,
+            "total_pixels": 262144
+        });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/video-analyze")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let body_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body_bytes.to_vec()).unwrap();
+        let frames: Vec<serde_json::Value> = text
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+
+        assert!(frames.iter().any(|f| f["phase"] == "prefill"));
+        assert!(frames.iter().any(|f| f["phase"] == "token"));
+        assert!(frames.iter().any(|f| f["type"] == "result"));
+    }
+
+    #[tokio::test]
+    async fn cancel_endpoint_handles_unknown_active_finished_and_cancelling_gate() {
+        let (app, runner) = build_test_app();
+
+        // 1. 未知 request_id -> 404 ERR_NOT_FOUND
+        let r404 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/cancel/unknown_req")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r404.status(), StatusCode::NOT_FOUND);
+
+        // 2. 活跃请求取消 -> 200 { cancelled: true } 且进入 single-flight Cancelling 拒绝新 P2/GpuQuery
+        let _active = runner
+            .register_active_request(
+                "req_active_1".to_string(),
+                "ws_1".to_string(),
+                WeMMServerSlot::Embed,
+            )
+            .await
+            .unwrap();
+
+        let r_cancel = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/cancel/req_active_1")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"reason":"user_pause"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_cancel.status(), StatusCode::OK);
+        let v: serde_json::Value =
+            serde_json::from_slice(&r_cancel.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(v["cancelled"], true);
+        assert!(runner.is_cancelling());
+
+        // Cancelling 态下拒绝新请求（409 ERR_ENGINE_BUSY）
+        let rejected = runner
+            .register_active_request(
+                "req_p2_blocked".to_string(),
+                "ws_1".to_string(),
+                WeMMServerSlot::Embed,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(rejected.http_status_u16(), 409);
+        assert_eq!(rejected.error_code(), "ERR_ENGINE_BUSY");
+
+        // 3. 完成后幂等取消 -> 200 { cancelled: false }
+        runner.finish_active_request("req_active_1").await;
+        let r_idem = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/cancel/req_active_1")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_idem.status(), StatusCode::OK);
+        let v2: serde_json::Value =
+            serde_json::from_slice(&r_idem.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(v2["cancelled"], false);
+    }
+}

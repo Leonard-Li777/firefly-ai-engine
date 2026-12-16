@@ -1,16 +1,26 @@
 pub mod flag_detector;
+pub mod focus_job;
 pub mod gguf_parser;
 pub mod log_store;
 pub mod param_builder;
 pub mod process_guard;
 pub mod scheduler;
+pub mod wemm_runner;
 
 pub use flag_detector::{FlagDetector, ServerFeatureFlags};
+pub use focus_job::{
+    CancelToken, FocusJob, FocusJobController, FocusJobProfile, FocusJobRegistry, WaveSpec,
+};
 pub use gguf_parser::GgufMetadata;
 pub use log_store::RuntimeLogStore;
 pub use param_builder::{EngineParams, ModelInfo, ParamBuilder};
 pub use process_guard::{ProcessError, ProcessEvent, ProcessGuard, ProcessStatus};
 pub use scheduler::{EngineScheduler, InstalledEngine};
+pub use wemm_runner::{
+    WeMMErrorKind, WeMMFocusJob, WeMMProfileResponse, WeMMRunner, WeMMServerSlot, WeMMVramProfile,
+    ENGINE_TOKEN_ENV_VAR, ENGINE_TOKEN_HEADER, WEMM_EMBED_SERVER_NAME, WEMM_EMBED_SLOT,
+    WEMM_JOB_KIND, WEMM_VIDEO_SERVER_NAME, WEMM_VIDEO_SLOT,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -231,6 +241,8 @@ pub struct EngineCoordinator {
     /// 嵌入 Worker 崩溃自愈看门狗启动状态
     embedding_watchdog_started: Arc<std::sync::atomic::AtomicBool>,
     pub arbiter: Arc<crate::hardware::VramArbiter>,
+    /// WeMM 影音深度增强常驻服务与 FocusJob 运行时管理器
+    pub wemm_runner: Arc<wemm_runner::WeMMRunner>,
     /// Diffusion 生图 Worker 子进程守护器
     pub diffusion_guard: Arc<ProcessGuard>,
     /// Audio 语音 Worker 子进程守护器
@@ -271,6 +283,7 @@ impl EngineCoordinator {
         let embedding_log_dir = log_dir.as_ref().map(|d| d.join("embedding"));
         let embedding_guard = ProcessGuard::new_with_log_dir(compliance.clone(), embedding_log_dir);
         let arbiter = crate::hardware::VramArbiter::new();
+        let wemm_runner = wemm_runner::WeMMRunner::new(arbiter.clone());
         let diff_log_dir = log_dir.as_ref().map(|d| d.join("diffusion"));
         let diffusion_guard = ProcessGuard::new_with_log_dir(compliance.clone(), diff_log_dir);
         let aud_log_dir = log_dir.as_ref().map(|d| d.join("audio"));
@@ -309,6 +322,7 @@ impl EngineCoordinator {
             running_embedding_model: Arc::new(Mutex::new(None)),
             embedding_watchdog_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             arbiter,
+            wemm_runner,
             diffusion_guard,
             audio_guard,
             instance_id,

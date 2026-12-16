@@ -1,12 +1,23 @@
 // hardware/vram_arbiter.rs
-// Issue 05: DXGI 动态水位与 VRAM Arbiter 预算租约仲裁器
+// Issue 05 + WeMM Spec v1.10.0 §2.2.2 / §2.2.3 / §2.2.5 / Ticket 03:
+// 统一 VRAM Arbiter 与模型无关单 GPU 槽位 focus_guard 租约仲裁器
+//
+// 硬性架构边界：
+// - 本模块严禁直接调用任何平台 API（DXGI / PDH / Job Object / Metal / kqueue），
+//   所有硬件探测与回收实证一律经 `PlatformProbe` 接缝执行。
+// - `VramLeaseToken` 的 RAII `Drop` 仅作引用计数，绝不等同于物理显存已释放。
 
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
+
+use crate::hardware::platform_probe::{
+    default_platform_probe, now_unix_ms, unsupported_budget_snapshot, MemoryBudgetSnapshot,
+    PlatformProbe, ProbeSource, VramReclaimProof,
+};
 
 /// 1.5GB 绝对保底安全水位 (字节)
 pub const MIN_SAFETY_WATERMARK_BYTES: u64 = (1.5 * 1024.0 * 1024.0 * 1024.0) as u64;
@@ -15,14 +26,50 @@ pub const SAFETY_WATERMARK_RATIO: f64 = 0.15;
 /// 重算力 Worker 默认空闲防抖冷却时间 (30 秒)
 pub const DEFAULT_IDLE_COOLDOWN_SECS: u64 = 30;
 
+// ─────────────────────── FocusJob / focus_guard 规范常量 ───────────────────────
+
+/// GPU 租约心跳存活性 TTL（秒）
+pub const FOCUS_LEASE_TTL_SECS: u64 = 10;
+/// 最后一个有效 GPU 请求结束后 IdleLease 热驻留时长（秒）
+pub const FOCUS_IDLE_RESIDENCY_SECS: u64 = 30;
+/// ReclaimPending 用户等待上限（毫秒）
+pub const RECLAIM_PENDING_TIMEOUT_MS: u64 = 10_000;
+/// ReclaimPending 退避重采样间隔（毫秒）
+pub const RECLAIM_POLL_INTERVAL_MS: u64 = 250;
+/// Quarantined 后台轮询回收间隔（秒）
+pub const QUARANTINE_POLL_INTERVAL_SECS: u64 = 30;
+/// 独立屏障 1：Wave 1 -> Wave 2 换入回收实证超时（毫秒）
+pub const SWAP_BARRIER_MS: u64 = 10_000;
+/// 独立屏障 2：P0 抢占让位墙钟总预算（毫秒，仅计让位与显存释放，不含冷载 LLM）
+pub const P0_BUDGET_MS: u64 = 10_000;
+/// 独立屏障 2：P0 抢占显存回收观察窗口（毫秒）
+pub const P0_RECLAIM_BARRIER_MS: u64 = 3_000;
+/// P0 进程树回收预留时间（毫秒）
+pub const P0_REAP_RESERVE_MS: u64 = 1_500;
+/// P0 协作软取消窗硬上限（毫秒）
+pub const P0_SOFT_CANCEL_MAX_MS: u64 = 5_000;
+
+/// 计算 P0 抢占软取消协作窗：
+/// `softCancelBudgetMs = min(5000, p0BudgetMs - p0ReclaimBarrierMs - 1500)`
+pub const fn compute_soft_cancel_budget_ms(p0_budget_ms: u64, p0_reclaim_barrier_ms: u64) -> u64 {
+    let rem = p0_budget_ms
+        .saturating_sub(p0_reclaim_barrier_ms)
+        .saturating_sub(P0_REAP_RESERVE_MS);
+    if rem < P0_SOFT_CANCEL_MAX_MS {
+        rem
+    } else {
+        P0_SOFT_CANCEL_MAX_MS
+    }
+}
+
 /// 任务执行优先级
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TaskPriority {
-    /// P0 交互对话（最高优先级，允许打断冷却倒计时）
+    /// P0 交互对话（最高优先级，允许打断冷却倒计时与抢占专注作业）
     P0InteractiveChat = 0,
     /// P1 主动生图 / Diffusion
     P1ActiveImageGen = 1,
-    /// P2 后台批处理 / 离线索引
+    /// P2 后台批处理 / 离线索引 / GpuQuery
     P2BackgroundBatch = 2,
 }
 
@@ -36,7 +83,7 @@ pub enum ArbiterPhase {
     CoolingDown,
 }
 
-/// DXGI 显存动态探测数据
+/// DXGI 显存动态探测数据（兼容存量调用方）
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct DxgiVramInfo {
     /// DXGI 可用预算 Budget（字节）
@@ -78,202 +125,155 @@ impl DxgiVramInfo {
     }
 }
 
-/// 原生查询 Windows DXGI 显存信息（支持独显匹配与优雅静态降级）
+/// 通过 `PlatformProbe` 接缝查询显存信息（框架层严禁直接调用 DXGI）
 pub fn query_dxgi_vram() -> DxgiVramInfo {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::FreeLibrary;
-        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
-
-        unsafe {
-            let dxgi_dll = LoadLibraryA(b"dxgi.dll\0".as_ptr());
-            if dxgi_dll.is_null() {
-                return fallback_static_vram();
-            }
-
-            let fn_name = b"CreateDXGIFactory1\0";
-            let create_factory_ptr = GetProcAddress(dxgi_dll, fn_name.as_ptr());
-            if create_factory_ptr.is_none() {
-                FreeLibrary(dxgi_dll);
-                return fallback_static_vram();
-            }
-
-            type PfnCreateDXGIFactory1 = unsafe extern "system" fn(
-                *const windows_sys::core::GUID,
-                *mut *mut std::ffi::c_void,
-            ) -> i32;
-            let create_factory_fn: PfnCreateDXGIFactory1 = std::mem::transmute(create_factory_ptr);
-
-            // IDXGIFactory1 GUID: 770aae78-f26f-4dba-a829-253c83d1b387
-            let iid_factory1 = windows_sys::core::GUID {
-                data1: 0x770aae78,
-                data2: 0xf26f,
-                data3: 0x4dba,
-                data4: [0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87],
+    if let Some(probe) = default_platform_probe() {
+        let snap = probe.sample_budget();
+        if snap.budget_bytes > 0 {
+            return DxgiVramInfo {
+                budget_bytes: snap.budget_bytes,
+                current_usage_bytes: snap.current_usage_bytes,
+                is_dxgi_native: snap.source == ProbeSource::Dxgi,
             };
-
-            let mut factory: *mut std::ffi::c_void = std::ptr::null_mut();
-            if create_factory_fn(&iid_factory1, &mut factory) != 0 || factory.is_null() {
-                FreeLibrary(dxgi_dll);
-                return fallback_static_vram();
-            }
-
-            // COM VTable helpers
-            let vtable = *(factory as *mut *mut usize);
-            // QueryInterface(0), AddRef(1), Release(2)
-            let release_factory: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
-                std::mem::transmute(vtable.add(2).read());
-            // EnumAdapters1(12)
-            let enum_adapters1: unsafe extern "system" fn(
-                *mut std::ffi::c_void,
-                u32,
-                *mut *mut std::ffi::c_void,
-            ) -> i32 = std::mem::transmute(vtable.add(12).read());
-
-            #[repr(C)]
-            struct DXGI_ADAPTER_DESC1 {
-                description: [u16; 128],
-                vendor_id: u32,
-                device_id: u32,
-                sub_sys_id: u32,
-                revision: u32,
-                dedicated_video_memory: usize,
-                dedicated_system_memory: usize,
-                shared_system_memory: usize,
-                adapter_luid_low: u32,
-                adapter_luid_high: i32,
-                flags: u32,
-            }
-
-            let mut best_adapter: *mut std::ffi::c_void = std::ptr::null_mut();
-            let mut max_dedicated_vram: usize = 0;
-
-            let mut idx = 0;
-            loop {
-                let mut adapter: *mut std::ffi::c_void = std::ptr::null_mut();
-                if enum_adapters1(factory, idx, &mut adapter) != 0 || adapter.is_null() {
-                    break;
-                }
-
-                let adapter_vtable = *(adapter as *mut *mut usize);
-                let release_adapter: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
-                    std::mem::transmute(adapter_vtable.add(2).read());
-                // GetDesc1(10)
-                let get_desc1: unsafe extern "system" fn(
-                    *mut std::ffi::c_void,
-                    *mut DXGI_ADAPTER_DESC1,
-                ) -> i32 = std::mem::transmute(adapter_vtable.add(10).read());
-
-                let mut desc: DXGI_ADAPTER_DESC1 = std::mem::zeroed();
-                if get_desc1(adapter, &mut desc) == 0 {
-                    // DXGI_ADAPTER_FLAG_SOFTWARE = 2
-                    if (desc.flags & 2) == 0 && desc.dedicated_video_memory > max_dedicated_vram {
-                        if !best_adapter.is_null() {
-                            let rel_best: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
-                                std::mem::transmute((*(best_adapter as *mut *mut usize)).add(2).read());
-                            rel_best(best_adapter);
-                        }
-                        max_dedicated_vram = desc.dedicated_video_memory;
-                        best_adapter = adapter;
-                    } else {
-                        release_adapter(adapter);
-                    }
-                } else {
-                    release_adapter(adapter);
-                }
-
-                idx += 1;
-            }
-
-            release_factory(factory);
-
-            if best_adapter.is_null() {
-                FreeLibrary(dxgi_dll);
-                return fallback_static_vram();
-            }
-
-            // IDXGIAdapter3 GUID: 64596774-9f45-4374-a02f-da1d0addb86b
-            let iid_adapter3 = windows_sys::core::GUID {
-                data1: 0x64596774,
-                data2: 0x9f45,
-                data3: 0x4374,
-                data4: [0xa0, 0x2f, 0xda, 0x1d, 0x0a, 0xdd, 0xb8, 0x6b],
-            };
-
-            let adapter_vtable = *(best_adapter as *mut *mut usize);
-            let query_interface: unsafe extern "system" fn(
-                *mut std::ffi::c_void,
-                *const windows_sys::core::GUID,
-                *mut *mut std::ffi::c_void,
-            ) -> i32 = std::mem::transmute(adapter_vtable.add(0).read());
-            let release_adapter: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
-                std::mem::transmute(adapter_vtable.add(2).read());
-
-            let mut adapter3: *mut std::ffi::c_void = std::ptr::null_mut();
-            let qi_res = query_interface(best_adapter, &iid_adapter3, &mut adapter3);
-            release_adapter(best_adapter);
-
-            if qi_res == 0 && !adapter3.is_null() {
-                #[repr(C)]
-                struct DXGI_QUERY_VIDEO_MEMORY_INFO {
-                    budget: u64,
-                    current_usage: u64,
-                    available_for_reservation: u64,
-                    current_reservation: u64,
-                }
-
-                let adapter3_vtable = *(adapter3 as *mut *mut usize);
-                let release_adapter3: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
-                    std::mem::transmute(adapter3_vtable.add(2).read());
-                // QueryVideoMemoryInfo(16)
-                let query_video_mem: unsafe extern "system" fn(
-                    *mut std::ffi::c_void,
-                    u32,
-                    u32,
-                    *mut DXGI_QUERY_VIDEO_MEMORY_INFO,
-                ) -> i32 = std::mem::transmute(adapter3_vtable.add(16).read());
-
-                let mut mem_info: DXGI_QUERY_VIDEO_MEMORY_INFO = std::mem::zeroed();
-                // DXGI_MEMORY_SEGMENT_GROUP_LOCAL = 0
-                let qres = query_video_mem(adapter3, 0, 0, &mut mem_info);
-                release_adapter3(adapter3);
-                FreeLibrary(dxgi_dll);
-
-                if qres == 0 && mem_info.budget > 0 {
-                    return DxgiVramInfo {
-                        budget_bytes: mem_info.budget,
-                        current_usage_bytes: mem_info.current_usage,
-                        is_dxgi_native: true,
-                    };
-                }
-            } else {
-                FreeLibrary(dxgi_dll);
-            }
-
-            if max_dedicated_vram > 0 {
-                return DxgiVramInfo {
-                    budget_bytes: max_dedicated_vram as u64,
-                    current_usage_bytes: (max_dedicated_vram as f64 * 0.3) as u64,
-                    is_dxgi_native: false,
-                };
-            }
-
-            fallback_static_vram()
         }
     }
-    #[cfg(not(windows))]
-    {
-        fallback_static_vram()
-    }
+    fallback_static_vram()
 }
 
-/// 默认保底静态显存（8GB 显卡，已占用 2GB）
+/// 默认保底静态显存（8GB 显卡，已占用 2GB；仅作兼容存量快照兜底）
 fn fallback_static_vram() -> DxgiVramInfo {
     DxgiVramInfo {
         budget_bytes: 8 * 1024 * 1024 * 1024,
         current_usage_bytes: 2 * 1024 * 1024 * 1024,
         is_dxgi_native: false,
     }
+}
+
+// ─────────────────────── 单 GPU 槽位 focus_guard 状态机 ───────────────────────
+
+/// `(boot_id, monotonic_counter)` 纪元栅栏序号，防止引擎重启后撞号
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaseSeq {
+    pub boot_id: String,
+    pub seq: u64,
+}
+
+/// 注册制作业持有的租约类型（模型无关）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FocusLeaseKind {
+    GpuWave { job_kind: String, wave_idx: usize },
+    GpuQuery { job_kind: String },
+}
+
+/// 单 GPU 槽位 `focus_guard` 租约状态机（Spec §2.2.2 / §2.2.5）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum FocusLeaseState {
+    /// 空闲（严禁残留未登记的已加载 GPU 进程）
+    Free,
+    /// 热驻留 30s 闲置租约（仅允许原子升级为 GpuQuery）
+    IdleLease {
+        server: String,
+        job_kind: String,
+        lease_id: String,
+        lease_seq: LeaseSeq,
+        workspace_id: Option<String>,
+        idle_since_ms: u64,
+    },
+    /// 活跃独占租约（GpuWave 或 GpuQuery）
+    Held {
+        kind: FocusLeaseKind,
+        lease_id: String,
+        lease_seq: LeaseSeq,
+        workspace_id: Option<String>,
+        last_heartbeat_ms: u64,
+    },
+    /// 正在撤销（原子阻断新 GpuQuery 与新 Wave）
+    Revoking {
+        lease_id: Option<String>,
+        reason: String,
+    },
+    /// 等待物理显存回收实证（250ms 退避重采样，上限 10s）
+    ReclaimPending {
+        pids: Vec<u32>,
+        started_at_ms: u64,
+        reason: String,
+    },
+    /// 物理显存回收超时隔离态（拒绝冲突 GPU 加载、每 30s 轮询回收、仅实证回收或重启引擎可解除）
+    Quarantined {
+        pids: Vec<u32>,
+        since_ms: u64,
+        reason: String,
+    },
+}
+
+/// `ERR_ENGINE_BUSY` 具体冲突原因
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineBusyReason {
+    LlmActive,
+    AudioActive,
+    WemmSlotHeld,
+    Quarantined,
+    Revoking,
+    ReclaimPending,
+}
+
+impl EngineBusyReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EngineBusyReason::LlmActive => "llm_active",
+            EngineBusyReason::AudioActive => "audio_active",
+            EngineBusyReason::WemmSlotHeld => "wemm_slot_held",
+            EngineBusyReason::Quarantined => "quarantined",
+            EngineBusyReason::Revoking => "revoking",
+            EngineBusyReason::ReclaimPending => "reclaim_pending",
+        }
+    }
+}
+
+/// 专注作业租约错误类型
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FocusLeaseError {
+    #[error("ERR_ENGINE_BUSY ({reason:?}): {message}")]
+    EngineBusy {
+        reason: EngineBusyReason,
+        holding_workspace_id: Option<String>,
+        message: String,
+    },
+    #[error("ERR_VRAM_BUSY: {message}")]
+    VramBusy { message: String },
+    #[error("ERR_HARDWARE_UNSUPPORTED: {message}")]
+    ProbeUnsupported { message: String },
+    #[error("ERR_STALE_LEASE: {message}")]
+    StaleLease { message: String },
+    #[error("INVALID_TRANSITION ({from} -> {to})")]
+    InvalidTransition { from: String, to: String },
+}
+
+impl FocusLeaseError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            FocusLeaseError::EngineBusy { .. } => "ERR_ENGINE_BUSY",
+            FocusLeaseError::VramBusy { .. } => "ERR_VRAM_BUSY",
+            FocusLeaseError::ProbeUnsupported { .. } => "ERR_HARDWARE_UNSUPPORTED",
+            FocusLeaseError::StaleLease { .. } => "ERR_STALE_LEASE",
+            FocusLeaseError::InvalidTransition { .. } => "ERR_INVALID_TRANSITION",
+        }
+    }
+}
+
+/// 成功签发的专注租约凭证
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FocusLeaseGrant {
+    pub lease_id: String,
+    pub lease_seq: LeaseSeq,
+    pub job_kind: String,
+    pub kind: FocusLeaseKind,
+    pub workspace_id: Option<String>,
 }
 
 /// 仲裁器状态快照对外输出
@@ -286,25 +286,684 @@ pub struct ArbiterStatusSnapshot {
     pub vram_used_mb: u64,
 }
 
-/// 显存租约门禁（生命周期保护，RAII 退出释放租约）
+/// 显存租约门禁（全引擎唯一 GPU 准入权威：通用 LLM + Audio + 单 GPU 槽位 focus_guard）
 pub struct VramArbiter {
     current_phase: RwLock<ArbiterPhase>,
     active_leases: AtomicUsize,
     active_worker_id: RwLock<Option<String>>,
     cooldown_until: Mutex<Option<Instant>>,
     swapping_eta_ms: Mutex<u64>,
+    // ── focus_guard 扩展字段 ──
+    probe: Option<Arc<dyn PlatformProbe>>,
+    boot_id: RwLock<String>,
+    lease_counter: AtomicU64,
+    focus_state: RwLock<FocusLeaseState>,
+    audio_active: AtomicBool,
+    reclaim_poll_interval_ms: AtomicU64,
 }
 
 impl VramArbiter {
+    /// 默认构造函数：自动挂载当前平台默认探针（Windows => WindowsProbe，非 Windows => None）
     pub fn new() -> Arc<Self> {
+        Self::new_with_probe(default_platform_probe())
+    }
+
+    /// 带注入探针的构造函数（供生产及单测注入桩探针使用）
+    pub fn new_with_probe(probe: Option<Arc<dyn PlatformProbe>>) -> Arc<Self> {
         Arc::new(VramArbiter {
             current_phase: RwLock::new(ArbiterPhase::Idle),
             active_leases: AtomicUsize::new(0),
             active_worker_id: RwLock::new(None),
             cooldown_until: Mutex::new(None),
             swapping_eta_ms: Mutex::new(0),
+            probe,
+            boot_id: RwLock::new(uuid::Uuid::new_v4().to_string()),
+            lease_counter: AtomicU64::new(0),
+            focus_state: RwLock::new(FocusLeaseState::Free),
+            audio_active: AtomicBool::new(false),
+            reclaim_poll_interval_ms: AtomicU64::new(RECLAIM_POLL_INTERVAL_MS),
         })
     }
+
+    /// 供测试加速重采样轮询间隔（生产默认 250ms）
+    #[cfg(test)]
+    pub fn set_reclaim_poll_interval_ms(&self, interval_ms: u64) {
+        self.reclaim_poll_interval_ms
+            .store(interval_ms.max(1), Ordering::SeqCst);
+    }
+
+    /// 获取已注册的平台探针（非 Windows 为 None）
+    pub fn probe(&self) -> Option<Arc<dyn PlatformProbe>> {
+        self.probe.clone()
+    }
+
+    /// 通过探针采样权威硬件预算快照；未注册探针时返回 fail-closed 快照
+    pub fn sample_budget(&self) -> MemoryBudgetSnapshot {
+        match &self.probe {
+            Some(p) => p.sample_budget(),
+            None => unsupported_budget_snapshot(),
+        }
+    }
+
+    /// 标记 Audio Worker 是否占用 GPU
+    pub fn set_audio_active(&self, active: bool) {
+        self.audio_active.store(active, Ordering::SeqCst);
+    }
+
+    pub fn is_audio_active(&self) -> bool {
+        self.audio_active.load(Ordering::SeqCst)
+    }
+
+    /// 签发下一个单调递增的 `(boot_id, seq)` 纪元序号
+    async fn next_lease_seq(&self) -> LeaseSeq {
+        let boot_id = self.boot_id.read().await.clone();
+        let seq = self.lease_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        LeaseSeq { boot_id, seq }
+    }
+
+    /// 获取当前 `focus_guard` 状态快照
+    pub async fn focus_state(&self) -> FocusLeaseState {
+        self.focus_state.read().await.clone()
+    }
+
+    /// 当前是否允许启动新的专注作业（Quarantined 或探针不支持时强制 false）
+    pub async fn can_start_focus_job(&self) -> bool {
+        let probe_ok = self.probe.as_ref().map(|p| p.is_supported()).unwrap_or(false);
+        if !probe_ok {
+            return false;
+        }
+        !matches!(*self.focus_state.read().await, FocusLeaseState::Quarantined { .. })
+    }
+
+    /// 申请独占 GPU Wave 租约（非阻塞：冲突立即返回 ERR_ENGINE_BUSY）
+    pub async fn acquire_focus_wave(
+        &self,
+        job_kind: &str,
+        wave_idx: usize,
+        workspace_id: Option<String>,
+    ) -> Result<FocusLeaseGrant, FocusLeaseError> {
+        if !self.probe.as_ref().map(|p| p.is_supported()).unwrap_or(false) {
+            return Err(FocusLeaseError::ProbeUnsupported {
+                message: "PlatformProbe 未注册，当前平台不支持专注 GPU 作业".to_string(),
+            });
+        }
+
+        if self.has_active_leases() {
+            return Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::LlmActive,
+                holding_workspace_id: None,
+                message: "通用 LLM 推理正在占用 GPU".to_string(),
+            });
+        }
+        if self.is_audio_active() {
+            return Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::AudioActive,
+                holding_workspace_id: None,
+                message: "语音推理 Worker 正在占用 GPU".to_string(),
+            });
+        }
+
+        let mut state = self.focus_state.write().await;
+        match &*state {
+            FocusLeaseState::Free => {}
+            FocusLeaseState::IdleLease {
+                workspace_id: holder,
+                ..
+            } => {
+                // 若是另一工作区持有的热驻留，返回冲突；同工作区或无归属可先由上层停服转 Free
+                if holder.is_some() && *holder != workspace_id {
+                    return Err(FocusLeaseError::EngineBusy {
+                        reason: EngineBusyReason::WemmSlotHeld,
+                        holding_workspace_id: holder.clone(),
+                        message: "GPU 专注槽位正被其他工作区热驻留占用".to_string(),
+                    });
+                }
+            }
+            FocusLeaseState::Held {
+                workspace_id: holder,
+                ..
+            } => {
+                return Err(FocusLeaseError::EngineBusy {
+                    reason: EngineBusyReason::WemmSlotHeld,
+                    holding_workspace_id: holder.clone(),
+                    message: "GPU 专注槽位已被活跃任务持有".to_string(),
+                });
+            }
+            FocusLeaseState::Revoking { .. } => {
+                return Err(FocusLeaseError::EngineBusy {
+                    reason: EngineBusyReason::Revoking,
+                    holding_workspace_id: None,
+                    message: "GPU 专注槽位正在撤销回收中".to_string(),
+                });
+            }
+            FocusLeaseState::ReclaimPending { .. } => {
+                return Err(FocusLeaseError::EngineBusy {
+                    reason: EngineBusyReason::ReclaimPending,
+                    holding_workspace_id: None,
+                    message: "GPU 专注槽位正在等待物理显存回收实证".to_string(),
+                });
+            }
+            FocusLeaseState::Quarantined { .. } => {
+                return Err(FocusLeaseError::EngineBusy {
+                    reason: EngineBusyReason::Quarantined,
+                    holding_workspace_id: None,
+                    message: "GPU 槽位处于 Quarantined 物理隔离态，拒绝冲突 GPU 加载".to_string(),
+                });
+            }
+        }
+
+        let lease_id = format!("lease_{}", uuid::Uuid::new_v4());
+        let lease_seq = self.next_lease_seq().await;
+        let kind = FocusLeaseKind::GpuWave {
+            job_kind: job_kind.to_string(),
+            wave_idx,
+        };
+        *state = FocusLeaseState::Held {
+            kind: kind.clone(),
+            lease_id: lease_id.clone(),
+            lease_seq: lease_seq.clone(),
+            workspace_id: workspace_id.clone(),
+            last_heartbeat_ms: now_unix_ms(),
+        };
+
+        Ok(FocusLeaseGrant {
+            lease_id,
+            lease_seq,
+            job_kind: job_kind.to_string(),
+            kind,
+            workspace_id,
+        })
+    }
+
+    /// 续约心跳（校验 lease_id + lease_seq 纪元栅栏）
+    pub async fn heartbeat_focus_lease(
+        &self,
+        lease_id: &str,
+        lease_seq: &LeaseSeq,
+    ) -> Result<(), FocusLeaseError> {
+        let mut state = self.focus_state.write().await;
+        match &mut *state {
+            FocusLeaseState::Held {
+                lease_id: cur_id,
+                lease_seq: cur_seq,
+                last_heartbeat_ms,
+                ..
+            } if cur_id == lease_id && cur_seq == lease_seq => {
+                *last_heartbeat_ms = now_unix_ms();
+                Ok(())
+            }
+            _ => Err(FocusLeaseError::StaleLease {
+                message: "租约已失效或 lease_seq 不匹配".to_string(),
+            }),
+        }
+    }
+
+    /// 校验当前在途租约是否与调用方持有的 `(lease_id, lease_seq)` 一致
+    pub async fn verify_lease_seq(&self, lease_id: &str, lease_seq: &LeaseSeq) -> bool {
+        let state = self.focus_state.read().await;
+        match &*state {
+            FocusLeaseState::Held {
+                lease_id: cur_id,
+                lease_seq: cur_seq,
+                ..
+            } => cur_id == lease_id && cur_seq == lease_seq,
+            _ => false,
+        }
+    }
+
+    /// 检查 Held 租约是否已超过 `leaseTtlSec`（10s）未续约
+    pub async fn is_held_lease_expired(&self, ttl_secs: u64) -> bool {
+        let state = self.focus_state.read().await;
+        match &*state {
+            FocusLeaseState::Held {
+                last_heartbeat_ms, ..
+            } => now_unix_ms().saturating_sub(*last_heartbeat_ms) >= ttl_secs * 1000,
+            _ => false,
+        }
+    }
+
+    /// 将当前活跃 Wave 租约转为 30s 热驻留 `IdleLease`（Free 时严禁残留已加载 GPU 进程）
+    pub async fn transition_to_idle_lease(
+        &self,
+        lease_id: &str,
+        server: String,
+    ) -> Result<LeaseSeq, FocusLeaseError> {
+        let mut state = self.focus_state.write().await;
+        match &*state {
+            FocusLeaseState::Held {
+                kind,
+                lease_id: cur_id,
+                lease_seq,
+                workspace_id,
+                ..
+            } if cur_id == lease_id => {
+                let job_kind = match kind {
+                    FocusLeaseKind::GpuWave { job_kind, .. }
+                    | FocusLeaseKind::GpuQuery { job_kind } => job_kind.clone(),
+                };
+                let seq = lease_seq.clone();
+                let ws = workspace_id.clone();
+                *state = FocusLeaseState::IdleLease {
+                    server,
+                    job_kind,
+                    lease_id: cur_id.clone(),
+                    lease_seq: seq.clone(),
+                    workspace_id: ws,
+                    idle_since_ms: now_unix_ms(),
+                };
+                Ok(seq)
+            }
+            _ => Err(FocusLeaseError::InvalidTransition {
+                from: format!("{:?}", *state),
+                to: "IdleLease".to_string(),
+            }),
+        }
+    }
+
+    /// 仅在 `IdleLease(expected_server)` 时原子升级为 `GpuQuery` 租约复用（Spec §2.2.4）
+    /// 处于 `Free` / `GpuWave` / `Revoking` / `ReclaimPending` / `Quarantined` 一律拒绝
+    pub async fn try_upgrade_idle_to_gpu_query(
+        &self,
+        expected_server: &str,
+        job_kind: &str,
+    ) -> Result<FocusLeaseGrant, FocusLeaseError> {
+        let mut state = self.focus_state.write().await;
+        match &*state {
+            FocusLeaseState::IdleLease {
+                server,
+                lease_id,
+                workspace_id,
+                ..
+            } if server == expected_server => {
+                let lid = lease_id.clone();
+                let ws = workspace_id.clone();
+                let seq = self.next_lease_seq().await;
+                let kind = FocusLeaseKind::GpuQuery {
+                    job_kind: job_kind.to_string(),
+                };
+                *state = FocusLeaseState::Held {
+                    kind: kind.clone(),
+                    lease_id: lid.clone(),
+                    lease_seq: seq.clone(),
+                    workspace_id: ws.clone(),
+                    last_heartbeat_ms: now_unix_ms(),
+                };
+                Ok(FocusLeaseGrant {
+                    lease_id: lid,
+                    lease_seq: seq,
+                    job_kind: job_kind.to_string(),
+                    kind,
+                    workspace_id: ws,
+                })
+            }
+            FocusLeaseState::Free => Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::WemmSlotHeld,
+                holding_workspace_id: None,
+                message: "当前无热驻留 IdleLease，GpuQuery 需 0ms 回退主检索路".to_string(),
+            }),
+            FocusLeaseState::Quarantined { .. } => Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::Quarantined,
+                holding_workspace_id: None,
+                message: "GPU 槽位处于 Quarantined 态，拒绝 GpuQuery".to_string(),
+            }),
+            _ => Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::WemmSlotHeld,
+                holding_workspace_id: None,
+                message: "GPU 槽位非 IdleLease 态，拒绝 GpuQuery".to_string(),
+            }),
+        }
+    }
+
+    /// `GpuQuery` 结束后原子回退为 `IdleLease`（重置 30s 闲置计时）
+    pub async fn downgrade_gpu_query_to_idle(
+        &self,
+        lease_id: &str,
+        server: String,
+    ) -> Result<(), FocusLeaseError> {
+        let mut state = self.focus_state.write().await;
+        match &*state {
+            FocusLeaseState::Held {
+                kind: FocusLeaseKind::GpuQuery { job_kind },
+                lease_id: cur_id,
+                lease_seq,
+                workspace_id,
+                ..
+            } if cur_id == lease_id => {
+                *state = FocusLeaseState::IdleLease {
+                    server,
+                    job_kind: job_kind.clone(),
+                    lease_id: cur_id.clone(),
+                    lease_seq: lease_seq.clone(),
+                    workspace_id: workspace_id.clone(),
+                    idle_since_ms: now_unix_ms(),
+                };
+                Ok(())
+            }
+            _ => Err(FocusLeaseError::InvalidTransition {
+                from: format!("{:?}", *state),
+                to: "IdleLease".to_string(),
+            }),
+        }
+    }
+
+    /// 原子转入 `Revoking`（卸载/抢占/休眠前阻断新 GpuQuery 与新 Wave）
+    pub async fn begin_revoke(&self, reason: &str) -> Option<String> {
+        let mut state = self.focus_state.write().await;
+        match &*state {
+            FocusLeaseState::Held { lease_id, .. } | FocusLeaseState::IdleLease { lease_id, .. } => {
+                let lid = lease_id.clone();
+                // 递增序号立即作废在途 lease_seq
+                self.lease_counter.fetch_add(1, Ordering::SeqCst);
+                *state = FocusLeaseState::Revoking {
+                    lease_id: Some(lid.clone()),
+                    reason: reason.to_string(),
+                };
+                Some(lid)
+            }
+            FocusLeaseState::Revoking { lease_id, .. } => lease_id.clone(),
+            _ => None,
+        }
+    }
+
+    /// OS 休眠唤醒（PBT_APMRESUMEAUTOMATIC）：强制 revoke 全部在途/闲置租约并推进纪元序号
+    pub async fn revoke_all_on_os_resume(&self) -> bool {
+        let mut state = self.focus_state.write().await;
+        match &*state {
+            FocusLeaseState::Held { lease_id, .. } | FocusLeaseState::IdleLease { lease_id, .. } => {
+                let lid = lease_id.clone();
+                self.lease_counter.fetch_add(1, Ordering::SeqCst);
+                *state = FocusLeaseState::Revoking {
+                    lease_id: Some(lid),
+                    reason: "os_resume".to_string(),
+                };
+                warn!("[VRAM Arbiter] 休眠唤醒事件触发：已强制 revoke 全部在途/闲置租约");
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 进入 `ReclaimPending` 并按 250ms 退避重采样等待物理显存回收实证。
+    /// - 实证成功（`process_tree_exited && gpu_reclaim_observed && probe_valid`）→ 回 `Free`；
+    /// - 超时 `barrier_ms`（如 10s）仍未实证 → **绝不伪造回 `Free`**，转入 `Quarantined` 隔离态并返回 `Err(VramBusy)`。
+    pub async fn await_reclaim_or_quarantine(
+        &self,
+        pids: Vec<u32>,
+        barrier_ms: u64,
+        reason: &str,
+    ) -> Result<VramReclaimProof, FocusLeaseError> {
+        {
+            let mut state = self.focus_state.write().await;
+            *state = FocusLeaseState::ReclaimPending {
+                pids: pids.clone(),
+                started_at_ms: now_unix_ms(),
+                reason: reason.to_string(),
+            };
+        }
+
+        let Some(probe) = self.probe.clone() else {
+            // 探针能力缺失平台通用规则：若 pids 为空则保守退回 Free，否则 fail-closed 进 Quarantined
+            if pids.is_empty() {
+                *self.focus_state.write().await = FocusLeaseState::Free;
+                return Ok(VramReclaimProof {
+                    process_tree_exited: true,
+                    gpu_reclaim_observed: true,
+                    consecutive_zero_samples: 2,
+                    probe_valid: false,
+                });
+            }
+            *self.focus_state.write().await = FocusLeaseState::Quarantined {
+                pids,
+                since_ms: now_unix_ms(),
+                reason: format!("probe_missing:{}", reason),
+            };
+            return Err(FocusLeaseError::VramBusy {
+                message: "reclaim_degraded: 探针缺失无法实证显存回收，槽位已转入 Quarantined".to_string(),
+            });
+        };
+
+        let poll_ms = self.reclaim_poll_interval_ms.load(Ordering::SeqCst).max(1);
+        let deadline = Instant::now() + Duration::from_millis(barrier_ms);
+
+        loop {
+            let pids_for_probe = pids.clone();
+            let probe_clone = probe.clone();
+            let proof = tokio::task::spawn_blocking(move || probe_clone.prove_reclaim(&pids_for_probe))
+                .await
+                .unwrap_or(VramReclaimProof {
+                    process_tree_exited: false,
+                    gpu_reclaim_observed: false,
+                    consecutive_zero_samples: 0,
+                    probe_valid: false,
+                });
+
+            if proof.is_reclaimed() {
+                *self.focus_state.write().await = FocusLeaseState::Free;
+                info!(
+                    "[VRAM Arbiter] 物理显存回收实证通过 (reason={}, consecutive_zero={})",
+                    reason, proof.consecutive_zero_samples
+                );
+                return Ok(proof);
+            }
+
+            if Instant::now() >= deadline {
+                warn!(
+                    "[VRAM Arbiter] reclaim_degraded: 等待 {}ms 后仍未实证物理显存回收 (pids={:?}, proof={:?})，GPU 槽位转入 Quarantined",
+                    barrier_ms, pids, proof
+                );
+                *self.focus_state.write().await = FocusLeaseState::Quarantined {
+                    pids,
+                    since_ms: now_unix_ms(),
+                    reason: format!("reclaim_degraded:{}", reason),
+                };
+                return Err(FocusLeaseError::VramBusy {
+                    message: format!(
+                        "reclaim_degraded: 等待 {}ms 后物理显存未实证归零，GPU 槽位已隔离为 Quarantined",
+                        barrier_ms
+                    ),
+                });
+            }
+
+            let sleep_dur = Duration::from_millis(poll_ms).min(deadline.saturating_duration_since(Instant::now()));
+            if !sleep_dur.is_zero() {
+                tokio::time::sleep(sleep_dur).await;
+            }
+        }
+    }
+
+    /// 单次 Quarantined 恢复轮询（每 30s 由后台任务调用，或由测试直接驱动）
+    pub async fn poll_quarantine_recovery(&self) -> bool {
+        let pids = {
+            let state = self.focus_state.read().await;
+            match &*state {
+                FocusLeaseState::Quarantined { pids, .. } => pids.clone(),
+                _ => return false,
+            }
+        };
+
+        let Some(probe) = self.probe.clone() else {
+            return false;
+        };
+
+        let proof = tokio::task::spawn_blocking(move || probe.prove_reclaim(&pids))
+            .await
+            .unwrap_or(VramReclaimProof {
+                process_tree_exited: false,
+                gpu_reclaim_observed: false,
+                consecutive_zero_samples: 0,
+                probe_valid: false,
+            });
+
+        if proof.is_reclaimed() {
+            let mut state = self.focus_state.write().await;
+            if matches!(*state, FocusLeaseState::Quarantined { .. }) {
+                *state = FocusLeaseState::Free;
+                info!("[VRAM Arbiter] Quarantined 后台轮询实证显存已回收，槽位恢复 Free");
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 启动 Quarantined 每 30s 后台轮询任务
+    pub fn spawn_quarantine_monitor(self: &Arc<Self>, poll_interval: Duration) -> tokio::task::JoinHandle<()> {
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(poll_interval).await;
+                let Some(arbiter) = weak.upgrade() else {
+                    break;
+                };
+                if matches!(*arbiter.focus_state.read().await, FocusLeaseState::Quarantined { .. }) {
+                    let _ = arbiter.poll_quarantine_recovery().await;
+                }
+            }
+        })
+    }
+
+    /// 引擎重启恢复出口：重置 Quarantined 并刷新 boot_id，恢复 Free
+    pub async fn reset_quarantine_on_engine_restart(&self) {
+        *self.boot_id.write().await = uuid::Uuid::new_v4().to_string();
+        self.lease_counter.store(0, Ordering::SeqCst);
+        *self.focus_state.write().await = FocusLeaseState::Free;
+        info!("[VRAM Arbiter] 引擎重启恢复出口触发：已刷新 boot_id 并重置槽位为 Free");
+    }
+
+    /// P0 交互抢占让位路径（独立屏障 `p0BudgetMs = 10000`, `p0ReclaimBarrierMs = 3000`,
+    /// `softCancelBudgetMs = min(5000, p0BudgetMs - p0ReclaimBarrierMs - 1500)`）：
+    /// 1. 原子置 `Revoking("p0_preempt")`
+    /// 2. 经 `softCancelBudgetMs` 协作软取消窗
+    /// 3. 超窗或未释放走进程树级 `teardown_pids_fn()`（`terminate_and_reap`）
+    /// 4. 在 `p0ReclaimBarrierMs` 内观察回收实证；若未归零记 `reclaim_degraded`，并在 `p0BudgetMs` 硬上限内
+    ///    按 250ms 重采样真实 Adapter 预算；超上限仍不达标立即 fail-fast 返回 `ERR_VRAM_BUSY`。
+    pub async fn preempt_for_p0<F, Fut, T>(
+        &self,
+        required_vram_bytes: u64,
+        p0_budget_ms: u64,
+        p0_reclaim_barrier_ms: u64,
+        soft_cancel_fn: F,
+        teardown_pids_fn: T,
+    ) -> Result<(), FocusLeaseError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+        T: FnOnce() -> Vec<u32>,
+    {
+        let start = Instant::now();
+        let total_deadline = start + Duration::from_millis(p0_budget_ms);
+        let soft_budget_ms = compute_soft_cancel_budget_ms(p0_budget_ms, p0_reclaim_barrier_ms);
+
+        // 若当前本就空闲且非 Quarantined，直接检查真实预算
+        let needs_preempt = !matches!(*self.focus_state.read().await, FocusLeaseState::Free);
+        if needs_preempt {
+            let _ = self.begin_revoke("p0_preempt").await;
+
+            // 1. 协作软取消窗
+            let soft_ok = if soft_budget_ms > 0 {
+                tokio::time::timeout(Duration::from_millis(soft_budget_ms), soft_cancel_fn())
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+
+            if !soft_ok {
+                warn!(
+                    "[VRAM Arbiter] P0 软取消超窗 ({}ms) 或未完成，升级进程树级 terminate_and_reap",
+                    soft_budget_ms
+                );
+            }
+
+            // 2. 进程树强杀与回收，拿到需要实证回收的 PIDs
+            let pids = teardown_pids_fn();
+
+            // 3. 在 p0ReclaimBarrierMs 窗口内尝试实证显存归零
+            let remaining_ms = total_deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64;
+            let barrier_ms = p0_reclaim_barrier_ms.min(remaining_ms);
+
+            if let Some(probe) = self.probe.clone() {
+                let poll_ms = self.reclaim_poll_interval_ms.load(Ordering::SeqCst).max(1);
+                let reclaim_deadline = Instant::now() + Duration::from_millis(barrier_ms);
+                let mut reclaimed = false;
+
+                while Instant::now() <= reclaim_deadline {
+                    let pids_c = pids.clone();
+                    let probe_c = probe.clone();
+                    let proof = tokio::task::spawn_blocking(move || probe_c.prove_reclaim(&pids_c))
+                        .await
+                        .unwrap_or(VramReclaimProof {
+                            process_tree_exited: false,
+                            gpu_reclaim_observed: false,
+                            consecutive_zero_samples: 0,
+                            probe_valid: false,
+                        });
+                    if proof.is_reclaimed() {
+                        reclaimed = true;
+                        break;
+                    }
+                    if Instant::now() >= reclaim_deadline {
+                        break;
+                    }
+                    let wait = Duration::from_millis(poll_ms)
+                        .min(reclaim_deadline.saturating_duration_since(Instant::now()));
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
+                }
+
+                if !reclaimed {
+                    warn!(
+                        "[VRAM Arbiter] P0 抢占 reclaim_degraded：{}ms 内未观测到完全归零，转为重采样真实 Adapter 预算直至 p0BudgetMs={}ms 上限",
+                        barrier_ms, p0_budget_ms
+                    );
+                } else {
+                    *self.focus_state.write().await = FocusLeaseState::Free;
+                }
+            }
+        }
+
+        // 4. P0 加载前重采样真实 Adapter 预算，超 p0BudgetMs 硬上限立即 fail-fast 返回 ERR_VRAM_BUSY
+        let poll_ms = self.reclaim_poll_interval_ms.load(Ordering::SeqCst).max(1);
+        loop {
+            let snap = self.sample_budget();
+            if snap.net_vram_bytes >= required_vram_bytes {
+                // 若此前在 Revoking/ReclaimPending 且预算已达标，避免留在 Revoking 死锁
+                let mut state = self.focus_state.write().await;
+                if matches!(
+                    *state,
+                    FocusLeaseState::Revoking { .. } | FocusLeaseState::ReclaimPending { .. }
+                ) {
+                    *state = FocusLeaseState::Free;
+                }
+                return Ok(());
+            }
+
+            if Instant::now() >= total_deadline {
+                warn!(
+                    "[VRAM Arbiter] P0 抢占超 {}ms 硬上限仍预算不足 (net={}B < req={}B)，立即 fail-fast 返回 ERR_VRAM_BUSY",
+                    p0_budget_ms, snap.net_vram_bytes, required_vram_bytes
+                );
+                return Err(FocusLeaseError::VramBusy {
+                    message: format!(
+                        "ERR_VRAM_BUSY: P0 让位超 {}ms 硬上限，当前净显存 {}MB 不足所需 {}MB",
+                        p0_budget_ms,
+                        snap.net_vram_mb,
+                        required_vram_bytes / (1024 * 1024)
+                    ),
+                });
+            }
+
+            let wait = Duration::from_millis(poll_ms)
+                .min(total_deadline.saturating_duration_since(Instant::now()));
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
+
+    // ─────────────────────── 既有兼容接口（全量保留） ───────────────────────
 
     /// 获取当前阶段
     pub async fn phase(&self) -> ArbiterPhase {
@@ -369,10 +1028,15 @@ impl VramArbiter {
         false
     }
 
-    /// 申请租约：若是 P0 允许中断冷却；如果正在 swapping 则返回失败
+    /// 申请租约：若是 P0 允许中断冷却；如果正在 swapping 或 Quarantined 则返回失败
     pub async fn acquire_lease(&self, priority: TaskPriority) -> Result<VramLeaseToken<'_>, u64> {
         if priority == TaskPriority::P0InteractiveChat {
             self.check_and_interrupt_cooldown_for_p0().await;
+        }
+
+        // Quarantined 隔离态下拒绝冲突 GPU 加载
+        if matches!(*self.focus_state.read().await, FocusLeaseState::Quarantined { .. }) {
+            return Err(QUARANTINE_POLL_INTERVAL_SECS * 1000);
         }
 
         let phase = *self.current_phase.read().await;
@@ -401,19 +1065,31 @@ impl VramArbiter {
             0
         };
 
-        let vram = query_dxgi_vram();
+        let snap = self.sample_budget();
+        let (budget_mb, used_mb) = if snap.budget_bytes > 0 {
+            (
+                snap.budget_bytes / (1024 * 1024),
+                snap.current_usage_bytes / (1024 * 1024),
+            )
+        } else {
+            let fb = fallback_static_vram();
+            (
+                fb.budget_bytes / (1024 * 1024),
+                fb.current_usage_bytes / (1024 * 1024),
+            )
+        };
 
         ArbiterStatusSnapshot {
             phase,
             eta_ms,
             queue_position: 0,
-            vram_budget_mb: vram.budget_bytes / (1024 * 1024),
-            vram_used_mb: vram.current_usage_bytes / (1024 * 1024),
+            vram_budget_mb: budget_mb,
+            vram_used_mb: used_mb,
         }
     }
 }
 
-/// 租约句柄（RAII 释放）
+/// 租约句柄（RAII 仅维护引用计数，绝不单独等同于物理显存已释放）
 #[derive(Debug)]
 pub struct VramLeaseToken<'a> {
     leases_ref: &'a AtomicUsize,
@@ -422,5 +1098,20 @@ pub struct VramLeaseToken<'a> {
 impl<'a> Drop for VramLeaseToken<'a> {
     fn drop(&mut self) {
         self.leases_ref.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soft_cancel_budget_formula_matches_spec() {
+        // default: min(5000, 10000 - 3000 - 1500) = min(5000, 5500) = 5000
+        assert_eq!(compute_soft_cancel_budget_ms(10_000, 3_000), 5_000);
+        // tighter budget: min(5000, 7000 - 3000 - 1500) = 2500
+        assert_eq!(compute_soft_cancel_budget_ms(7_000, 3_000), 2_500);
+        // saturated underflow
+        assert_eq!(compute_soft_cancel_budget_ms(3_000, 3_000), 0);
     }
 }

@@ -5,6 +5,7 @@
 pub mod api;
 pub mod custom_model;
 pub mod proxy;
+pub mod wemm_routes;
 
 use anyhow::Result;
 use axum::{

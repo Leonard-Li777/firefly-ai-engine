@@ -898,6 +898,66 @@ impl ProcessGuard {
         Ok(())
     }
 
+    /// 获取当前托管子进程 PID（无存活子进程返回 None）
+    pub async fn current_pid(&self) -> Option<u32> {
+        let guard = self.child.lock().await;
+        guard.as_ref().and_then(|c| c.id())
+    }
+
+    /// 进程树级强杀并有界等待回收（Spec §2.2.3 / §2.5 P0 抢占与软取消超窗兜底路径）。
+    ///
+    /// 返回本次被终止回收的 PID 列表，供上层交由 `PlatformProbe::prove_reclaim(pids)`
+    /// 执行物理显存归零实证（严禁仅凭此函数返回或 Drop 判定物理显存已释放）。
+    pub async fn terminate_and_reap(&self, timeout: Duration) -> Result<Vec<u32>> {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        *self.last_stderr_diagnostic.lock().await = None;
+
+        let mut reaped_pids = Vec::new();
+        let mut guard = self.child.lock().await;
+        if let Some(mut child) = guard.take() {
+            if let Some(pid) = child.id() {
+                reaped_pids.push(pid);
+            }
+            warn!(
+                "[guard] 触发进程树级 terminate_and_reap (pids={:?}, timeout={:?})",
+                reaped_pids, timeout
+            );
+            self.append_log(format!(
+                "[guard] 触发进程树级 terminate_and_reap (pids={:?})",
+                reaped_pids
+            ))
+            .await;
+
+            #[cfg(windows)]
+            {
+                let _ = child.kill().await;
+            }
+            #[cfg(not(windows))]
+            {
+                if let Some(pid) = reaped_pids.first().copied() {
+                    unsafe {
+                        libc::kill(pid as i32, libc::SIGKILL);
+                    }
+                }
+                let _ = child.kill().await;
+            }
+
+            let _ = tokio::time::timeout(timeout, child.wait()).await;
+        }
+        drop(guard);
+
+        // 兜底清扫无父进程的残留孤儿
+        crate::win_proc::kill_stale_llama_servers(None);
+
+        {
+            let mut status = self.status.lock().await;
+            *status = ProcessStatus::Stopped;
+        }
+
+        Ok(reaped_pids)
+    }
+
     /// 检查进程是否仍在运行
     pub async fn is_running(&self) -> bool {
         let mut guard = self.child.lock().await;

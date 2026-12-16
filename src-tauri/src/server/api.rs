@@ -5635,6 +5635,7 @@ pub fn management_routes() -> Router<AppState> {
         .route("/api/engine/shutdown", post(shutdown))
         .route("/api/engine/reset-downgrade", post(reset_downgrade))
         .route("/v1/engine/metrics", get(engine_metrics))
+        .merge(super::wemm_routes::wemm_routes())
 }
 
 #[cfg(test)]
