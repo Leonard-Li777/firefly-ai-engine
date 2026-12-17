@@ -4628,13 +4628,22 @@ async fn update_models_dir(
             )
             .await;
 
-        // 2a. `_wemm/` 原子 Copy-Verify 迁移（跳过 `.staging/`，先写入目标临时目录并校验）
-        match crate::engine::wemm_migration::copy_verify_wemm_modules(&old_path, &new_path) {
+        // 2a. `_wemm/` 原子 Copy-Verify 迁移（置于 blocking 线程池执行，避免数 GB 复制阻塞 Tokio SSE/健康检查）
+        let old_for_copy = old_path.clone();
+        let new_for_copy = new_path.clone();
+        let copy_res = tokio::task::spawn_blocking(move || {
+            crate::engine::wemm_migration::copy_verify_wemm_modules(&old_for_copy, &new_for_copy)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("迁移任务执行异常: {}", e))
+        .and_then(|r| r);
+        match copy_res {
             Ok(modules) => {
                 migrated_wemm_modules = modules;
             }
             Err(e) => {
                 error!("WeMM 模型目录 Copy-Verify 迁移失败，中止配置切换: {}", e);
+                drop(wemm_maint_guard);
                 drop(wemm_lock_guard);
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -4678,10 +4687,15 @@ async fn update_models_dir(
 
     // 3b. 配置成功切换后，清理旧目录 `_wemm/{module}` 与 `.migrating` 标记并释放锁
     if is_different_dir && !migrated_wemm_modules.is_empty() {
-        crate::engine::wemm_migration::finalize_wemm_migration_cleanup(
-            &old_path,
-            &migrated_wemm_modules,
-        );
+        let old_for_clean = old_path.clone();
+        let mods_for_clean = migrated_wemm_modules.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::engine::wemm_migration::finalize_wemm_migration_cleanup(
+                &old_for_clean,
+                &mods_for_clean,
+            );
+        })
+        .await;
     } else if is_different_dir {
         let _ = std::fs::remove_file(old_path.join("_wemm").join(".migrating"));
     }
@@ -5361,7 +5375,12 @@ async fn delete_model(
                 return (StatusCode::OK, Json(json!({ "success": true })));
             }
 
-            match std::fs::remove_dir_all(&target_dir) {
+            let target_for_rm = target_dir.clone();
+            let rm_res = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&target_for_rm))
+                .await
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))
+                .and_then(|r| r);
+            match rm_res {
                 Ok(_) => {
                     info!("已删除 WeMM 模型子目录: {:?}", target_dir);
                     drop(_wemm_maint_guard);

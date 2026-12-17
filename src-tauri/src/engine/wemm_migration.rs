@@ -272,18 +272,22 @@ where
     ))
 }
 
-/// 递归收集目录下所有文件的 `(相对路径, 字节大小)` 列表用于 Copy-Verify 核验
+/// 递归收集目录下所有文件的 `(相对路径, 字节大小)` 列表用于 Copy-Verify 核验（显式跳过符号链接）
 fn collect_relative_file_sizes(root: &Path) -> Result<Vec<(PathBuf, u64)>> {
     let mut files = Vec::new();
     fn walk(base: &Path, dir: &Path, out: &mut Vec<(PathBuf, u64)>) -> Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
+            let ft = entry.file_type()?;
+            if ft.is_symlink() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_dir() {
+            if ft.is_dir() {
                 walk(base, &path, out)?;
-            } else if path.is_file() {
+            } else if ft.is_file() {
                 let rel = path.strip_prefix(base)?.to_path_buf();
-                let len = fs::metadata(&path)?.len();
+                let len = fs::symlink_metadata(&path)?.len();
                 out.push((rel, len));
             }
         }
@@ -294,16 +298,21 @@ fn collect_relative_file_sizes(root: &Path) -> Result<Vec<(PathBuf, u64)>> {
     Ok(files)
 }
 
-/// 递归复制目录内容（源目录 → 目标目录）
+/// 递归复制目录内容（源目录 → 目标目录，显式跳过符号链接以防目录穿越或循环递归）
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            warn!("迁移跳过符号链接条目: {:?}", entry.path());
+            continue;
+        }
         let src_path = entry.path();
         let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
+        if ft.is_dir() {
             copy_dir_recursive(&src_path, &dst_path)?;
-        } else if src_path.is_file() {
+        } else if ft.is_file() {
             fs::copy(&src_path, &dst_path).with_context(|| {
                 format!("复制文件失败: {:?} -> {:?}", src_path, dst_path)
             })?;
@@ -326,8 +335,9 @@ pub fn copy_verify_wemm_modules(
     new_models_dir: &Path,
 ) -> Result<Vec<String>> {
     let old_wemm = old_models_dir.join("_wemm");
-    if !old_wemm.exists() || !old_wemm.is_dir() {
-        return Ok(Vec::new());
+    match fs::symlink_metadata(&old_wemm) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        _ => return Ok(Vec::new()),
     }
 
     // 写入 .migrating 标记
@@ -346,50 +356,69 @@ pub fn copy_verify_wemm_modules(
     fs::create_dir_all(&new_wemm)?;
 
     let mut migrated_modules: Vec<String> = Vec::new();
-    for entry in fs::read_dir(&old_wemm)? {
-        let entry = entry?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
+    let result: Result<()> = (|| {
+        for entry in fs::read_dir(&old_wemm)? {
+            let entry = entry?;
+            let ft = entry.file_type()?;
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
 
-        // 显式跳过 .staging / .migrating / .tmp-* / 其他点前缀目录或非目录文件
-        if name.starts_with('.') || !path.is_dir() {
-            continue;
+            // 显式跳过 .staging / .migrating / .tmp-* / 其他点前缀目录或非目录文件
+            if name.starts_with('.') || !ft.is_dir() {
+                continue;
+            }
+
+            let tmp_target = new_wemm.join(format!(".tmp-{}", name));
+            if tmp_target.exists() {
+                let _ = fs::remove_dir_all(&tmp_target);
+            }
+
+            // 1. Copy（失败时立即清理半成品 .tmp-* 目录）
+            if let Err(e) = copy_dir_recursive(&path, &tmp_target) {
+                let _ = fs::remove_dir_all(&tmp_target);
+                return Err(e);
+            }
+
+            // 2. Verify 文件数量与每个文件字节大小完全一致
+            let src_files = collect_relative_file_sizes(&path)?;
+            let dst_files = collect_relative_file_sizes(&tmp_target)?;
+            if src_files.len() != dst_files.len() || src_files != dst_files {
+                let _ = fs::remove_dir_all(&tmp_target);
+                anyhow::bail!(
+                    "WeMM 模块 {} Copy-Verify 校验不一致 (src_count={}, dst_count={})",
+                    name,
+                    src_files.len(),
+                    dst_files.len()
+                );
+            }
+
+            // 3. Atomic rename: .tmp-{module_id} -> {module_id}
+            let final_target = new_wemm.join(&name);
+            if final_target.exists() {
+                let _ = fs::remove_dir_all(&final_target);
+            }
+            if let Err(e) = fs::rename(&tmp_target, &final_target).with_context(|| {
+                format!(
+                    "原子重命名 WeMM 模块目录失败: {:?} -> {:?}",
+                    tmp_target, final_target
+                )
+            }) {
+                let _ = fs::remove_dir_all(&tmp_target);
+                return Err(e);
+            }
+
+            migrated_modules.push(name);
         }
+        Ok(())
+    })();
 
-        let tmp_target = new_wemm.join(format!(".tmp-{}", name));
-        if tmp_target.exists() {
-            let _ = fs::remove_dir_all(&tmp_target);
-        }
-
-        // 1. Copy
-        copy_dir_recursive(&path, &tmp_target)?;
-
-        // 2. Verify 文件数量与每个文件字节大小完全一致
-        let src_files = collect_relative_file_sizes(&path)?;
-        let dst_files = collect_relative_file_sizes(&tmp_target)?;
-        if src_files.len() != dst_files.len() || src_files != dst_files {
-            let _ = fs::remove_dir_all(&tmp_target);
-            anyhow::bail!(
-                "WeMM 模块 {} Copy-Verify 校验不一致 (src_count={}, dst_count={})",
-                name,
-                src_files.len(),
-                dst_files.len()
-            );
-        }
-
-        // 3. Atomic rename: .tmp-{module_id} -> {module_id}
-        let final_target = new_wemm.join(&name);
-        if final_target.exists() {
-            let _ = fs::remove_dir_all(&final_target);
-        }
-        fs::rename(&tmp_target, &final_target).with_context(|| {
-            format!(
-                "原子重命名 WeMM 模块目录失败: {:?} -> {:?}",
-                tmp_target, final_target
-            )
-        })?;
-
-        migrated_modules.push(name);
+    if let Err(e) = result {
+        // 迁移中止未切换配置时主动清理 .migrating 标记，避免残留脏状态
+        let _ = fs::remove_file(&migrating_marker);
+        return Err(e);
     }
 
     Ok(migrated_modules)
@@ -416,8 +445,9 @@ pub fn finalize_wemm_migration_cleanup(old_models_dir: &Path, migrated_modules: 
 /// 严禁触碰 Desktop WAL（`.staging/`、`.bak`、`dir-switch-intent*`）或正常 `{module_id}/` 目录。
 pub fn cleanup_wemm_migration_artifacts(models_dir: &Path) -> Vec<PathBuf> {
     let wemm_dir = models_dir.join("_wemm");
-    if !wemm_dir.exists() || !wemm_dir.is_dir() {
-        return Vec::new();
+    match fs::symlink_metadata(&wemm_dir) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        _ => return Vec::new(),
     }
 
     let mut removed = Vec::new();
@@ -426,15 +456,21 @@ pub fn cleanup_wemm_migration_artifacts(models_dir: &Path) -> Vec<PathBuf> {
     };
 
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == WEMM_MIGRATING_MARKER {
+        if name == WEMM_MIGRATING_MARKER && ft.is_file() {
             if fs::remove_file(&path).is_ok() {
                 debug!("启动期已清理残留 WeMM .migrating 标记: {:?}", path);
                 removed.push(path);
             }
         } else if name.starts_with(".tmp-") {
-            let res = if path.is_dir() {
+            let res = if ft.is_dir() {
                 fs::remove_dir_all(&path)
             } else {
                 fs::remove_file(&path)

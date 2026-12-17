@@ -800,8 +800,23 @@ pub fn probe_wemm_model_ready(models_dir: &Path, module_id: &str) -> bool {
     if models_dir.as_os_str().is_empty() || module_id.is_empty() {
         return false;
     }
-    let module_dir = models_dir.join("_wemm").join(module_id);
+    let wemm_root = models_dir.join("_wemm");
+    let module_dir = wemm_root.join(module_id);
     let manifest_path = module_dir.join("manifest.json");
+
+    // 拒绝符号链接伪造 _wemm 目录、模块目录或 manifest.json
+    if !std::fs::symlink_metadata(&wemm_root)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
+        || !std::fs::symlink_metadata(&module_dir)
+            .map(|m| m.file_type().is_dir())
+            .unwrap_or(false)
+        || !std::fs::symlink_metadata(&manifest_path)
+            .map(|m| m.file_type().is_file())
+            .unwrap_or(false)
+    {
+        return false;
+    }
 
     let content = match std::fs::read_to_string(&manifest_path) {
         Ok(c) => c,
