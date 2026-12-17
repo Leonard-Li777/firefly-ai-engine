@@ -4706,7 +4706,12 @@ async fn update_models_dir(
         if !data_dir.as_os_str().is_empty() {
             let store = crate::config::ConfigStore::new(data_dir);
             if let Err(e) = store.save(&config) {
-                error!("持久化模型目录配置失败，保留旧目录以防数据丢失: {}", e);
+                config.models_dir = old_path.clone();
+                error!("持久化模型目录配置失败，已回滚内存配置并保留旧目录以防数据丢失: {}", e);
+                if is_different_dir {
+                    let _ = std::fs::remove_file(old_path.join("_wemm").join(".migrating"));
+                }
+                drop(wemm_maint_guard);
                 drop(wemm_lock_guard);
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
