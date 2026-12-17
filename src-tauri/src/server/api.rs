@@ -4508,7 +4508,7 @@ async fn update_models_dir(
             Json(json!({
                 "success": false,
                 "code": "INVALID_MODELS_DIR_MIGRATION",
-                "error": "新模型目录不得与旧模型目录存在父子包含关系"
+                "error": "New models directory must not be a parent or child of the old models directory"
             })),
         );
     }
@@ -4532,7 +4532,7 @@ async fn update_models_dir(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MODELS_LOCKED",
-                        "error": format!("模型目录正被其他任务占用: {}", reason)
+                        "error": format!("Models directory is currently in use by another task: {}", reason)
                     })),
                 );
             }
@@ -4546,7 +4546,7 @@ async fn update_models_dir(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MODELS_LOCKED",
-                        "error": format!("模型目录锁持有者状态不可判定，已保守拒绝迁移: {}", reason)
+                        "error": format!("Unable to verify models lock holder liveness; migration conservatively rejected: {}", reason)
                     })),
                 );
             }
@@ -4556,7 +4556,7 @@ async fn update_models_dir(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({
                         "success": false,
-                        "error": format!("获取模型迁移锁失败: {}", e)
+                        "error": format!("Failed to acquire models migration lock: {}", e)
                     })),
                 );
             }
@@ -4575,7 +4575,7 @@ async fn update_models_dir(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MODELS_LOCKED",
-                        "error": "WeMM 模型目录正在执行其他维护任务，请稍后重试"
+                        "error": "WeMM models directory is currently under another maintenance task; please retry later"
                     })),
                 );
             }
@@ -4601,7 +4601,7 @@ async fn update_models_dir(
                 Json(json!({
                     "success": false,
                     "code": "WEMM_MIGRATION_CONFLICT",
-                    "error": "FocusJob 处于活跃/回收/隔离态，请等待完成后重试迁移"
+                    "error": "FocusJob is currently active, revoking, or quarantined; retry migration after completion"
                 })),
             );
         }
@@ -4656,7 +4656,7 @@ async fn update_models_dir(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MIGRATION_CONFLICT",
-                        "error": "WeMM 常驻服务显存回收未完成，已中止模型目录迁移"
+                        "error": "WeMM resident service VRAM reclaim did not complete; models directory migration aborted"
                     })),
                 );
             }
@@ -4669,7 +4669,7 @@ async fn update_models_dir(
             crate::engine::wemm_migration::copy_verify_wemm_modules(&old_for_copy, &new_for_copy)
         })
         .await
-        .map_err(|e| anyhow::anyhow!("迁移任务执行异常: {}", e))
+        .map_err(|e| anyhow::anyhow!("Migration task execution failed: {}", e))
         .and_then(|r| r);
         match copy_res {
             Ok(modules) => {
@@ -4684,7 +4684,7 @@ async fn update_models_dir(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MIGRATION_FAILED",
-                        "error": format!("WeMM 模型迁移失败: {}", e)
+                        "error": format!("WeMM models migration failed: {}", e)
                     })),
                 );
             }
@@ -4717,7 +4717,7 @@ async fn update_models_dir(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({
                         "success": false,
-                        "error": format!("持久化模型目录配置失败: {}", e)
+                        "error": format!("Failed to persist models directory config: {}", e)
                     })),
                 );
             }
@@ -5259,7 +5259,7 @@ async fn delete_model(
                 Json(json!({
                     "success": false,
                     "code": "INVALID_DELETE_REQUEST",
-                    "error": "modelId 与 targetSubdir 必须且只能提供其一"
+                    "error": "Exactly one of modelId or targetSubdir must be provided"
                 })),
             );
         }
@@ -5269,7 +5269,7 @@ async fn delete_model(
                 Json(json!({
                     "success": false,
                     "code": "INVALID_DELETE_REQUEST",
-                    "error": "targetSubdir 与 localPath 互斥，禁止同时提供"
+                    "error": "targetSubdir and localPath are mutually exclusive"
                 })),
             );
         }
@@ -5302,7 +5302,7 @@ async fn delete_model(
                     Json(json!({
                         "success": false,
                         "code": "INVALID_TARGET_SUBDIR",
-                        "error": format!("不支持的 targetSubdir: {}", subdir)
+                        "error": format!("Unsupported targetSubdir: {}", subdir)
                     })),
                 );
             };
@@ -5322,7 +5322,7 @@ async fn delete_model(
                         Json(json!({
                             "success": false,
                             "code": "WEMM_MODELS_LOCKED",
-                            "error": format!("模型目录正被其他任务占用: {}", reason)
+                            "error": format!("Models directory is currently in use by another task: {}", reason)
                         })),
                     );
                 }
@@ -5332,7 +5332,7 @@ async fn delete_model(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(json!({
                             "success": false,
-                            "error": format!("获取模型锁失败: {}", e)
+                            "error": format!("Failed to acquire models lock: {}", e)
                         })),
                     );
                 }
@@ -5347,7 +5347,7 @@ async fn delete_model(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MODELS_LOCKED",
-                        "error": "WeMM 模型目录正在执行其他维护任务，请稍后重试"
+                        "error": "WeMM models directory is currently under another maintenance task; please retry later"
                     })),
                 );
             };
@@ -5364,7 +5364,7 @@ async fn delete_model(
                     Json(json!({
                         "success": false,
                         "code": "WEMM_LEASE_BUSY",
-                        "error": "WeMM 当前存在活跃租约或回收态，禁止删除模型目录"
+                        "error": "WeMM has an active lease or is reclaiming; models directory deletion is blocked"
                     })),
                 );
             }
@@ -5404,7 +5404,7 @@ async fn delete_model(
                     Json(json!({
                         "success": false,
                         "code": "INVALID_TARGET_SUBDIR",
-                        "error": "目标模型目录不得为符号链接"
+                        "error": "Target models directory must not be a symbolic link"
                     })),
                 );
             }
@@ -5515,7 +5515,7 @@ async fn delete_model(
             Json(json!({
                 "success": false,
                 "code": "INVALID_DELETE_REQUEST",
-                "error": "WeMM 模型目录必须通过 targetSubdir 白名单通道删除"
+                "error": "WeMM models directory must be deleted via the targetSubdir allowlist channel"
             })),
         );
     }
@@ -5644,7 +5644,7 @@ async fn remove_custom_model(
                 Json(json!({
                     "success": false,
                     "code": "INVALID_REMOVE_CUSTOM_MODEL_REQUEST",
-                    "error": "remove_custom_model 要求非空 modelId 且禁止携带 targetSubdir"
+                    "error": "remove_custom_model requires a non-empty modelId and forbids targetSubdir"
                 })),
             );
         }
