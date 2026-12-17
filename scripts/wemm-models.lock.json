@@ -6,7 +6,10 @@
         "repo": "tencent/WeMM-Embedding-Omni-0.9B-GGUF",
         "revision": "2dad52f2b1d0f64e177fddc65dd1067a11582fed"
       },
-      "modelscope": null,
+      "modelscope": {
+        "repo": "WeChat-Vision/WeMM-Embedding-Omni-0.9B-GGUF",
+        "revision": "608e335f41d3b8753f052bf636c43e4c6ad8b684"
+      },
       "files": [
         {
           "role": "language",
@@ -33,7 +36,10 @@
         "repo": "tencent/WeMM-Video-2B-GGUF",
         "revision": "0f56c419206d9ac9a360730e32986821784fe0e7"
       },
-      "modelscope": null,
+      "modelscope": {
+        "repo": "WeChat-Vision/WeMM-Video-2B-GGUF",
+        "revision": "17b6e673480bca389bbfafcaa4dade116a377aef"
+      },
       "files": [
         {
           "role": "language",
