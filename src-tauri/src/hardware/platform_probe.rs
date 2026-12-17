@@ -125,13 +125,15 @@ impl VramReclaimProof {
     }
 }
 
-/// 受管子进程启动规格（严禁将敏感令牌放入 args，必须经 envs 传递）
+/// 受管子进程启动规格（严禁将敏感令牌放入 args；`clear_env = true` 时强制清空继承环境仅保留白名单 `envs`）
 #[derive(Debug, Clone)]
 pub struct ManagedProcessSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub envs: Vec<(String, String)>,
     pub current_dir: Option<PathBuf>,
+    /// 是否清空父进程环境变量，仅注入 `envs` 白名单（WeMM 子进程强制为 `true`，彻底剥离 `FIREFLY_ENGINE_TOKEN` 等宿主凭据）
+    pub clear_env: bool,
 }
 
 /// 受管进程域句柄（不可脱离进程域：Windows Job Object 等）
@@ -144,6 +146,10 @@ pub trait ManagedProcessHandle: Send + Sync {
     fn is_tree_exited(&self) -> bool;
     /// 进程树级强杀并等待回收（返回是否确认整树退出）
     fn terminate_and_reap(&self, timeout: Duration) -> Result<bool>;
+    /// 非阻塞探测主子进程退出码（若已退出返回 `Some(exit_code)`，仍在运行或不可用返回 `None`）
+    fn try_exit_code(&self) -> Option<i32> {
+        None
+    }
 }
 
 /// 休眠唤醒回调（OS 唤醒事件触发全量租约强制 revoke）

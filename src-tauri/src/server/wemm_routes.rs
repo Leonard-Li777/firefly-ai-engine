@@ -228,7 +228,8 @@ pub fn wemm_routes() -> Router<AppState> {
 // ─────────────────────── Handlers ───────────────────────
 
 /// `GET /api/wemm/profile`
-/// 返回引擎权威 `MemoryBudgetSnapshot`、探针 `source`/`confidence` 与 `WeMMVramProfile`
+/// 返回引擎权威 `MemoryBudgetSnapshot`、探针 `source`/`confidence`、`WeMMVramProfile`
+/// 以及 Spec v1.11.1 §3.4 增量 11 个只读就绪与运行态字段（实时 O(1) stat，零缓存，严禁 SHA-256）
 async fn get_wemm_profile(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let req_id = extract_request_id(&headers, "profile");
     let runner = state.coordinator.wemm_runner.clone();
@@ -236,7 +237,18 @@ async fn get_wemm_profile(State(state): State<AppState>, headers: HeaderMap) -> 
         return resp;
     }
 
-    let resp = runner.get_profile_snapshot().await;
+    let models_dir = {
+        let cfg = state.coordinator.config.lock().await;
+        cfg.models_dir.clone()
+    };
+    let nvidia_probe = crate::hardware::driver_compliance::detect_nvidia_gpu_probe_info().await;
+    let resp = runner
+        .get_profile_snapshot_with_context(
+            &models_dir,
+            &state.coordinator.install_bin_dirs,
+            &nvidia_probe,
+        )
+        .await;
     (StatusCode::OK, Json(resp)).into_response()
 }
 

@@ -5,6 +5,8 @@ pub mod log_store;
 pub mod param_builder;
 pub mod process_guard;
 pub mod scheduler;
+pub mod wemm_discovery;
+pub mod wemm_migration;
 pub mod wemm_runner;
 
 pub use flag_detector::{FlagDetector, ServerFeatureFlags};
@@ -17,9 +19,10 @@ pub use param_builder::{EngineParams, ModelInfo, ParamBuilder};
 pub use process_guard::{ProcessError, ProcessEvent, ProcessGuard, ProcessStatus};
 pub use scheduler::{EngineScheduler, InstalledEngine};
 pub use wemm_runner::{
-    WeMMErrorKind, WeMMFocusJob, WeMMProfileResponse, WeMMRunner, WeMMServerSlot, WeMMVramProfile,
-    ENGINE_TOKEN_ENV_VAR, ENGINE_TOKEN_HEADER, WEMM_EMBED_SERVER_NAME, WEMM_EMBED_SLOT,
-    WEMM_JOB_KIND, WEMM_VIDEO_SERVER_NAME, WEMM_VIDEO_SLOT,
+    EngineSseWeMMSummary, RuntimeSlotErrorCode, StatusChangeNotifier, WeMMErrorKind, WeMMFocusJob,
+    WeMMProfileResponse, WeMMRunner, WeMMServerSlot, WeMMVramProfile, ENGINE_TOKEN_ENV_VAR,
+    ENGINE_TOKEN_HEADER, WEMM_EMBED_SERVER_NAME, WEMM_EMBED_SLOT, WEMM_JOB_KIND,
+    WEMM_VIDEO_SERVER_NAME, WEMM_VIDEO_SLOT,
 };
 
 use std::path::{Path, PathBuf};
@@ -164,6 +167,24 @@ pub struct EngineStatus {
     pub runtime_params: Option<serde_json::Value>,
     pub last_error: Option<String>,
     pub arbiter: Option<crate::hardware::ArbiterStatusSnapshot>,
+    pub wemm: wemm_runner::EngineSseWeMMSummary,
+}
+
+/// 将 `WeMMRunner` 内部状态变更桥接到 `EngineCoordinator::notify_status_changed`，
+/// 确保任意 `wemm` 槽位/错误/换出态变更均递增顶层 `EngineStatus.revision` 并触发 SSE 推送。
+struct CoordinatorStatusNotifier(std::sync::Weak<EngineCoordinator>);
+
+impl wemm_runner::StatusChangeNotifier for CoordinatorStatusNotifier {
+    fn notify_status_changed(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        let weak = self.0.clone();
+        Box::pin(async move {
+            if let Some(coord) = weak.upgrade() {
+                coord.notify_status_changed().await;
+            }
+        })
+    }
 }
 
 /// 硬件摘要（status 端点返回）
@@ -330,6 +351,15 @@ impl EngineCoordinator {
             user_data_dir,
             shutdown_tx,
         });
+
+        coordinator
+            .wemm_runner
+            .set_user_data_dir(PathBuf::from(&coordinator.user_data_dir));
+        coordinator
+            .wemm_runner
+            .set_status_notifier(Arc::new(CoordinatorStatusNotifier(Arc::downgrade(
+                &coordinator,
+            ))));
 
         coordinator
     }
@@ -741,6 +771,7 @@ impl EngineCoordinator {
             runtime_params,
             last_error,
             arbiter: Some(self.arbiter.get_status_snapshot().await),
+            wemm: self.wemm_runner.get_sse_summary().await,
         }
     }
 

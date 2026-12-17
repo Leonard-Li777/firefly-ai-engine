@@ -579,6 +579,25 @@ pub fn run() {
                 Some(log_dir.clone()),
             );
 
+            // 启动期收敛 WeMM 迁移残片与死进程孤儿发现文件（严禁触碰 Desktop WAL 与有效模块）
+            let migration_cleanup =
+                engine::wemm_migration::cleanup_wemm_migration_artifacts(&models_dir);
+            if !migration_cleanup.is_empty() {
+                info!(
+                    "[WeMMMigration] 启动期清理完成: removed={:?}",
+                    migration_cleanup
+                );
+            }
+            let orphan_discovery = engine::wemm_discovery::cleanup_orphan_wemm_discovery_files(
+                std::path::Path::new(&coordinator.user_data_dir),
+            );
+            if !orphan_discovery.is_empty() {
+                info!(
+                    "[WeMMDiscovery] 启动期清理死进程孤儿发现文件: {:?}",
+                    orphan_discovery
+                );
+            }
+
             let coordinator_clone = coordinator.clone();
             let proxy_state_clone = proxy_state.clone();
             let app_handle_for_server = app_handle.clone();

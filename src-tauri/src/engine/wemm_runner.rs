@@ -12,8 +12,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -22,11 +24,20 @@ use tracing::{info, warn};
 use crate::engine::focus_job::{
     CancelToken, FocusJob, FocusJobController, FocusJobProfile, FocusJobRegistry, WaveSpec,
 };
+use crate::engine::wemm_discovery::{
+    build_wemm_child_env_whitelist, build_wemm_server_args, cleanup_orphan_wemm_discovery_files,
+    is_port_available_on_loopback, plan_candidate_ports, poll_wemm_health,
+    probe_wemm_model_ready, probe_wemm_runtime_ready, remove_wemm_discovery_file_if_owned,
+    write_wemm_discovery_file_atomic, HealthPollConfig, HealthWaitFailure, WeMMComputeBackend,
+    WeMMDiscoveryConfig, WEMM_EMBED_PORT_END, WEMM_EMBED_PORT_ENV, WEMM_EMBED_PORT_START,
+    WEMM_VIDEO_PORT_END, WEMM_VIDEO_PORT_ENV, WEMM_VIDEO_PORT_START,
+};
+use crate::hardware::driver_compliance::NvidiaGpuProbeInfo;
 use crate::hardware::{
-    compute_soft_cancel_budget_ms, FocusLeaseError, FocusLeaseState, ManagedProcessHandle,
-    ManagedProcessSpec, MemoryBudgetSnapshot, ProbeConfidence, ProbeSource, VramArbiter,
-    FOCUS_IDLE_RESIDENCY_SECS, FOCUS_LEASE_TTL_SECS, P0_BUDGET_MS, P0_RECLAIM_BARRIER_MS,
-    SWAP_BARRIER_MS,
+    compute_soft_cancel_budget_ms, now_unix_ms, FocusLeaseError, FocusLeaseState,
+    ManagedProcessHandle, ManagedProcessSpec, MemoryBudgetSnapshot, ProbeConfidence, ProbeSource,
+    VramArbiter, FOCUS_IDLE_RESIDENCY_SECS, FOCUS_LEASE_TTL_SECS, P0_BUDGET_MS,
+    P0_RECLAIM_BARRIER_MS, SWAP_BARRIER_MS,
 };
 
 /// WeMM 作业注册唯一标识
@@ -96,10 +107,49 @@ impl Default for WeMMVramProfile {
     }
 }
 
-/// `GET /api/wemm/profile` 权威响应载荷
+/// Engine 运行态错误码（Spec v1.11.1 §3.3：严禁包含 `WEMM_DOWNLOAD_FAILED` 等安装下载态）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RuntimeSlotErrorCode {
+    WemmStartFailed,
+    WemmVramExhausted,
+    WemmProcessCrashed,
+}
+
+/// Engine `GET /api/engine/events` SSE 扩展只读摘要（Spec v1.11.1 §3.3，全量 `camelCase`）
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineSseWeMMSummary {
+    pub engine_boot_id: String,
+    pub active_slot: String,   // "idle" | "embed" | "video"
+    pub arbiter_phase: String, // "idle" | "serving" | "swapping" | "cooling_down"
+    pub focus_state: String,   // "free" | "idle_lease" | "held" | "revoking" | "reclaim_pending" | "quarantined"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swapping_to: Option<String>, // "llm" | "wemm_embed" | "wemm_video"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<RuntimeSlotErrorCode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vram_mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta_ms: Option<u64>,
+    pub revision: u64,
+    pub updated_at_ms: u64,
+}
+
+/// 状态变更通知器（由 `EngineCoordinator` 注入，保证 `wemm` 任一状态变更均递增顶层 `EngineStatus.revision`）
+pub trait StatusChangeNotifier: Send + Sync {
+    fn notify_status_changed(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+}
+
+/// `GET /api/wemm/profile` 权威响应载荷（保留原 7 字段 + 增量追加 11 个 `camelCase` 字段）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeMMProfileResponse {
+    // ── 既有 7 个权威字段（严禁删改）──
     pub snapshot: MemoryBudgetSnapshot,
     pub probe_supported: bool,
     pub source: ProbeSource,
@@ -107,6 +157,20 @@ pub struct WeMMProfileResponse {
     pub profile: WeMMVramProfile,
     pub quarantined: bool,
     pub can_start: bool,
+    // ── 增量 11 个只读就绪与运行态字段（Spec v1.11.1 §3.4）──
+    pub models_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nvidia_driver_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cuda_compute_capability: Option<String>,
+    pub embed_runtime_ready: bool,
+    pub embed_model_ready: bool,
+    pub video_runtime_ready: bool,
+    pub video_model_ready: bool,
+    pub active_backend: Option<WeMMComputeBackend>,
+    pub active_slot: String,
+    pub arbiter_phase: String,
+    pub focus_state: String,
 }
 
 /// 双自包含常驻 Server 槽位标识
@@ -131,15 +195,94 @@ impl WeMMServerSlot {
             WeMMServerSlot::Video => WEMM_VIDEO_SERVER_NAME,
         }
     }
+
+    /// 发现文件及 `/health` 槽位标识（`"wemm_embed"` | `"wemm_video"`）
+    pub fn discovery_slot(&self) -> &'static str {
+        match self {
+            WeMMServerSlot::Embed => "wemm_embed",
+            WeMMServerSlot::Video => "wemm_video",
+        }
+    }
+
+    /// SSE 与 `/api/wemm/profile` 的 `activeSlot` 标识（`"embed"` | `"video"`）
+    pub fn sse_slot_name(&self) -> &'static str {
+        match self {
+            WeMMServerSlot::Embed => "embed",
+            WeMMServerSlot::Video => "video",
+        }
+    }
+
+    /// 专属 20 端口物理隔离区间（闭区间 `[start, end]`）
+    pub fn port_range(&self) -> (u16, u16) {
+        match self {
+            WeMMServerSlot::Embed => (WEMM_EMBED_PORT_START, WEMM_EMBED_PORT_END),
+            WeMMServerSlot::Video => (WEMM_VIDEO_PORT_START, WEMM_VIDEO_PORT_END),
+        }
+    }
+
+    /// 环境变量端口覆写名
+    pub fn port_env_var(&self) -> &'static str {
+        match self {
+            WeMMServerSlot::Embed => WEMM_EMBED_PORT_ENV,
+            WeMMServerSlot::Video => WEMM_VIDEO_PORT_ENV,
+        }
+    }
+
+    /// 发现文件名（位于 `userData/run/`）
+    pub fn discovery_file_name(&self) -> &'static str {
+        match self {
+            WeMMServerSlot::Embed => "wemm-embed-config.json",
+            WeMMServerSlot::Video => "wemm-video-config.json",
+        }
+    }
+
+    /// Gate 0-b 实证的双二进制精确音频 CLI 标志
+    pub fn audio_cli_flag(&self) -> &'static str {
+        match self {
+            WeMMServerSlot::Embed => "--audio-gguf",
+            WeMMServerSlot::Video => "--audio-proj",
+        }
+    }
 }
 
 /// 托管 Server 实例句柄
 struct ManagedServerInstance {
     #[allow(dead_code)]
     slot: WeMMServerSlot,
+    #[allow(dead_code)]
+    backend: WeMMComputeBackend,
     port: u16,
     pid: u32,
+    instance_id: String,
     handle: Box<dyn ManagedProcessHandle>,
+}
+
+/// WeMM 运行期 SSE 摘要可变状态（纯运行态，不含下载安装态）
+#[derive(Debug, Clone)]
+struct WeMMSseRuntimeState {
+    active_slot: Option<WeMMServerSlot>,
+    active_backend: Option<WeMMComputeBackend>,
+    swapping_to: Option<String>,
+    error_code: Option<RuntimeSlotErrorCode>,
+    error_seq: Option<u64>,
+    progress: Option<f64>,
+    eta_ms: Option<u64>,
+    updated_at_ms: u64,
+}
+
+impl Default for WeMMSseRuntimeState {
+    fn default() -> Self {
+        Self {
+            active_slot: None,
+            active_backend: None,
+            swapping_to: None,
+            error_code: None,
+            error_seq: None,
+            progress: None,
+            eta_ms: None,
+            updated_at_ms: now_unix_ms(),
+        }
+    }
 }
 
 /// WeMM 统一错误语义（严格区分 4xx / 499 / 确定性 500，绝不将确定性失败映射为 503）
@@ -427,13 +570,39 @@ impl FocusJob for WeMMFocusJob {
     }
 }
 
+/// 进程内 WeMM 模型维护态 RAII 守卫（析构时自动解除维护态）
+#[derive(Debug)]
+pub struct WeMMMaintenanceGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for WeMMMaintenanceGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
 /// WeMM 运行时管理器（持有双常驻 Server、FocusJobController、鉴权令牌与在途请求表）
 pub struct WeMMRunner {
     arbiter: Arc<VramArbiter>,
     controller: Arc<FocusJobController>,
     focus_job: Arc<WeMMFocusJob>,
-    /// 32B 随机令牌（Debug 输出强制脱敏，绝不写入日志或 argv）
+    /// Engine 本次进程启动 UUID v4（防 SSE 断连/重启串帧）
+    engine_boot_id: String,
+    /// 32B 随机令牌（Debug 输出强制脱敏，绝不写入日志、argv 或子进程环境变量）
     auth_token: String,
+    /// Desktop `userData` 目录（用于 `userData/run/wemm-{embed,video}-config.json` 落盘与清理）
+    user_data_dir: Arc<RwLock<PathBuf>>,
+    /// 桌面端内置 ffmpeg 所在目录（拉起子进程时前置至 `PATH` 首位）
+    ffmpeg_dir: Arc<RwLock<Option<PathBuf>>>,
+    /// WeMM 摘要单调递增 revision
+    wemm_revision: AtomicU64,
+    /// 同一 `engine_boot_id` 内全局单调递增错误序号（跨槽位共享）
+    error_seq: AtomicU64,
+    /// 运行期 SSE 摘要可变状态
+    sse_state: Arc<RwLock<WeMMSseRuntimeState>>,
+    /// 顶层 `EngineCoordinator::notify_status_changed()` 通知回调
+    status_notifier: RwLock<Option<Arc<dyn StatusChangeNotifier>>>,
     /// 允许访问的媒体根目录白名单（为空时仅做严格绝对路径 + 防穿越校验）
     allowed_media_roots: Arc<RwLock<Vec<PathBuf>>>,
     /// 活跃在途请求表（request_id -> ActiveRequestEntry）
@@ -442,10 +611,15 @@ pub struct WeMMRunner {
     completed_requests: Arc<Mutex<HashSet<String>>>,
     /// Single-Flight `Cancelling` 态标记
     cancelling_flag: Arc<AtomicBool>,
+    /// 进程内维护态标记（删除/迁移 `_wemm` 窗口内阻断新的推理登记与常驻服务拉起，防 TOCTOU）
+    maintenance_in_progress: Arc<AtomicBool>,
     /// 常驻 `wemm-embed-server` 实例
     embed_server: Arc<Mutex<Option<ManagedServerInstance>>>,
     /// 常驻 `wemm-video-server` 实例
     video_server: Arc<Mutex<Option<ManagedServerInstance>>>,
+    /// 槽位级启停串行锁，防止并发 spawn / stop 竞争导致子进程泄漏或发现文件错乱
+    embed_lifecycle_lock: Arc<Mutex<()>>,
+    video_lifecycle_lock: Arc<Mutex<()>>,
     /// 参数化显存档位配置
     profile: WeMMVramProfile,
     /// 心跳间隔（生产 3000ms，测试可缩短）
@@ -489,16 +663,140 @@ impl WeMMRunner {
             arbiter,
             controller,
             focus_job,
+            engine_boot_id: uuid::Uuid::new_v4().to_string(),
             auth_token,
+            user_data_dir: Arc::new(RwLock::new(PathBuf::new())),
+            ffmpeg_dir: Arc::new(RwLock::new(None)),
+            wemm_revision: AtomicU64::new(0),
+            error_seq: AtomicU64::new(0),
+            sse_state: Arc::new(RwLock::new(WeMMSseRuntimeState::default())),
+            status_notifier: RwLock::new(None),
             allowed_media_roots: Arc::new(RwLock::new(Vec::new())),
             active_requests,
             completed_requests: Arc::new(Mutex::new(HashSet::new())),
             cancelling_flag,
+            maintenance_in_progress: Arc::new(AtomicBool::new(false)),
             embed_server: Arc::new(Mutex::new(None)),
             video_server: Arc::new(Mutex::new(None)),
+            embed_lifecycle_lock: Arc::new(Mutex::new(())),
+            video_lifecycle_lock: Arc::new(Mutex::new(())),
             heartbeat_interval_ms: profile.stream_heartbeat_interval_ms,
             profile,
         })
+    }
+
+    pub fn engine_boot_id(&self) -> &str {
+        &self.engine_boot_id
+    }
+
+    /// 配置 `userData` 目录（供发现文件写入/清理）
+    pub fn set_user_data_dir(&self, dir: PathBuf) {
+        if let Ok(mut guard) = self.user_data_dir.write() {
+            *guard = dir;
+        }
+    }
+
+    pub fn user_data_dir(&self) -> PathBuf {
+        self.user_data_dir
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    /// 配置桌面端内置 ffmpeg 目录（前置至子进程 `PATH` 首位）
+    pub fn set_ffmpeg_dir(&self, dir: Option<PathBuf>) {
+        if let Ok(mut guard) = self.ffmpeg_dir.write() {
+            *guard = dir;
+        }
+    }
+
+    /// 绑定顶层 `EngineCoordinator` 状态通知器，确保每次 `wemm` 状态跃迁均递增顶层 `EngineStatus.revision`
+    pub fn set_status_notifier(&self, notifier: Arc<dyn StatusChangeNotifier>) {
+        if let Ok(mut guard) = self.status_notifier.write() {
+            *guard = Some(notifier);
+        }
+    }
+
+    /// 内部通知：递增 `wemm_revision` 并触发顶层 `coordinator.notify_status_changed().await`
+    pub async fn notify_state_changed(&self) {
+        self.wemm_revision.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut st) = self.sse_state.write() {
+            st.updated_at_ms = now_unix_ms();
+        }
+        let notifier = self.status_notifier.read().ok().and_then(|g| g.clone());
+        if let Some(n) = notifier {
+            n.notify_status_changed().await;
+        }
+    }
+
+    /// 记录 WeMM 运行态错误（递增同一 `engineBootId` 内全局单调 `errorSeq` 并触发顶层 SSE 广播）
+    pub async fn record_runtime_error(&self, code: RuntimeSlotErrorCode) -> u64 {
+        let seq = self.error_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut st) = self.sse_state.write() {
+            st.error_code = Some(code);
+            st.error_seq = Some(seq);
+            st.progress = None;
+            st.eta_ms = None;
+            st.swapping_to = None;
+            st.updated_at_ms = now_unix_ms();
+        }
+        self.notify_state_changed().await;
+        seq
+    }
+
+    /// 更新 `swappingTo` 与预估切换耗时并触发顶层 SSE 广播
+    pub async fn set_swapping_to(&self, target: Option<&str>, eta_ms: Option<u64>) {
+        if let Ok(mut st) = self.sse_state.write() {
+            st.swapping_to = target.map(|s| s.to_string());
+            st.eta_ms = eta_ms;
+            st.updated_at_ms = now_unix_ms();
+        }
+        self.notify_state_changed().await;
+    }
+
+    /// 清除当前运行态错误并触发顶层 SSE 广播
+    pub async fn clear_runtime_error(&self) {
+        if let Ok(mut st) = self.sse_state.write() {
+            st.error_code = None;
+            st.updated_at_ms = now_unix_ms();
+        }
+        self.notify_state_changed().await;
+    }
+
+    /// 获取只读 SSE `wemm` 运行态摘要（供 `EngineStatus.wemm` 序列化输出）
+    pub async fn get_sse_summary(&self) -> EngineSseWeMMSummary {
+        let arbiter_phase = self.arbiter.arbiter_phase_str().await.to_string();
+        let focus_state = self.arbiter.focus_state_str().await.to_string();
+        let snap = self.arbiter.sample_budget();
+        let vram_mb = if snap.current_usage_bytes > 0 {
+            Some(snap.current_usage_bytes / (1024 * 1024))
+        } else {
+            None
+        };
+        let st = self
+            .sse_state
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let active_slot = st
+            .active_slot
+            .map(|s| s.sse_slot_name().to_string())
+            .unwrap_or_else(|| "idle".to_string());
+
+        EngineSseWeMMSummary {
+            engine_boot_id: self.engine_boot_id.clone(),
+            active_slot,
+            arbiter_phase,
+            focus_state,
+            swapping_to: st.swapping_to,
+            error_code: st.error_code,
+            error_seq: st.error_seq,
+            vram_mb,
+            progress: st.progress,
+            eta_ms: st.eta_ms,
+            revision: self.wemm_revision.load(Ordering::SeqCst),
+            updated_at_ms: st.updated_at_ms,
+        }
     }
 
     #[cfg(test)]
@@ -593,14 +891,49 @@ impl WeMMRunner {
         Ok(path)
     }
 
-    /// 构造 `GET /api/wemm/profile` 权威响应
+    /// 构造 `GET /api/wemm/profile` 权威响应（无外部上下文默认版，供单测快捷调用）
     pub async fn get_profile_snapshot(&self) -> WeMMProfileResponse {
+        self.get_profile_snapshot_with_context(
+            Path::new(""),
+            &[],
+            &NvidiaGpuProbeInfo::default(),
+        )
+        .await
+    }
+
+    /// 构造 `GET /api/wemm/profile` 全量权威响应（保留原 7 字段 + 增量 11 个 `camelCase` 字段，
+    /// 实时 O(1) stat 核验 `WeMMModelManifestV1`，零缓存、严禁 SHA-256）
+    pub async fn get_profile_snapshot_with_context(
+        &self,
+        models_dir: &Path,
+        install_bin_dirs: &[PathBuf],
+        nvidia_probe: &NvidiaGpuProbeInfo,
+    ) -> WeMMProfileResponse {
         let snapshot = self.arbiter.sample_budget();
-        let quarantined = matches!(
-            self.arbiter.focus_state().await,
-            FocusLeaseState::Quarantined { .. }
-        );
+        let focus_state_enum = self.arbiter.focus_state().await;
+        let quarantined = matches!(focus_state_enum, FocusLeaseState::Quarantined { .. });
         let can_start = self.arbiter.can_start_focus_job().await;
+        let arbiter_phase = self.arbiter.arbiter_phase_str().await.to_string();
+        let focus_state = focus_state_enum.as_str().to_string();
+
+        let user_data_dir = self.user_data_dir();
+        let embed_runtime_ready =
+            probe_wemm_runtime_ready(install_bin_dirs, &user_data_dir, WeMMServerSlot::Embed);
+        let video_runtime_ready =
+            probe_wemm_runtime_ready(install_bin_dirs, &user_data_dir, WeMMServerSlot::Video);
+        let embed_model_ready = probe_wemm_model_ready(models_dir, WEMM_EMBED_SLOT);
+        let video_model_ready = probe_wemm_model_ready(models_dir, WEMM_VIDEO_SLOT);
+
+        let st = self
+            .sse_state
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let active_slot = st
+            .active_slot
+            .map(|s| s.sse_slot_name().to_string())
+            .unwrap_or_else(|| "idle".to_string());
+
         WeMMProfileResponse {
             probe_supported: snapshot.probe_supported,
             source: snapshot.source,
@@ -609,6 +942,17 @@ impl WeMMRunner {
             profile: self.profile.clone(),
             quarantined,
             can_start,
+            models_dir: models_dir.to_string_lossy().to_string(),
+            nvidia_driver_version: nvidia_probe.driver_version.clone(),
+            cuda_compute_capability: nvidia_probe.compute_cap.clone(),
+            embed_runtime_ready,
+            embed_model_ready,
+            video_runtime_ready,
+            video_model_ready,
+            active_backend: st.active_backend,
+            active_slot,
+            arbiter_phase,
+            focus_state,
         }
     }
 
@@ -622,13 +966,35 @@ impl WeMMRunner {
         self.cancelling_flag.store(active, Ordering::SeqCst);
     }
 
-    /// 检查并登记新的活跃请求（拒绝重复活跃 request_id 与 Cancelling 态下的 P2/GpuQuery）
+    /// 当前是否处于 WeMM 模型维护态（目录删除或迁移窗口）
+    pub fn is_maintenance_in_progress(&self) -> bool {
+        self.maintenance_in_progress.load(Ordering::SeqCst)
+    }
+
+    /// 尝试进入进程内 WeMM 模型维护态，返回 RAII 守卫（析构自动释放）；若已在维护中则返回 `None`
+    pub fn try_begin_maintenance(&self) -> Option<WeMMMaintenanceGuard> {
+        self.maintenance_in_progress
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| WeMMMaintenanceGuard {
+                flag: self.maintenance_in_progress.clone(),
+            })
+    }
+
+    /// 检查并登记新的活跃请求（拒绝重复活跃 request_id、维护态与 Cancelling 态下的 P2/GpuQuery）
     pub async fn register_active_request(
         &self,
         request_id: String,
         workspace_id: String,
         slot: WeMMServerSlot,
     ) -> Result<ActiveRequestEntry, WeMMErrorKind> {
+        if self.is_maintenance_in_progress() {
+            return Err(WeMMErrorKind::EngineBusy {
+                reason: "maintenance".to_string(),
+                holding_workspace_id: None,
+                message: "WeMM 模型目录正在维护（删除或迁移），暂拒绝新的推理请求".to_string(),
+            });
+        }
         if self.is_cancelling() {
             return Err(WeMMErrorKind::EngineBusy {
                 reason: "cancelling".to_string(),
@@ -701,100 +1067,265 @@ impl WeMMRunner {
         }
     }
 
-    /// 通过 `PlatformProbe::spawn_managed` 拉起常驻 `wemm-embed-server` 或 `wemm-video-server`。
-    /// 令牌仅经环境变量 `FIREFLY_ENGINE_TOKEN` 传递，严禁写入命令行 `args` 或日志。
+    /// 通过 `PlatformProbe::spawn_managed` 拉起常驻 `wemm-embed-server` 或 `wemm-video-server`：
+    /// - 启动前清理死 PID 孤儿 `wemm-*-config.json`；
+    /// - 严格在槽位专属 20 端口区间（`38420..=38439` / `38440..=38459`）探活滑动；
+    /// - 显式环境变量白名单（`clear_env: true`，彻底剥离 `FIREFLY_ENGINE_TOKEN`，内置 ffmpeg 置 `PATH` 首位）；
+    /// - 精确传入槽位音频 CLI 参数（`--audio-gguf` vs `--audio-proj`）、`--mmproj`、`--instance-id`、`--parent-pid`；
+    /// - 轮询 `/health`（`503 loading` 30s 停滞 / 300s 绝对上限），仅 `200` 全字段匹配后原子写盘发现文件；
+    /// - 超时或提前退出先终止回收子进程句柄；仅端口绑定冲突在 20 端口段内重试，超时至多重试 1 次，非绑定失败立即快败。
+    #[allow(clippy::too_many_arguments)]
     pub async fn spawn_resident_server(
         &self,
         slot: WeMMServerSlot,
+        backend: WeMMComputeBackend,
         binary_path: &Path,
         model_path: &Path,
-        mmproj_path: Option<&Path>,
-        port: u16,
-    ) -> Result<u32, WeMMErrorKind> {
+        mmproj_path: &Path,
+        audio_path: &Path,
+        health_cfg: HealthPollConfig,
+    ) -> Result<(u32, u16), WeMMErrorKind> {
+        let _lifecycle_guard = match slot {
+            WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
+            WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
+        };
+
+        if self.is_maintenance_in_progress() {
+            return Err(WeMMErrorKind::EngineBusy {
+                reason: "maintenance".to_string(),
+                holding_workspace_id: None,
+                message: "WeMM 模型目录正在维护（删除或迁移），暂禁止拉起常驻服务".to_string(),
+            });
+        }
+
         let Some(probe) = self.arbiter.probe() else {
+            self.record_runtime_error(RuntimeSlotErrorCode::WemmStartFailed)
+                .await;
             return Err(WeMMErrorKind::DeterministicFailure {
                 code: "ERR_HARDWARE_UNSUPPORTED".to_string(),
                 message: "PlatformProbe 未注册，拒绝拉起 WeMM GPU 常驻服务".to_string(),
             });
         };
 
-        let mut args = vec![
-            "--host".to_string(),
-            "127.0.0.1".to_string(),
-            "--port".to_string(),
-            port.to_string(),
-            "--model".to_string(),
-            model_path.to_string_lossy().to_string(),
-        ];
-        if let Some(mmp) = mmproj_path {
-            args.push("--mmproj".to_string());
-            args.push(mmp.to_string_lossy().to_string());
+        let user_data_dir = self.user_data_dir();
+        if !user_data_dir.as_os_str().is_empty() {
+            let _ = cleanup_orphan_wemm_discovery_files(&user_data_dir);
         }
 
-        match slot {
-            WeMMServerSlot::Embed => {
-                args.push("--embeddings".to_string());
-                args.push("--ubatch-size".to_string());
-                args.push("512".to_string());
+        let preferred_env_port = std::env::var(slot.port_env_var())
+            .ok()
+            .and_then(|s| s.trim().parse::<u16>().ok());
+        let candidate_ports = plan_candidate_ports(slot, preferred_env_port);
+
+        let host_env: HashMap<String, String> = std::env::vars().collect();
+        let ffmpeg_dir = self.ffmpeg_dir.read().ok().and_then(|g| g.clone());
+        let child_envs = build_wemm_child_env_whitelist(ffmpeg_dir.as_deref(), &host_env);
+        let parent_pid = std::process::id();
+
+        let mut timeout_retries: u8 = 0;
+        let mut last_err_msg = String::from("端口区间内无可用空闲端口");
+
+        for port in candidate_ports {
+            if !is_port_available_on_loopback(port) {
+                continue;
             }
-            WeMMServerSlot::Video => {
-                // Stage 3 固定关闭 Thinking 模式（Instruct 直出 JSON）
-                args.push("--reasoning-budget".to_string());
-                args.push("0".to_string());
-                args.push("--ubatch-size".to_string());
-                args.push("512".to_string());
+
+            let instance_id = uuid::Uuid::new_v4().to_string();
+            let args = build_wemm_server_args(
+                slot,
+                port,
+                model_path,
+                mmproj_path,
+                audio_path,
+                &instance_id,
+                parent_pid,
+            );
+
+            let spec = ManagedProcessSpec {
+                program: binary_path.to_path_buf(),
+                args,
+                envs: child_envs.clone(),
+                current_dir: binary_path.parent().map(|p| p.to_path_buf()),
+                clear_env: true,
+            };
+
+            let handle = match probe.spawn_managed(&spec) {
+                Ok(h) => h,
+                Err(e) => {
+                    self.record_runtime_error(RuntimeSlotErrorCode::WemmStartFailed)
+                        .await;
+                    return Err(classify_deterministic_failure(&format!(
+                        "ProcessStatus::Failed: {}",
+                        e
+                    )));
+                }
+            };
+
+            let pid = handle.pid().unwrap_or(0);
+            let health_res = poll_wemm_health(
+                port,
+                slot,
+                backend,
+                &instance_id,
+                handle.as_ref(),
+                health_cfg,
+                |progress| {
+                    let mut changed = false;
+                    if let Ok(mut st) = self.sse_state.write() {
+                        if st.progress != Some(progress) {
+                            st.progress = Some(progress);
+                            st.updated_at_ms = now_unix_ms();
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.wemm_revision.fetch_add(1, Ordering::SeqCst);
+                        if let Some(notifier) =
+                            self.status_notifier.read().ok().and_then(|g| g.clone())
+                        {
+                            tokio::spawn(async move {
+                                notifier.notify_status_changed().await;
+                            });
+                        }
+                    }
+                },
+            )
+            .await;
+
+            match health_res {
+                Ok(()) => {
+                    // 仅在 /health 200 且全字段鉴证通过后原子写入发现文件
+                    let rev = self.wemm_revision.load(Ordering::SeqCst) + 1;
+                    if !user_data_dir.as_os_str().is_empty() {
+                        let discovery = WeMMDiscoveryConfig::new(
+                            slot,
+                            backend,
+                            port,
+                            pid,
+                            instance_id.clone(),
+                            rev,
+                            user_data_dir.to_string_lossy().to_string(),
+                        );
+                        if let Err(e) =
+                            write_wemm_discovery_file_atomic(&user_data_dir, slot, &discovery)
+                        {
+                            warn!(
+                                "[WeMMRunner] 原子写入 {} 发现文件失败: {}",
+                                slot.discovery_file_name(),
+                                e
+                            );
+                        }
+                    }
+
+                    let inst = ManagedServerInstance {
+                        slot,
+                        backend,
+                        port,
+                        pid,
+                        instance_id,
+                        handle,
+                    };
+
+                    let prev_inst = match slot {
+                        WeMMServerSlot::Embed => self.embed_server.lock().await.replace(inst),
+                        WeMMServerSlot::Video => self.video_server.lock().await.replace(inst),
+                    };
+                    if let Some(old) = prev_inst {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let _ = old.handle.terminate_and_reap(Duration::from_secs(3));
+                        })
+                        .await;
+                    }
+
+                    if let Ok(mut st) = self.sse_state.write() {
+                        st.active_slot = Some(slot);
+                        st.active_backend = Some(backend);
+                        st.swapping_to = None;
+                        st.error_code = None;
+                        st.progress = None;
+                        st.eta_ms = None;
+                        st.updated_at_ms = now_unix_ms();
+                    }
+                    self.notify_state_changed().await;
+
+                    info!(
+                        "[WeMMRunner] 常驻服务 {} 已通过 /health 全字段鉴证并就绪 (port={}, pid={}, backend={})",
+                        slot.server_name(),
+                        port,
+                        pid,
+                        backend.as_str()
+                    );
+                    return Ok((pid, port));
+                }
+                Err(failure) => {
+                    // 超时或提前退出必须先终止并回收子进程句柄，绝不残留僵尸进程
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = handle.terminate_and_reap(Duration::from_secs(3));
+                    })
+                    .await;
+
+                    match failure {
+                        HealthWaitFailure::PortBindConflict(msg) => {
+                            warn!(
+                                "[WeMMRunner] 端口 {} 绑定冲突，在区间内尝试下一空闲端口: {}",
+                                port, msg
+                            );
+                            last_err_msg = msg;
+                            continue;
+                        }
+                        HealthWaitFailure::Timeout(msg) => {
+                            last_err_msg = msg.clone();
+                            if timeout_retries < 1 {
+                                timeout_retries += 1;
+                                warn!(
+                                    "[WeMMRunner] 端口 {} /health 超时，执行唯一一次重试: {}",
+                                    port, msg
+                                );
+                                continue;
+                            }
+                            self.record_runtime_error(RuntimeSlotErrorCode::WemmStartFailed)
+                                .await;
+                            return Err(WeMMErrorKind::DeterministicFailure {
+                                code: "WEMM_START_FAILED".to_string(),
+                                message: format!("WeMM 常驻服务启动超时（已重试 1 次）: {}", msg),
+                            });
+                        }
+                        HealthWaitFailure::FatalNonBind { code, message } => {
+                            // 非端口绑定失败立即快败，严禁空转 20 端口
+                            let err_code = if message.to_ascii_lowercase().contains("oom")
+                                || message.to_ascii_lowercase().contains("vram")
+                            {
+                                RuntimeSlotErrorCode::WemmVramExhausted
+                            } else {
+                                RuntimeSlotErrorCode::WemmStartFailed
+                            };
+                            self.record_runtime_error(err_code).await;
+                            return Err(WeMMErrorKind::DeterministicFailure { code, message });
+                        }
+                    }
+                }
             }
         }
 
-        // 令牌仅通过环境变量传递，严禁出现在 args 中
-        let envs = vec![
-            (ENGINE_TOKEN_ENV_VAR.to_string(), self.auth_token.clone()),
-            ("WER_DONT_SHOW_UI".to_string(), "1".to_string()),
-        ];
-
-        let spec = ManagedProcessSpec {
-            program: binary_path.to_path_buf(),
-            args,
-            envs,
-            current_dir: binary_path.parent().map(|p| p.to_path_buf()),
-        };
-
-        let handle = probe.spawn_managed(&spec).map_err(|e| {
-            classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e))
-        })?;
-
-        let pid = handle.pid().unwrap_or(0);
-        let inst = ManagedServerInstance {
-            slot,
-            port,
-            pid,
-            handle,
-        };
-
-        match slot {
-            WeMMServerSlot::Embed => {
-                *self.embed_server.lock().await = Some(inst);
-            }
-            WeMMServerSlot::Video => {
-                *self.video_server.lock().await = Some(inst);
-            }
-        }
-
-        info!(
-            "[WeMMRunner] 常驻服务 {} 已通过 PlatformProbe::spawn_managed 启动 (port={}, pid={})",
-            slot.server_name(),
-            port,
-            pid
-        );
-        Ok(pid)
+        self.record_runtime_error(RuntimeSlotErrorCode::WemmStartFailed)
+            .await;
+        Err(WeMMErrorKind::DeterministicFailure {
+            code: "WEMM_START_FAILED".to_string(),
+            message: format!("WeMM 端口区间内均未能成功拉起: {}", last_err_msg),
+        })
     }
 
-    /// 卸载/换出前停服并确认受管进程树退出（释放 Windows 文件锁），返回待实证回收的 PID 列表
+    /// 卸载/换出前停服并确认受管进程树退出（释放 Windows 文件锁 + 按 pid/instanceId 自删发现文件），返回待实证回收的 PID 列表
     pub async fn stop_resident_server(
         &self,
         slot: WeMMServerSlot,
         timeout: Duration,
     ) -> Vec<u32> {
+        let _lifecycle_guard = match slot {
+            WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
+            WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
+        };
+
         let _ = self
             .arbiter
             .begin_revoke(&format!("stop_{}", slot.slot_id()))
@@ -807,13 +1338,35 @@ impl WeMMRunner {
 
         let mut pids = Vec::new();
         if let Some(inst) = inst_opt {
-            if inst.pid > 0 {
-                pids.push(inst.pid);
+            let pid = inst.pid;
+            let instance_id = inst.instance_id.clone();
+            if pid > 0 {
+                pids.push(pid);
             }
             let _ = tokio::task::spawn_blocking(move || {
                 let _ = inst.handle.terminate_and_reap(timeout);
             })
             .await;
+
+            let user_data_dir = self.user_data_dir();
+            if !user_data_dir.as_os_str().is_empty() {
+                let _ = remove_wemm_discovery_file_if_owned(
+                    &user_data_dir,
+                    slot,
+                    pid,
+                    &instance_id,
+                );
+            }
+
+            if let Ok(mut st) = self.sse_state.write() {
+                if st.active_slot == Some(slot) {
+                    st.active_slot = None;
+                    st.active_backend = None;
+                    st.progress = None;
+                }
+                st.updated_at_ms = now_unix_ms();
+            }
+            self.notify_state_changed().await;
         }
         pids
     }

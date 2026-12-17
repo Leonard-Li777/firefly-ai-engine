@@ -163,6 +163,15 @@ mod win_impl {
             }
             Ok(self.is_tree_exited())
         }
+
+        fn try_exit_code(&self) -> Option<i32> {
+            let mut guard = self.child.lock().ok()?;
+            let ch = guard.as_mut()?;
+            match ch.try_wait() {
+                Ok(Some(status)) => status.code(),
+                _ => None,
+            }
+        }
     }
 
     impl Drop for WindowsManagedProcessHandle {
@@ -682,6 +691,10 @@ mod win_impl {
 
             let mut cmd = Command::new(&spec.program);
             cmd.args(&spec.args);
+            if spec.clear_env {
+                // 显式环境变量白名单模式：清空继承环境，彻底剥离 FIREFLY_ENGINE_TOKEN 等宿主凭据
+                cmd.env_clear();
+            }
             for (k, v) in &spec.envs {
                 cmd.env(k, v);
             }

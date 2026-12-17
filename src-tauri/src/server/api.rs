@@ -198,12 +198,17 @@ pub struct AddCustomModelReq {
     pub url: String,
 }
 
-/// 删除本地模型请求（删除该模型所在的目录）
+/// 删除本地模型请求（删除该模型所在的目录，或经封闭白名单删除内部 WeMM 模型子目录）
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteModelReq {
-    pub model_id: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
     pub local_path: Option<String>,
+    /// 封闭白名单枚举：仅允许 `"_wemm/av_embed"` 或 `"_wemm/av_video"`，与 `model_id` 严格互斥
+    #[serde(default)]
+    pub target_subdir: Option<String>,
 }
 
 // ─────────────────────── 辅助函数 ───────────────────────
@@ -762,7 +767,14 @@ fn collect_ggufs_recursive(
 
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
+        if entry.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
+            continue;
+        }
         if path.is_dir() {
+            // 跳过内部保留目录（所有以 `_` 开头的目录，如 `_wemm`），严禁泄漏到通用语言模型列表
+            if entry.file_name().to_string_lossy().starts_with('_') {
+                continue;
+            }
             collect_ggufs_recursive(root, &path, depth + 1, result);
         } else if path.is_file() {
             if let Some(ext) = path.extension() {
@@ -4447,8 +4459,20 @@ async fn get_model_meta(
     }
 }
 
+/// 规范化路径用于等价与父子包含比较（防 Windows 大小写/斜杠/`\\?\` 变体误判导致同目录误删）
+fn normalize_path_for_compare(path: &std::path::Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if cfg!(windows) {
+        PathBuf::from(stripped.replace('/', "\\").to_ascii_lowercase())
+    } else {
+        PathBuf::from(stripped)
+    }
+}
+
 /// POST /api/engine/models-dir
-/// 更新模型存放目录（含迁移逻辑：停引擎 → 移动文件 → 重启）
+/// 更新模型存放目录（含迁移逻辑：路径规范化校验 → 跨进程文件锁 → 并发门禁 → 停引擎/WeMM → Copy-Verify → 持久化配置 → 清理旧目录）
 async fn update_models_dir(
     State(state): State<AppState>,
     Json(payload): Json<UpdateModelsDirReq>,
@@ -4467,28 +4491,203 @@ async fn update_models_dir(
         );
     }
 
-    // 如果路径不同，执行迁移
-    if old_path != new_path && old_path.exists() {
+    let old_norm = normalize_path_for_compare(&old_path);
+    let new_norm = normalize_path_for_compare(&new_path);
+    let is_different_dir = old_norm != new_norm;
+
+    if is_different_dir
+        && old_path.exists()
+        && (new_norm.starts_with(&old_norm) || old_norm.starts_with(&new_norm))
+    {
+        warn!(
+            "拒绝父子嵌套模型目录迁移: old={:?} new={:?}",
+            old_path, new_path
+        );
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "success": false,
+                "code": "INVALID_MODELS_DIR_MIGRATION",
+                "error": "新模型目录不得与旧模型目录存在父子包含关系"
+            })),
+        );
+    }
+
+    let mut wemm_lock_guard = None;
+    let mut wemm_maint_guard = None;
+    let mut migrated_wemm_modules: Vec<String> = Vec::new();
+
+    // 如果路径不同，先获取跨进程锁，再校验 FocusJob 并发门禁并执行 Copy-Verify 迁移
+    if is_different_dir && old_path.exists() {
+        // 0a. 固定锚点跨进程互斥锁 `{userData}/run/wemm-models.lock`
+        let user_data_dir = PathBuf::from(&state.coordinator.user_data_dir);
+        match crate::engine::wemm_migration::acquire_wemm_models_lock(&user_data_dir, "migrate") {
+            Ok(guard) => {
+                wemm_lock_guard = Some(guard);
+            }
+            Err(crate::engine::wemm_migration::WeMMModelsLockError::ActiveLock(reason)) => {
+                warn!("检测到活跃 wemm-models.lock，拒绝目录迁移: {}", reason);
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_MODELS_LOCKED",
+                        "error": format!("模型目录正被其他任务占用: {}", reason)
+                    })),
+                );
+            }
+            Err(crate::engine::wemm_migration::WeMMModelsLockError::AccessDenied(reason)) => {
+                warn!(
+                    "无法判定 wemm-models.lock 持有进程存活状态 (ACCESS_DENIED)，保守拒绝目录迁移: {}",
+                    reason
+                );
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_MODELS_LOCKED",
+                        "error": format!("模型目录锁持有者状态不可判定，已保守拒绝迁移: {}", reason)
+                    })),
+                );
+            }
+            Err(e) => {
+                error!("获取 wemm-models.lock 失败: {}", e);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "success": false,
+                        "error": format!("获取模型迁移锁失败: {}", e)
+                    })),
+                );
+            }
+        }
+
+        // 0a-2. 进入进程内维护态门控，阻断迁移窗口期并发拉起常驻服务或新推理请求（防 TOCTOU）
+        match state.coordinator.wemm_runner.try_begin_maintenance() {
+            Some(guard) => {
+                wemm_maint_guard = Some(guard);
+            }
+            None => {
+                warn!("检测到并发 WeMM 模型维护任务，拒绝目录迁移");
+                drop(wemm_lock_guard);
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_MODELS_LOCKED",
+                        "error": "WeMM 模型目录正在执行其他维护任务，请稍后重试"
+                    })),
+                );
+            }
+        }
+
+        // 0b. 持锁内校验 FocusJob 并发门禁：Held / Revoking / ReclaimPending / Quarantined 均禁止迁移，返回 409
+        let focus_state = state.coordinator.arbiter.focus_state().await;
+        if matches!(
+            focus_state,
+            crate::hardware::FocusLeaseState::Held { .. }
+                | crate::hardware::FocusLeaseState::Revoking { .. }
+                | crate::hardware::FocusLeaseState::ReclaimPending { .. }
+                | crate::hardware::FocusLeaseState::Quarantined { .. }
+        ) {
+            warn!(
+                "当前 VramArbiter 处于 {:?} 状态，拒绝模型目录迁移",
+                focus_state
+            );
+            drop(wemm_lock_guard);
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "success": false,
+                    "code": "WEMM_MIGRATION_CONFLICT",
+                    "error": "FocusJob 处于活跃/回收/隔离态，请等待完成后重试迁移"
+                })),
+            );
+        }
+
         debug!("开始模型目录迁移: {:?} -> {:?}", old_path, new_path);
 
-        // 1. 停止当前引擎（释放文件锁）
+        // 1. 停止当前主引擎与 WeMM 常驻服务（释放 Windows 文件锁）
         if let Err(e) = state.coordinator.guard.stop().await {
             warn!("停止引擎失败（继续迁移）: {}", e);
         }
+        let _ = state
+            .coordinator
+            .wemm_runner
+            .stop_resident_server(
+                crate::engine::WeMMServerSlot::Embed,
+                std::time::Duration::from_secs(5),
+            )
+            .await;
+        let _ = state
+            .coordinator
+            .wemm_runner
+            .stop_resident_server(
+                crate::engine::WeMMServerSlot::Video,
+                std::time::Duration::from_secs(5),
+            )
+            .await;
 
-        // 2. 迁移文件（先迁移 .gguf，再迁移其他）
+        // 2a. `_wemm/` 原子 Copy-Verify 迁移（跳过 `.staging/`，先写入目标临时目录并校验）
+        match crate::engine::wemm_migration::copy_verify_wemm_modules(&old_path, &new_path) {
+            Ok(modules) => {
+                migrated_wemm_modules = modules;
+            }
+            Err(e) => {
+                error!("WeMM 模型目录 Copy-Verify 迁移失败，中止配置切换: {}", e);
+                drop(wemm_lock_guard);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_MIGRATION_FAILED",
+                        "error": format!("WeMM 模型迁移失败: {}", e)
+                    })),
+                );
+            }
+        }
+
+        // 2b. 迁移通用语言模型文件（collect_all_ggufs 已跳过 `_` 前缀目录，不会平铺 `_wemm`）
         let migrate_result = migrate_model_files(&old_path, &new_path);
         if let Err(e) = migrate_result {
             error!("模型文件迁移失败: {}", e);
-            // 继续更新配置，不强制回滚
+            // 继续更新配置，不强制回滚通用模型
         }
     }
 
-    // 3. 更新配置
+    // 3. 更新并持久化配置（必须在删除旧 `_wemm` 目录前完成切换）
     {
         let mut config = state.coordinator.config.lock().await;
         config.models_dir = new_path.clone();
+        let data_dir = config.data_dir.clone();
+        if !data_dir.as_os_str().is_empty() {
+            let store = crate::config::ConfigStore::new(data_dir);
+            if let Err(e) = store.save(&config) {
+                error!("持久化模型目录配置失败，保留旧目录以防数据丢失: {}", e);
+                drop(wemm_lock_guard);
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "success": false,
+                        "error": format!("持久化模型目录配置失败: {}", e)
+                    })),
+                );
+            }
+        }
     }
+
+    // 3b. 配置成功切换后，清理旧目录 `_wemm/{module}` 与 `.migrating` 标记并释放锁
+    if is_different_dir && !migrated_wemm_modules.is_empty() {
+        crate::engine::wemm_migration::finalize_wemm_migration_cleanup(
+            &old_path,
+            &migrated_wemm_modules,
+        );
+    } else if is_different_dir {
+        let _ = std::fs::remove_file(old_path.join("_wemm").join(".migrating"));
+    }
+    drop(wemm_maint_guard);
+    drop(wemm_lock_guard);
+    state.coordinator.notify_status_changed().await;
 
     // 4. 扫描新目录
     let custom_models = {
@@ -4974,26 +5173,230 @@ fn is_running_model_in_dir(
 }
 
 /// POST /api/models/delete
-/// 删除指定模型所在目录（含 GGUF 文件与附属文件），并清理自定义模型条目与专属参数
+/// 删除指定模型所在目录（含 GGUF 文件与附属文件），或经封闭白名单删除内部 WeMM 模型子目录（需鉴权 + Free 租约门禁）
 async fn delete_model(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(payload): Json<DeleteModelReq>,
 ) -> impl IntoResponse {
-    debug!("删除模型: {} localPath: {:?}", payload.model_id, payload.local_path);
+    let model_id_opt = payload
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let target_subdir_opt = payload
+        .target_subdir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let local_path_non_empty = payload
+        .local_path
+        .as_deref()
+        .map(str::trim)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+
+    // 强制 XOR 互斥校验：modelId 与 targetSubdir 必须且只能传其一，且 targetSubdir 禁止与 localPath 共存
+    match (&model_id_opt, &target_subdir_opt) {
+        (Some(_), Some(_)) | (None, None) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "success": false,
+                    "code": "INVALID_DELETE_REQUEST",
+                    "error": "modelId 与 targetSubdir 必须且只能提供其一"
+                })),
+            );
+        }
+        (None, Some(_)) if local_path_non_empty => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "success": false,
+                    "code": "INVALID_DELETE_REQUEST",
+                    "error": "targetSubdir 与 localPath 互斥，禁止同时提供"
+                })),
+            );
+        }
+        (None, Some(subdir)) => {
+            // 1. 强鉴权：`_wemm/*` 删除必须携带有效 X-Firefly-Engine-Token
+            let token = headers
+                .get(crate::engine::ENGINE_TOKEN_HEADER)
+                .and_then(|v| v.to_str().ok());
+            if let Err(err) = state.coordinator.wemm_runner.verify_token(token) {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({
+                        "success": false,
+                        "code": err.error_code(),
+                        "error": err.message()
+                    })),
+                );
+            }
+
+            // 2. 封闭枚举白名单：仅允许 `_wemm/av_embed` 与 `_wemm/av_video`
+            let slot_opt = match subdir.as_str() {
+                "_wemm/av_embed" => Some(crate::engine::WeMMServerSlot::Embed),
+                "_wemm/av_video" => Some(crate::engine::WeMMServerSlot::Video),
+                _ => None,
+            };
+            let Some(slot) = slot_opt else {
+                warn!("拒绝非法 targetSubdir 删除请求: {}", subdir);
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "success": false,
+                        "code": "INVALID_TARGET_SUBDIR",
+                        "error": format!("不支持的 targetSubdir: {}", subdir)
+                    })),
+                );
+            };
+
+            // 3. 获取固定锚点跨进程互斥锁，防止与 Desktop 下载或目录迁移并发冲突
+            let user_data_dir = PathBuf::from(&state.coordinator.user_data_dir);
+            let _wemm_lock_guard = match crate::engine::wemm_migration::acquire_wemm_models_lock(
+                &user_data_dir,
+                "delete",
+            ) {
+                Ok(guard) => guard,
+                Err(crate::engine::wemm_migration::WeMMModelsLockError::ActiveLock(reason))
+                | Err(crate::engine::wemm_migration::WeMMModelsLockError::AccessDenied(reason)) => {
+                    warn!("检测到活跃 wemm-models.lock，拒绝删除 {}: {}", subdir, reason);
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "success": false,
+                            "code": "WEMM_MODELS_LOCKED",
+                            "error": format!("模型目录正被其他任务占用: {}", reason)
+                        })),
+                    );
+                }
+                Err(e) => {
+                    error!("删除 {} 时获取 wemm-models.lock 失败: {}", subdir, e);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "success": false,
+                            "error": format!("获取模型锁失败: {}", e)
+                        })),
+                    );
+                }
+            };
+
+            // 3b. 进入进程内维护态门控，阻断删除窗口期并发拉起常驻服务或新推理请求（防 TOCTOU）
+            let Some(_wemm_maint_guard) = state.coordinator.wemm_runner.try_begin_maintenance()
+            else {
+                warn!("检测到并发 WeMM 模型维护任务，拒绝删除 {}", subdir);
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_MODELS_LOCKED",
+                        "error": "WeMM 模型目录正在执行其他维护任务，请稍后重试"
+                    })),
+                );
+            };
+
+            // 4. 锁内租约门禁：必须处于 FocusLeaseState::Free 才允许删除 WeMM 模型目录
+            let focus_state = state.coordinator.arbiter.focus_state().await;
+            if focus_state != crate::hardware::FocusLeaseState::Free {
+                warn!(
+                    "拒绝在非 Free 租约态 ({:?}) 下删除 WeMM 模型目录: {}",
+                    focus_state, subdir
+                );
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_LEASE_BUSY",
+                        "error": "WeMM 当前存在活跃租约或回收态，禁止删除模型目录"
+                    })),
+                );
+            }
+
+            // 5. 停止对应槽位常驻服务以释放 Windows 文件锁（无常驻实例时为 no-op）
+            let _ = state
+                .coordinator
+                .wemm_runner
+                .stop_resident_server(slot, std::time::Duration::from_secs(5))
+                .await;
+
+            let models_dir = {
+                let config = state.coordinator.config.lock().await;
+                config.models_dir.clone()
+            };
+
+            // 6. 精确拼装白名单目标目录（不经 collect_all_ggufs），校验非符号链接后直接清理
+            let wemm_root = models_dir.join("_wemm");
+            let target_dir = match subdir.as_str() {
+                "_wemm/av_embed" => wemm_root.join("av_embed"),
+                "_wemm/av_video" => wemm_root.join("av_video"),
+                _ => unreachable!(),
+            };
+
+            if wemm_root
+                .symlink_metadata()
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+                || target_dir
+                    .symlink_metadata()
+                    .map(|m| m.file_type().is_symlink())
+                    .unwrap_or(false)
+            {
+                warn!("拒绝删除符号链接目标目录: {:?}", target_dir);
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "success": false,
+                        "code": "INVALID_TARGET_SUBDIR",
+                        "error": "目标模型目录不得为符号链接"
+                    })),
+                );
+            }
+
+            if !target_dir.exists() {
+                debug!("WeMM 目标子目录已不存在，幂等返回成功: {:?}", target_dir);
+                return (StatusCode::OK, Json(json!({ "success": true })));
+            }
+
+            match std::fs::remove_dir_all(&target_dir) {
+                Ok(_) => {
+                    info!("已删除 WeMM 模型子目录: {:?}", target_dir);
+                    drop(_wemm_maint_guard);
+                    drop(_wemm_lock_guard);
+                    state.coordinator.notify_status_changed().await;
+                    return (StatusCode::OK, Json(json!({ "success": true })));
+                }
+                Err(e) => {
+                    error!("删除 WeMM 模型子目录失败 [{:?}]: {}", target_dir, e);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "success": false, "error": e.to_string() })),
+                    );
+                }
+            }
+        }
+        (Some(_), None) => {}
+    }
+
+    let model_id = model_id_opt.unwrap();
+    debug!("删除模型: {} localPath: {:?}", model_id, payload.local_path);
 
     let models_dir = {
         let mut config = state.coordinator.config.lock().await;
         let models_dir = config.models_dir.clone();
         // 清理自定义模型条目与专属参数（普通模型无对应条目时为无操作）
-        config.custom_models.retain(|m| m.id != payload.model_id);
-        config.model_custom_params.remove(&payload.model_id);
+        config.custom_models.retain(|m| m.id != model_id);
+        config.model_custom_params.remove(&model_id);
 
         // 同步清空激活槽位（语言模型或嵌入模型槽位若指向被删除模型，同步置空）
-        if is_model_matching_active(&payload.model_id, config.active_language_model.as_deref()) {
+        if is_model_matching_active(&model_id, config.active_language_model.as_deref()) {
             debug!("待删除模型处于 active_language_model 激活槽位，清空配置槽位");
             config.active_language_model = None;
         }
-        if is_model_matching_active(&payload.model_id, config.active_embedding_model.as_deref()) {
+        if is_model_matching_active(&model_id, config.active_embedding_model.as_deref()) {
             debug!("待删除模型处于 active_embedding_model 激活槽位，清空配置槽位");
             config.active_embedding_model = None;
         }
@@ -5001,7 +5404,7 @@ async fn delete_model(
         let data_dir = config.data_dir.clone();
         let store = crate::config::ConfigStore::new(data_dir);
         if let Err(e) = store.save(&config) {
-            error!("持久化配置失败 [{}]: {}", payload.model_id, e);
+            error!("持久化配置失败 [{}]: {}", model_id, e);
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "success": false, "error": e.to_string() })),
@@ -5021,7 +5424,7 @@ async fn delete_model(
                 .into_iter()
                 .find(|(_, name)| {
                     let name_lower = name.to_lowercase();
-                    let id_tail = payload.model_id.to_lowercase().split('/').last().unwrap_or("").to_string();
+                    let id_tail = model_id.to_lowercase().split('/').last().unwrap_or("").to_string();
                     let id_clean = id_tail.split(':').next().unwrap_or(&id_tail).replace("-gguf", "");
                     name_lower.contains(&id_clean) || id_clean.contains(&name_lower.replace(".gguf", ""))
                 })
@@ -5029,7 +5432,7 @@ async fn delete_model(
         });
 
     let Some(model_file) = model_file else {
-        warn!("未找到模型 [{}] 对应的文件，已清理配置条目", payload.model_id);
+        warn!("未找到模型 [{}] 对应的文件，已清理配置条目", model_id);
         return (StatusCode::OK, Json(json!({ "success": true })));
     };
 
@@ -5040,6 +5443,24 @@ async fn delete_model(
             Json(json!({ "success": false, "error": "[I18N:MODEL_DIR_NOT_LOCATED]" })),
         );
     };
+
+    // 安全防线：常规删除路径严禁旁路触及 `<models_dir>/_wemm` 内部子目录
+    let wemm_root_norm = normalize_path_for_compare(&models_dir.join("_wemm"));
+    let model_dir_norm = normalize_path_for_compare(&model_dir);
+    if model_dir_norm.starts_with(&wemm_root_norm) {
+        warn!(
+            "拒绝通过常规删除路径旁路删除 WeMM 内部目录: {:?}",
+            model_dir
+        );
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "success": false,
+                "code": "INVALID_DELETE_REQUEST",
+                "error": "WeMM 模型目录必须通过 targetSubdir 白名单通道删除"
+            })),
+        );
+    }
 
     // 安全防线：仅允许删除模型目录内部的路径，且目录必须包含 .gguf 文件
     let canonical_dir = std::fs::canonicalize(&model_dir).map_err(|e| e.to_string()).ok();
@@ -5066,7 +5487,7 @@ async fn delete_model(
         let hit_running = running_model.as_deref().map_or(false, |cur| {
             is_running_model_in_dir(
                 cur,
-                &payload.model_id,
+                &model_id,
                 &model_file,
                 canonical_file.as_deref(),
                 &model_dir,
@@ -5076,7 +5497,7 @@ async fn delete_model(
         let hit_active = active_model.as_deref().map_or(false, |cur| {
             is_running_model_in_dir(
                 cur,
-                &payload.model_id,
+                &model_id,
                 &model_file,
                 canonical_file.as_deref(),
                 &model_dir,
@@ -5091,7 +5512,7 @@ async fn delete_model(
         running_emb.as_deref().map_or(false, |cur| {
             is_running_model_in_dir(
                 cur,
-                &payload.model_id,
+                &model_id,
                 &model_file,
                 canonical_file.as_deref(),
                 &model_dir,
@@ -5146,24 +5567,49 @@ async fn remove_custom_model(
     State(state): State<AppState>,
     Json(payload): Json<DeleteModelReq>,
 ) -> impl IntoResponse {
-    debug!("移除自定义模型条目: {}", payload.model_id);
+    let target_subdir_non_empty = payload
+        .target_subdir
+        .as_deref()
+        .map(str::trim)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    let model_id = match payload
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(id) if !target_subdir_non_empty => id.to_string(),
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "success": false,
+                    "code": "INVALID_REMOVE_CUSTOM_MODEL_REQUEST",
+                    "error": "remove_custom_model 要求非空 modelId 且禁止携带 targetSubdir"
+                })),
+            );
+        }
+    };
+
+    debug!("移除自定义模型条目: {}", model_id);
     let mut config = state.coordinator.config.lock().await;
     let before = config.custom_models.len();
-    config.custom_models.retain(|m| m.id != payload.model_id);
-    config.model_custom_params.remove(&payload.model_id);
+    config.custom_models.retain(|m| m.id != model_id);
+    config.model_custom_params.remove(&model_id);
 
     // 同步清空激活槽位
-    if is_model_matching_active(&payload.model_id, config.active_language_model.as_deref()) {
+    if is_model_matching_active(&model_id, config.active_language_model.as_deref()) {
         debug!("移除的自定义模型处于 active_language_model 激活槽位，清空配置槽位");
         config.active_language_model = None;
     }
-    if is_model_matching_active(&payload.model_id, config.active_embedding_model.as_deref()) {
+    if is_model_matching_active(&model_id, config.active_embedding_model.as_deref()) {
         debug!("移除的自定义模型处于 active_embedding_model 激活槽位，清空配置槽位");
         config.active_embedding_model = None;
     }
 
     if config.custom_models.len() == before {
-        warn!("移除自定义模型条目未命中: {}", payload.model_id);
+        warn!("移除自定义模型条目未命中: {}", model_id);
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "success": false, "error": "[I18N:CUSTOM_MODEL_NOT_FOUND]" })),
@@ -5172,13 +5618,13 @@ async fn remove_custom_model(
     let data_dir = config.data_dir.clone();
     let store = crate::config::ConfigStore::new(data_dir);
     if let Err(e) = store.save(&config) {
-        error!("持久化移除自定义模型条目失败 [{}]: {}", payload.model_id, e);
+        error!("持久化移除自定义模型条目失败 [{}]: {}", model_id, e);
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "success": false, "error": e.to_string() })),
         );
     }
-    debug!("已移除自定义模型条目: {}", payload.model_id);
+    debug!("已移除自定义模型条目: {}", model_id);
     (StatusCode::OK, Json(json!({ "success": true })))
 }
 
@@ -6013,6 +6459,7 @@ mod tests {
             runtime_params: None,
             last_error: None,
             arbiter: None,
+            wemm: crate::engine::EngineSseWeMMSummary::default(),
         };
 
         let val = serde_json::to_value(&status).expect("序列化失败");

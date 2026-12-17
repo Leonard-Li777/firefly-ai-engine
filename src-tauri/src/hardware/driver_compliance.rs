@@ -286,6 +286,127 @@ const DRIVER_PROBE_TTL_FAIL: Duration = Duration::from_secs(10);
 /// 请求；超时后直接走 nvcuda.dll 回退，宁可拿不到精确驱动版本也不能阻塞 HTTP 服务。
 const DRIVER_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// NVIDIA GPU 扩展探测结果（供 `GET /api/wemm/profile` 输出驱动版本与计算能力）
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NvidiaGpuProbeInfo {
+    /// NVIDIA 口径驱动版本（如 `"560.94"`）
+    pub driver_version: Option<String>,
+    /// 主 NVIDIA 适配器计算能力（如 `"8.9"`）
+    pub compute_cap: Option<String>,
+}
+
+/// 解析 `nvidia-smi --query-gpu=driver_version,compute_cap --format=csv,noheader` 输出，
+/// 提取主 NVIDIA 适配器的 `(driver_version, compute_cap)`。
+/// 忽略空行、`[N/A]`、`Not Supported` 等占位值；多卡时取首个有效适配器。
+pub fn parse_nvidia_smi_driver_and_compute_cap(stdout: &str) -> (Option<String>, Option<String>) {
+    fn clean_field(raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower == "n/a"
+            || lower == "[n/a]"
+            || lower == "not supported"
+            || lower == "[not supported]"
+            || lower == "unknown"
+        {
+            return None;
+        }
+        // 仅接受合法数字版本号格式（如 "560.94"、"8.9"、"528"）
+        if !trimmed.chars().all(|c| c.is_ascii_digit() || c == '.')
+            || trimmed.starts_with('.')
+            || trimmed.ends_with('.')
+            || trimmed.contains("..")
+        {
+            return None;
+        }
+        Some(trimmed.to_string())
+    }
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split(',');
+        let driver = parts.next().and_then(clean_field);
+        let cap = parts.next().and_then(clean_field);
+        if driver.is_some() || cap.is_some() {
+            return (driver, cap);
+        }
+    }
+    (None, None)
+}
+
+/// NVIDIA `driver_version` + `compute_cap` 探测结果的进程级缓存
+static NVIDIA_GPU_PROBE_INFO: OnceLock<Mutex<Option<(Instant, NvidiaGpuProbeInfo)>>> =
+    OnceLock::new();
+
+/// 探测主 NVIDIA 适配器的精确驱动版本与 CUDA 计算能力（`compute_cap`）。
+/// 优先使用 `nvidia-smi --query-gpu=driver_version,compute_cap --format=csv,noheader`，
+/// 失败时回退 `detect_nvidia_driver_info()` 提供驱动版本（`compute_cap` 留空）。
+/// 带进程级 60s/10s 缓存与互斥串行化，供 `/api/wemm/profile` 高频调用零阻塞。
+pub async fn detect_nvidia_gpu_probe_info() -> NvidiaGpuProbeInfo {
+    if !cfg!(windows) && !cfg!(target_os = "linux") {
+        return NvidiaGpuProbeInfo::default();
+    }
+
+    let cell = NVIDIA_GPU_PROBE_INFO.get_or_init(|| Mutex::new(None));
+    let mut guard = cell.lock().await;
+
+    if let Some((at, cached)) = guard.as_ref() {
+        let ttl = if cached.driver_version.is_some() || cached.compute_cap.is_some() {
+            DRIVER_PROBE_TTL_OK
+        } else {
+            DRIVER_PROBE_TTL_FAIL
+        };
+        if at.elapsed() < ttl {
+            return cached.clone();
+        }
+    }
+
+    let fresh = detect_nvidia_gpu_probe_info_uncached().await;
+    *guard = Some((Instant::now(), fresh.clone()));
+    fresh
+}
+
+async fn detect_nvidia_gpu_probe_info_uncached() -> NvidiaGpuProbeInfo {
+    let mut smi_cmd = tokio::process::Command::new("nvidia-smi");
+    smi_cmd.args([
+        "--query-gpu=driver_version,compute_cap",
+        "--format=csv,noheader",
+    ]);
+    crate::win_proc::apply_no_window(&mut smi_cmd);
+    smi_cmd.kill_on_drop(true);
+
+    if let Ok(Ok(output)) = tokio::time::timeout(DRIVER_PROBE_TIMEOUT, smi_cmd.output()).await {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let (driver_version, compute_cap) = parse_nvidia_smi_driver_and_compute_cap(&stdout);
+            if driver_version.is_some() || compute_cap.is_some() {
+                tracing::debug!(
+                    "[驱动合规] nvidia-smi CSV 探测成功 - driver_version={:?}, compute_cap={:?}",
+                    driver_version,
+                    compute_cap
+                );
+                return NvidiaGpuProbeInfo {
+                    driver_version,
+                    compute_cap,
+                };
+            }
+        }
+    }
+
+    // 回退至既有 detect_nvidia_driver_info（nvidia-smi 表格 / nvcuda.dll）
+    let (driver_num, _) = detect_nvidia_driver_info().await;
+    NvidiaGpuProbeInfo {
+        driver_version: driver_num.map(|v| format!("{:.2}", v)),
+        compute_cap: None,
+    }
+}
+
 /// 检测 Windows/Linux 环境下 NVIDIA 显卡驱动主版本与 CUDA 最大版本号
 ///
 /// 带进程级缓存与串行化，供高频轮询路径（`/api/engine/list`、`/api/engine/status`）安全调用。

@@ -83,6 +83,17 @@ pub enum ArbiterPhase {
     CoolingDown,
 }
 
+impl ArbiterPhase {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ArbiterPhase::Idle => "idle",
+            ArbiterPhase::Serving => "serving",
+            ArbiterPhase::Swapping => "swapping",
+            ArbiterPhase::CoolingDown => "cooling_down",
+        }
+    }
+}
+
 /// DXGI 显存动态探测数据（兼容存量调用方）
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct DxgiVramInfo {
@@ -207,6 +218,19 @@ pub enum FocusLeaseState {
         since_ms: u64,
         reason: String,
     },
+}
+
+impl FocusLeaseState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FocusLeaseState::Free => "free",
+            FocusLeaseState::IdleLease { .. } => "idle_lease",
+            FocusLeaseState::Held { .. } => "held",
+            FocusLeaseState::Revoking { .. } => "revoking",
+            FocusLeaseState::ReclaimPending { .. } => "reclaim_pending",
+            FocusLeaseState::Quarantined { .. } => "quarantined",
+        }
+    }
 }
 
 /// `ERR_ENGINE_BUSY` 具体冲突原因
@@ -364,6 +388,21 @@ impl VramArbiter {
     /// 获取当前 `focus_guard` 状态快照
     pub async fn focus_state(&self) -> FocusLeaseState {
         self.focus_state.read().await.clone()
+    }
+
+    /// 获取当前 `ArbiterPhase`
+    pub async fn current_phase(&self) -> ArbiterPhase {
+        *self.current_phase.read().await
+    }
+
+    /// 获取当前 `ArbiterPhase` 的 snake_case 字符串
+    pub async fn arbiter_phase_str(&self) -> &'static str {
+        self.current_phase.read().await.as_str()
+    }
+
+    /// 获取当前 `FocusLeaseState` 的 snake_case 字符串
+    pub async fn focus_state_str(&self) -> &'static str {
+        self.focus_state.read().await.as_str()
     }
 
     /// 当前是否允许启动新的专注作业（Quarantined 或探针不支持时强制 false）
