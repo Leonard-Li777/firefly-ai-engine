@@ -56,6 +56,17 @@ const LINUX_SIGILL_EXIT_CODE: i32 = 132;
 /// `try_wait` 在退出码无特定归因时等待同代 `stderr` 管道排空的上限
 const STDERR_DRAIN_WAIT_TIMEOUT: Duration = Duration::from_millis(80);
 
+/// 格式化子进程退出状态（避免把 Rust `{:?}` 原始 `ExitStatus(ExitStatus(1))` 暴露到用户错误详情）
+pub(crate) fn format_exit_status_detail(code: Option<i32>, signal: Option<i32>) -> String {
+    if let Some(c) = code {
+        format!("exit code {}", c)
+    } else if let Some(sig) = signal {
+        format!("signal {}", sig)
+    } else {
+        "unknown".to_string()
+    }
+}
+
 /// 跨平台 OS 退出码/信号权威归因
 pub(crate) fn classify_exit_status(
     code: Option<i32>,
@@ -622,16 +633,25 @@ impl ProcessGuard {
                                 {
                                     false
                                 } else {
+                                    let was_running = *s == ProcessStatus::Running;
                                     crashed_clone.store(true, Ordering::SeqCst);
                                     *s = ProcessStatus::Failed;
                                     let mut err = last_error_clone.lock().await;
                                     if let Some((_, ref msg)) = classified {
                                         *err = Some(msg.clone());
                                     } else if err.is_none() {
-                                        *err = Some(format!(
-                                            "[I18N:GUARD_STARTUP_EXCEPTION|detail={:?}]",
-                                            exit_status
-                                        ));
+                                        let detail = format_exit_status_detail(
+                                            exit_status.code(),
+                                            signal,
+                                        );
+                                        *err = Some(if was_running {
+                                            format!("[I18N:GUARD_RUNTIME_EXIT|detail={}]", detail)
+                                        } else {
+                                            format!(
+                                                "[I18N:GUARD_STARTUP_EXCEPTION|detail={}]",
+                                                detail
+                                            )
+                                        });
                                     }
                                     true
                                 }
@@ -1263,6 +1283,13 @@ mod tests {
         assert_eq!(classify_exit_status(Some(0), None), None);
         assert_eq!(classify_exit_status(Some(1), None), None);
         assert_eq!(classify_exit_status(None, None), None);
+    }
+
+    #[test]
+    fn format_exit_status_detail_avoids_raw_debug_format() {
+        assert_eq!(format_exit_status_detail(Some(1), None), "exit code 1");
+        assert_eq!(format_exit_status_detail(None, Some(9)), "signal 9");
+        assert_eq!(format_exit_status_detail(None, None), "unknown");
     }
 
     /// 代次隔离回归：旧代次诊断槽严禁影响新代次退出归因；同代次诊断槽在 exit code 1 时正确回填

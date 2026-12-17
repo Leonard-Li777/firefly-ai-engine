@@ -402,6 +402,10 @@ export function formatBackendMessage(
       return t('Vulkan 显存分配失败，已自动降级')
     case 'GUARD_STARTUP_EXCEPTION':
       return t('引擎启动异常: {detail}', { detail: params.detail || '' })
+    case 'GUARD_RUNTIME_EXIT':
+      return t('推理进程运行中意外退出（{detail}），正在尝试自动恢复', {
+        detail: params.detail || ''
+      })
     case 'GUARD_SPAWN_FAILED':
       return t('启动 llama-server 失败: {detail}', { detail: params.detail || '' })
     case 'GUARD_HEALTH_CLIENT_FAILED':

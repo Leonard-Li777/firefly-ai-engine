@@ -155,6 +155,11 @@ const ERROR_PATTERNS = [
   'unable to', 'load failed', 'out of memory', 'cuda error', 'vulkan allocation failed',
   'missing', 'invalid', 'cannot find', 'exit code'
 ]
+/** llama.cpp 启动期正常自检/显存拟合提示（含 failed 字样但非故障，严禁误标红或计入错误计数） */
+const IGNORABLE_ERROR_PATTERNS = [
+  'this warning is normal during memory fitting',
+  'failed to measure the memory of the extra model, fitting without it'
+]
 /** 警告关键词 */
 const WARN_PATTERNS = ['warning', 'warn', 'deprecated']
 /** 成功关键词 */
@@ -198,6 +203,10 @@ function colorize(line: string): LogLineInfo {
   }
   if (line.startsWith('[stderr]')) {
     const rest = line.slice(8)
+    // DFlash/DSpark 启动期显存拟合正常提示（非故障，保持默认灰且不计入错误计数）
+    if (matchAny(rest, IGNORABLE_ERROR_PATTERNS)) {
+      return { level: 'default', prefix: '[stderr]', prefixClass: 'text-rose-400/70 font-bold', rest, restClass: 'text-slate-400' }
+    }
     // stderr 中的错误信号（GGML_ASSERT / error / failed 等）整行标红加粗
     if (matchAny(rest, ERROR_PATTERNS)) {
       return { level: 'error', prefix: '[stderr]', prefixClass: 'text-red-400 font-black', rest, restClass: 'text-red-300 font-semibold' }
