@@ -32,45 +32,81 @@ function sha256Buffer(buf) {
 }
 
 function sha256File(filePath) {
-  return sha256Buffer(fs.readFileSync(filePath))
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256')
+    const stream = fs.createReadStream(filePath)
+    stream.on('data', chunk => hash.update(chunk))
+    stream.on('error', reject)
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()))
+  })
 }
 
 /**
- * 解析 ZIP Central Directory 计算解压后总字节数（零外部依赖）；
- * 非 ZIP 占位文件（如单测）安全回退至 `compressedSize * 2`。
+ * 局部读取 ZIP 尾部 EOCD 与 Central Directory 计算解压后总字节数（零外部依赖、避免大包整文件进内存）；
+ * 支持标准 32-bit 与 ZIP64 扩展字段；非 ZIP 占位文件（如单测）安全回退至 `compressedSize * 2`。
  */
 function readZipUnpackedSize(filePath, compressedSize) {
+  let fd
   try {
-    const buf = fs.readFileSync(filePath)
-    if (buf.length < 22) return compressedSize * 2
-    // 从末尾逆向定位 EOCD 签名 0x06054b50
-    const searchStart = Math.max(0, buf.length - 65557)
+    const fileSize = fs.statSync(filePath).size
+    if (fileSize < 22) return compressedSize * 2
+    fd = fs.openSync(filePath, 'r')
+
+    // 仅读取末尾最多 65557 字节定位 EOCD 签名 0x06054b50
+    const tailLen = Math.min(fileSize, 65557)
+    const tailBuf = Buffer.allocUnsafe(tailLen)
+    fs.readSync(fd, tailBuf, 0, tailLen, fileSize - tailLen)
+
     let eocdPos = -1
-    for (let i = buf.length - 22; i >= searchStart; i--) {
-      if (buf.readUInt32LE(i) === 0x06054b50) {
+    for (let i = tailLen - 22; i >= 0; i--) {
+      if (tailBuf.readUInt32LE(i) === 0x06054b50) {
         eocdPos = i
         break
       }
     }
     if (eocdPos < 0) return compressedSize * 2
-    const cdSize = buf.readUInt32LE(eocdPos + 12)
-    const cdOffset = buf.readUInt32LE(eocdPos + 16)
-    if (cdOffset + cdSize > buf.length) return compressedSize * 2
-    let pos = cdOffset
-    const end = cdOffset + cdSize
+
+    const cdSize = tailBuf.readUInt32LE(eocdPos + 12)
+    const cdOffset = tailBuf.readUInt32LE(eocdPos + 16)
+    if (cdSize === 0 || cdOffset + cdSize > fileSize) return compressedSize * 2
+
+    // 仅读取 Central Directory 区间，避免 700MB+ CUDA 包整包载入内存
+    const cdBuf = Buffer.allocUnsafe(cdSize)
+    fs.readSync(fd, cdBuf, 0, cdSize, cdOffset)
+
+    let pos = 0
     let total = 0
-    while (pos + 46 <= end) {
-      if (buf.readUInt32LE(pos) !== 0x02014b50) break
-      const uncompSize = buf.readUInt32LE(pos + 24)
-      const nameLen = buf.readUInt16LE(pos + 28)
-      const extraLen = buf.readUInt16LE(pos + 30)
-      const commentLen = buf.readUInt16LE(pos + 32)
+    while (pos + 46 <= cdSize) {
+      if (cdBuf.readUInt32LE(pos) !== 0x02014b50) break
+      let uncompSize = cdBuf.readUInt32LE(pos + 24)
+      const nameLen = cdBuf.readUInt16LE(pos + 28)
+      const extraLen = cdBuf.readUInt16LE(pos + 30)
+      const commentLen = cdBuf.readUInt16LE(pos + 32)
+      if (uncompSize === 0xffffffff && extraLen > 0) {
+        let ePos = pos + 46 + nameLen
+        const eEnd = Math.min(cdSize, ePos + extraLen)
+        while (ePos + 4 <= eEnd) {
+          const headerId = cdBuf.readUInt16LE(ePos)
+          const dataSize = cdBuf.readUInt16LE(ePos + 2)
+          if (headerId === 0x0001 && dataSize >= 8 && ePos + 4 + 8 <= eEnd) {
+            uncompSize = Number(cdBuf.readBigUInt64LE(ePos + 4))
+            break
+          }
+          ePos += 4 + dataSize
+        }
+      }
       total += uncompSize
       pos += 46 + nameLen + extraLen + commentLen
     }
     return total > 0 ? total : compressedSize * 2
   } catch {
     return compressedSize * 2
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd)
+      } catch {}
+    }
   }
 }
 
@@ -183,7 +219,7 @@ async function main(argv = process.argv.slice(2)) {
         continue
       }
       const stat = fs.statSync(localPath)
-      const sha256 = sha256File(localPath)
+      const sha256 = await sha256File(localPath)
       const unpackedSize = readZipUnpackedSize(localPath, stat.size)
       entries.push({
         resourceId: rid,
@@ -279,4 +315,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { main, buildLatestManifest, parseArgs, loadModelsLockAsset, readZipUnpackedSize }
+module.exports = { main, buildLatestManifest, parseArgs, loadModelsLockAsset, readZipUnpackedSize, sha256File }

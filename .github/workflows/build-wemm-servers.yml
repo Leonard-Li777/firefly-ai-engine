@@ -212,8 +212,11 @@ jobs:
           $stageDir = "$PWD\dist\$rid-$ver-win32-$backend-x64"
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-          Copy-Item -Path "$buildBin\*.exe" -Destination $stageDir -Force
-          Copy-Item -Path "$buildBin\*.dll" -Destination $stageDir -Force
+          # 仅拷贝 WeMM 运行时可执行文件与核心推理动态库，排除 llama-* CLI 工具及 *-impl.dll 冗余产物
+          Copy-Item -Path "$buildBin\wemm-*.exe" -Destination $stageDir -Force
+          foreach ($dllPattern in @('ggml*.dll', 'llama.dll', 'mtmd.dll')) {
+            Get-ChildItem -Path $buildBin -Filter $dllPattern -File | Copy-Item -Destination $stageDir -Force
+          }
 
           # 强断言：核心可执行文件、llama.dll、mtmd.dll 与目标后端 ggml DLL 均须非空存在
           $required = @(
@@ -351,7 +354,7 @@ jobs:
     name: Register WeMM Dual Servers in firefly-resources
     needs: [build-matrix]
     runs-on: ubuntu-latest
-    if: inputs.upload_unisource
+    if: inputs.upload_unisource || inputs.upload_r2
     steps:
       - name: Checkout firefly-ai-engine
         uses: actions/checkout@v4

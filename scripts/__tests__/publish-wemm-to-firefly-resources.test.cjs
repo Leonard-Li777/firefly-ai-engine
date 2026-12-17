@@ -10,7 +10,7 @@ const {
   discoverWeMMArtifacts,
   buildWeMMManifest
 } = require('../publish-wemm-to-firefly-resources.cjs')
-const { buildLatestManifest } = require('../publish-wemm-r2.cjs')
+const { buildLatestManifest, readZipUnpackedSize, sha256File } = require('../publish-wemm-r2.cjs')
 
 describe('WeMM Dual Servers 私仓发布脚本', () => {
   it('正确识别 Vulkan 主包与 CUDA 加速包并组装 schema=1 manifest', () => {
@@ -103,5 +103,48 @@ describe('WeMM Dual Servers 私仓发布脚本', () => {
       min: '7.5',
       max: '9.0'
     })
+  })
+
+  it('流式计算大文件 SHA-256 并局部解析 ZIP Central Directory 解压体积', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wemm-zip-'))
+    try {
+      // 1. 非 ZIP 占位文件应回退至 compressedSize * 2
+      const dummyPath = path.join(dir, 'dummy.zip')
+      fs.writeFileSync(dummyPath, 'not-a-zip')
+      assert.equal(readZipUnpackedSize(dummyPath, 9), 18)
+
+      // 2. 流式 sha256File 与 crypto 摘要一致
+      const digest = await sha256File(dummyPath)
+      assert.match(digest, /^[0-9a-f]{64}$/)
+      assert.equal(digest, require('node:crypto').createHash('sha256').update('not-a-zip').digest('hex'))
+
+      // 3. 构造最小 2-entry ZIP（含 Central Directory + EOCD），验证局部读取精确汇总解压字节数
+      const makeCdEntry = (name, uncompSize) => {
+        const nameBuf = Buffer.from(name, 'utf8')
+        const h = Buffer.alloc(46 + nameBuf.length)
+        h.writeUInt32LE(0x02014b50, 0) // Central File Header signature
+        h.writeUInt32LE(uncompSize, 24) // Uncompressed size
+        h.writeUInt16LE(nameBuf.length, 28) // File name length
+        nameBuf.copy(h, 46)
+        return h
+      }
+      const prefix = Buffer.alloc(16) // 模拟前置本地文件数据区
+      const cd1 = makeCdEntry('wemm-native.exe', 123456)
+      const cd2 = makeCdEntry('ggml-cuda.dll', 789000)
+      const cdOffset = prefix.length
+      const cdSize = cd1.length + cd2.length
+      const eocd = Buffer.alloc(22)
+      eocd.writeUInt32LE(0x06054b50, 0) // EOCD signature
+      eocd.writeUInt16LE(2, 8)
+      eocd.writeUInt16LE(2, 10)
+      eocd.writeUInt32LE(cdSize, 12)
+      eocd.writeUInt32LE(cdOffset, 16)
+
+      const zipPath = path.join(dir, 'sample.zip')
+      fs.writeFileSync(zipPath, Buffer.concat([prefix, cd1, cd2, eocd]))
+      assert.equal(readZipUnpackedSize(zipPath, 100), 123456 + 789000)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
