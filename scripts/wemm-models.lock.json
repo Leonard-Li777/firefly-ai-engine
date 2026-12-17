@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "models": {
+    "av_embed": {
+      "hf": {
+        "repo": "tencent/WeMM-Embedding-Omni-0.9B-GGUF",
+        "revision": "2dad52f2b1d0f64e177fddc65dd1067a11582fed"
+      },
+      "modelscope": null,
+      "files": [
+        {
+          "role": "language",
+          "name": "language-Q6_K.gguf",
+          "size": 1204521312,
+          "sha256": "08171cda2db1d6f0d1a52d22ca527ad6f7b17b7ce5becec771fe4de3dafa1b9b"
+        },
+        {
+          "role": "mmproj",
+          "name": "mmproj.gguf",
+          "size": 204986688,
+          "sha256": "849e9e10dc96d2a71e71efcc0a54fc63d6926e9a11dde028e6dff126b5eda925"
+        },
+        {
+          "role": "audio",
+          "name": "audio.gguf",
+          "size": 216005024,
+          "sha256": "7fc0a6d5a8c1b11d533663dfa969526e0d77e8635e8245930310eb73124f54ab"
+        }
+      ]
+    },
+    "av_video": {
+      "hf": {
+        "repo": "tencent/WeMM-Video-2B-GGUF",
+        "revision": "0f56c419206d9ac9a360730e32986821784fe0e7"
+      },
+      "modelscope": null,
+      "files": [
+        {
+          "role": "language",
+          "name": "language.gguf",
+          "size": 2512305792,
+          "sha256": "13dd7d543d2192c3acbcac902805a30ec853e1548705eb11f0e12e04e053f179"
+        },
+        {
+          "role": "mmproj",
+          "name": "mmproj.gguf",
+          "size": 668226688,
+          "sha256": "817c7d64075056b30b00deb5fa2cabf674b4aec39d62c144faeb3a0e99ced481"
+        },
+        {
+          "role": "audio",
+          "name": "audio.gguf",
+          "size": 2142112608,
+          "sha256": "dabe6de5222c4dbd0d3fb232ee67ebe5f068fd37edd434cbbda93a75b6aa9140"
+        }
+      ]
+    }
+  }
+}

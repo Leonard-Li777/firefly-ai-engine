@@ -87,13 +87,21 @@ describe('WeMM Dual Servers 私仓发布脚本', () => {
       ]
     })
     assert.equal(latest.schemaVersion, 1)
+    assert.match(latest.modelsLock.url, /^https:\/\/download\.iocn\.cn\/wemm-servers\/wemm-models\.[0-9a-f]{8}\.lock\.json$/)
+    assert.match(latest.modelsLock.sha256, /^[0-9a-f]{64}$/)
     assert.equal(
       latest.servers['wemm-embed-server']['win32-x64-vulkan'].url,
       'https://download.iocn.cn/wemm-servers/v1.0.0/wemm-embed-server-v1.0.0-win32-vulkan-x64.zip'
     )
-    assert.equal(
-      latest.servers['wemm-embed-server']['win32-x64-cuda'].size,
-      200
-    )
+    assert.equal(latest.servers['wemm-embed-server']['win32-x64-vulkan'].serverApi, 1)
+    assert.equal(latest.servers['wemm-embed-server']['win32-x64-vulkan'].unpackedSize, 200)
+    assert.equal(latest.servers['wemm-embed-server']['win32-x64-cuda'].size, 200)
+    assert.equal(latest.servers['wemm-embed-server']['win32-x64-cuda'].serverApi, 1)
+    assert.equal(latest.servers['wemm-embed-server']['win32-x64-cuda'].cudaVersion, '12.6.3')
+    assert.equal(latest.servers['wemm-embed-server']['win32-x64-cuda'].minDriver, '528.33')
+    assert.deepEqual(latest.servers['wemm-embed-server']['win32-x64-cuda'].computeCapability, {
+      min: '7.5',
+      max: '9.0'
+    })
   })
 })

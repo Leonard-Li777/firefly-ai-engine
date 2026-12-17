@@ -15,15 +15,79 @@ const crypto = require('crypto')
 
 const RESOURCE_IDS = ['wemm-embed-server', 'wemm-video-server']
 const BACKENDS = ['vulkan', 'cuda']
+const DEFAULT_SERVER_API = 1
+const DEFAULT_CUDA_META = {
+  cudaVersion: '12.6.3',
+  minDriver: '528.33',
+  computeCapability: { min: '7.5', max: '9.0' }
+}
+const DEFAULT_MODELS_LOCK_PATH = path.resolve(__dirname, 'wemm-models.lock.json')
 
 function log(msg) {
   console.log(`[wemm-publish-r2] ${msg}`)
 }
 
+function sha256Buffer(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex').toLowerCase()
+}
+
 function sha256File(filePath) {
-  const hash = crypto.createHash('sha256')
-  hash.update(fs.readFileSync(filePath))
-  return hash.digest('hex').toLowerCase()
+  return sha256Buffer(fs.readFileSync(filePath))
+}
+
+/**
+ * 解析 ZIP Central Directory 计算解压后总字节数（零外部依赖）；
+ * 非 ZIP 占位文件（如单测）安全回退至 `compressedSize * 2`。
+ */
+function readZipUnpackedSize(filePath, compressedSize) {
+  try {
+    const buf = fs.readFileSync(filePath)
+    if (buf.length < 22) return compressedSize * 2
+    // 从末尾逆向定位 EOCD 签名 0x06054b50
+    const searchStart = Math.max(0, buf.length - 65557)
+    let eocdPos = -1
+    for (let i = buf.length - 22; i >= searchStart; i--) {
+      if (buf.readUInt32LE(i) === 0x06054b50) {
+        eocdPos = i
+        break
+      }
+    }
+    if (eocdPos < 0) return compressedSize * 2
+    const cdSize = buf.readUInt32LE(eocdPos + 12)
+    const cdOffset = buf.readUInt32LE(eocdPos + 16)
+    if (cdOffset + cdSize > buf.length) return compressedSize * 2
+    let pos = cdOffset
+    const end = cdOffset + cdSize
+    let total = 0
+    while (pos + 46 <= end) {
+      if (buf.readUInt32LE(pos) !== 0x02014b50) break
+      const uncompSize = buf.readUInt32LE(pos + 24)
+      const nameLen = buf.readUInt16LE(pos + 28)
+      const extraLen = buf.readUInt16LE(pos + 30)
+      const commentLen = buf.readUInt16LE(pos + 32)
+      total += uncompSize
+      pos += 46 + nameLen + extraLen + commentLen
+    }
+    return total > 0 ? total : compressedSize * 2
+  } catch {
+    return compressedSize * 2
+  }
+}
+
+function loadModelsLockAsset(lockFilePath = DEFAULT_MODELS_LOCK_PATH) {
+  const rawBuf = fs.readFileSync(lockFilePath)
+  const parsed = JSON.parse(rawBuf.toString('utf8'))
+  if (parsed.schemaVersion !== 1 || !parsed.models?.av_embed || !parsed.models?.av_video) {
+    throw new Error(`非法的 wemm-models.lock.json 格式: ${lockFilePath}`)
+  }
+  const sha256 = sha256Buffer(rawBuf)
+  const sha8 = sha256.slice(0, 8)
+  return {
+    rawBuf,
+    sha256,
+    fileName: `wemm-models.${sha8}.lock.json`,
+    r2Key: `wemm-servers/wemm-models.${sha8}.lock.json`
+  }
 }
 
 function parseArgs(argv) {
@@ -33,13 +97,21 @@ function parseArgs(argv) {
     if (a === '--dry-run') out.dryRun = true
     else if (a === '--force') out.force = true
     else if (a === '--version' || a === '--tag') out.version = argv[++i]
+    else if (a === '--min-engine-version') out.minEngineVersion = argv[++i]
+    else if (a === '--models-lock') out.modelsLockPath = path.resolve(argv[++i])
     else if (a === '--dir') out.dir = path.resolve(argv[++i])
     else if (a === '--fr') out.frDir = path.resolve(argv[++i])
   }
   return out
 }
 
-function buildLatestManifest({ version, entries, cdnBase = 'https://download.iocn.cn' }) {
+function buildLatestManifest({
+  version,
+  entries,
+  modelsLock,
+  minEngineVersion,
+  cdnBase = 'https://download.iocn.cn'
+}) {
   const base = cdnBase.replace(/\/+$/, '')
   const servers = {}
   for (const rid of RESOURCE_IDS) {
@@ -47,21 +119,39 @@ function buildLatestManifest({ version, entries, cdnBase = 'https://download.ioc
     for (const backend of BACKENDS) {
       const item = entries.find(e => e.resourceId === rid && e.backend === backend)
       if (!item) continue
-      servers[rid][`win32-x64-${backend}`] = {
+      const entry = {
         name: item.fileName,
+        serverApi: item.serverApi ?? DEFAULT_SERVER_API,
         size: item.size,
+        unpackedSize: item.unpackedSize ?? item.size * 2,
         sha256: item.sha256,
         url: `${base}/wemm-servers/${version}/${item.fileName}`
       }
+      if (backend === 'cuda') {
+        entry.cudaVersion = item.cudaVersion ?? DEFAULT_CUDA_META.cudaVersion
+        entry.minDriver = item.minDriver ?? DEFAULT_CUDA_META.minDriver
+        entry.computeCapability = item.computeCapability ?? { ...DEFAULT_CUDA_META.computeCapability }
+      }
+      servers[rid][`win32-x64-${backend}`] = entry
     }
   }
-  return {
+  const resolvedModelsLock = modelsLock || (() => {
+    const loaded = loadModelsLockAsset(DEFAULT_MODELS_LOCK_PATH)
+    return {
+      url: `${base}/${loaded.r2Key}`,
+      sha256: loaded.sha256
+    }
+  })()
+  const manifest = {
     schemaVersion: 1,
     version,
+    ...(minEngineVersion ? { minEngineVersion } : {}),
     updatedAt: new Date().toISOString(),
-    notes: 'WeMM 双自包含 Server 运行时 R2 清单；GGUF 模型权重走引擎 HuggingFace/ModelScope 下载通道。',
+    notes: 'WeMM 双自包含 Server 运行时 R2 清单；GGUF 模型权重走 Desktop file-download-service 的 HuggingFace/ModelScope 通道。',
+    modelsLock: resolvedModelsLock,
     servers
   }
+  return manifest
 }
 
 async function main(argv = process.argv.slice(2)) {
@@ -94,7 +184,16 @@ async function main(argv = process.argv.slice(2)) {
       }
       const stat = fs.statSync(localPath)
       const sha256 = sha256File(localPath)
-      entries.push({ resourceId: rid, backend, fileName, localPath, size: stat.size, sha256 })
+      const unpackedSize = readZipUnpackedSize(localPath, stat.size)
+      entries.push({
+        resourceId: rid,
+        backend,
+        fileName,
+        localPath,
+        size: stat.size,
+        unpackedSize,
+        sha256
+      })
     }
   }
 
@@ -132,7 +231,30 @@ async function main(argv = process.argv.slice(2)) {
     }
   }
 
-  const latestManifest = buildLatestManifest({ version, entries })
+  const lockAsset = loadModelsLockAsset(opts.modelsLockPath || DEFAULT_MODELS_LOCK_PATH)
+  const cdnBase = 'https://download.iocn.cn'
+  const modelsLockRef = {
+    url: `${cdnBase}/${lockAsset.r2Key}`,
+    sha256: lockAsset.sha256
+  }
+
+  if (!opts.dryRun) {
+    await r2.putObject(lockAsset.r2Key, lockAsset.rawBuf, {
+      cacheControl: 'public, max-age=31536000, immutable',
+      contentType: 'application/json; charset=utf-8'
+    })
+    log(`↑ R2 ${lockAsset.r2Key} (immutable)`)
+  } else {
+    log(`[dry-run] 将上传不可变模型锁文件 ${lockAsset.r2Key} (sha256=${lockAsset.sha256})`)
+  }
+
+  const latestManifest = buildLatestManifest({
+    version,
+    entries,
+    modelsLock: modelsLockRef,
+    minEngineVersion: opts.minEngineVersion,
+    cdnBase
+  })
   if (!opts.dryRun) {
     await r2.putObject(
       'wemm-servers/latest.json',
@@ -157,4 +279,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { main, buildLatestManifest, parseArgs }
+module.exports = { main, buildLatestManifest, parseArgs, loadModelsLockAsset, readZipUnpackedSize }

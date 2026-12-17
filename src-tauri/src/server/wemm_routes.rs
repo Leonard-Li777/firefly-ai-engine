@@ -223,6 +223,7 @@ pub fn wemm_routes() -> Router<AppState> {
         .route("/api/wemm/embed", post(post_wemm_embed))
         .route("/api/wemm/video-analyze", post(post_wemm_video_analyze))
         .route("/api/wemm/cancel/{request_id}", post(post_wemm_cancel))
+        .route("/api/wemm/focus/release", post(post_wemm_focus_release))
 }
 
 // ─────────────────────── Handlers ───────────────────────
@@ -808,6 +809,49 @@ async fn post_wemm_cancel(
             &request_id,
             WeMMErrorKind::NotFound(format!("未找到活跃或历史 request_id: {}", request_id)),
         ),
+    }
+}
+
+/// `POST /api/wemm/focus/release`
+/// 卸载/维护前停服双 WeMM 常驻子进程并回收 GPU 焦点租约（需有效 `X-Firefly-Engine-Token`）
+async fn post_wemm_focus_release(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    let req_id = extract_request_id(&headers, "focus_release");
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    let (mut pids, video_pids) = tokio::join!(
+        runner.stop_resident_server(WeMMServerSlot::Embed, Duration::from_secs(5)),
+        runner.stop_resident_server(WeMMServerSlot::Video, Duration::from_secs(5)),
+    );
+    pids.extend(video_pids);
+
+    let barrier_ms = runner.profile().swap_barrier_ms;
+    match runner
+        .arbiter()
+        .await_reclaim_or_quarantine(pids, barrier_ms, "uninstall_focus_release")
+        .await
+    {
+        Ok(_) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "focusState": "free",
+            })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": err.to_string(),
+            })),
+        )
+            .into_response(),
     }
 }
 
@@ -1416,5 +1460,42 @@ mod tests {
             serde_json::from_slice(&r_idem.into_body().collect().await.unwrap().to_bytes())
                 .unwrap();
         assert_eq!(v2["cancelled"], false);
+    }
+
+    #[tokio::test]
+    async fn focus_release_requires_auth_and_returns_free_when_idle() {
+        let (app, _runner) = build_test_app();
+
+        // 无令牌返回 401
+        let r_unauth = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/release")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // 带令牌释放焦点返回 200 { ok: true, focusState: "free" }
+        let r_ok = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/release")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_ok.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&r_ok.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["focusState"], "free");
     }
 }

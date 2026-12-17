@@ -863,6 +863,7 @@ pub fn probe_wemm_runtime_ready(
 
     let mut candidate_roots: Vec<PathBuf> = install_bin_dirs.to_vec();
     if !user_data_dir.as_os_str().is_empty() {
+        candidate_roots.push(user_data_dir.join("wemm-runtimes").join(slot.server_name()));
         candidate_roots.push(user_data_dir.join("plugins").join(slot.slot_id()));
         candidate_roots.push(user_data_dir.join("resources").join(slot.server_name()));
         candidate_roots.push(user_data_dir.join("bin").join(slot.server_name()));
