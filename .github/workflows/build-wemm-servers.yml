@@ -331,12 +331,89 @@ jobs:
     runs-on: ubuntu-latest
     if: inputs.upload_release || inputs.upload_r2
     steps:
+      - name: Checkout firefly-ai-engine
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Download All Built Artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: wemm-*-server-${{ inputs.wemm_version }}-win32-*-x64
           path: dist/release
           merge-multiple: true
+
+      - name: Generate GitHub Release Fallback Manifest (latest.json + models lock)
+        env:
+          WEMM_VERSION: ${{ inputs.wemm_version }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          node - <<'EOF'
+          'use strict'
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const {
+            loadModelsLockAsset,
+            readZipUnpackedSize,
+            sha256File
+          } = require('./scripts/publish-wemm-r2.cjs')
+
+          ;(async () => {
+            const ver = process.env.WEMM_VERSION
+            const repo = process.env.GH_REPO
+            const tag = `wemm-servers-${ver}`
+            const baseUrl = `https://github.com/${repo}/releases/download/${tag}`
+            const dir = path.resolve('dist/release')
+            const lock = loadModelsLockAsset()
+            fs.writeFileSync(path.join(dir, lock.fileName), lock.rawBuf)
+
+            const servers = {}
+            for (const rid of ['wemm-embed-server', 'wemm-video-server']) {
+              servers[rid] = {}
+              for (const backend of ['vulkan', 'cuda']) {
+                const fileName = `${rid}-${ver}-win32-${backend}-x64.zip`
+                const fp = path.join(dir, fileName)
+                if (!fs.existsSync(fp)) continue
+                const stat = fs.statSync(fp)
+                const sha256 = await sha256File(fp)
+                const unpackedSize = readZipUnpackedSize(fp, stat.size)
+                const entry = {
+                  name: fileName,
+                  serverApi: 1,
+                  size: stat.size,
+                  unpackedSize,
+                  sha256,
+                  url: `${baseUrl}/${fileName}`
+                }
+                if (backend === 'cuda') {
+                  entry.cudaVersion = '12.6.3'
+                  entry.minDriver = '528.33'
+                  entry.computeCapability = { min: '7.5', max: '9.0' }
+                }
+                servers[rid][`win32-x64-${backend}`] = entry
+              }
+            }
+            const manifest = {
+              schemaVersion: 1,
+              version: ver,
+              updatedAt: new Date().toISOString(),
+              notes: 'WeMM 双自包含 Server 运行时 GitHub Release 备用清单（与 R2 latest.json 契约一致）。',
+              modelsLock: {
+                url: `${baseUrl}/${lock.fileName}`,
+                sha256: lock.sha256
+              },
+              servers
+            }
+            fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
+            console.log('Generated GitHub Release fallback latest.json and', lock.fileName)
+          })().catch(err => {
+            console.error(err)
+            process.exit(1)
+          })
+          EOF
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -348,6 +425,8 @@ jobs:
           files: |
             dist/release/*.zip
             dist/release/*.sha256
+            dist/release/latest.json
+            dist/release/wemm-models.*.lock.json
           body: |
             ### WeMM 影音深度增强双自包含 Server 运行时 (${{ inputs.wemm_version }})
 
