@@ -4594,6 +4594,7 @@ async fn update_models_dir(
                 "当前 VramArbiter 处于 {:?} 状态，拒绝模型目录迁移",
                 focus_state
             );
+            drop(wemm_maint_guard);
             drop(wemm_lock_guard);
             return (
                 StatusCode::CONFLICT,
@@ -4611,7 +4612,7 @@ async fn update_models_dir(
         if let Err(e) = state.coordinator.guard.stop().await {
             warn!("停止引擎失败（继续迁移）: {}", e);
         }
-        let _ = state
+        let mut reclaim_pids = state
             .coordinator
             .wemm_runner
             .stop_resident_server(
@@ -4619,14 +4620,47 @@ async fn update_models_dir(
                 std::time::Duration::from_secs(5),
             )
             .await;
-        let _ = state
-            .coordinator
-            .wemm_runner
-            .stop_resident_server(
-                crate::engine::WeMMServerSlot::Video,
-                std::time::Duration::from_secs(5),
-            )
-            .await;
+        reclaim_pids.extend(
+            state
+                .coordinator
+                .wemm_runner
+                .stop_resident_server(
+                    crate::engine::WeMMServerSlot::Video,
+                    std::time::Duration::from_secs(5),
+                )
+                .await,
+        );
+
+        // 1b. 若原状态为 IdleLease 或存在被停服的常驻 PID，必须完成显存回收实证将 Revoking 复位回 Free，防止状态机卡死在 Revoking
+        if matches!(
+            focus_state,
+            crate::hardware::FocusLeaseState::IdleLease { .. }
+        ) || !reclaim_pids.is_empty()
+        {
+            if let Err(e) = state
+                .coordinator
+                .arbiter
+                .await_reclaim_or_quarantine(
+                    reclaim_pids,
+                    crate::hardware::SWAP_BARRIER_MS,
+                    "update_models_dir",
+                )
+                .await
+            {
+                warn!("迁移前回收 WeMM 常驻服务显存失败，中止目录迁移: {:?}", e);
+                drop(wemm_maint_guard);
+                drop(wemm_lock_guard);
+                state.coordinator.notify_status_changed().await;
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WEMM_MIGRATION_CONFLICT",
+                        "error": "WeMM 常驻服务显存回收未完成，已中止模型目录迁移"
+                    })),
+                );
+            }
+        }
 
         // 2a. `_wemm/` 原子 Copy-Verify 迁移（置于 blocking 线程池执行，避免数 GB 复制阻塞 Tokio SSE/健康检查）
         let old_for_copy = old_path.clone();
