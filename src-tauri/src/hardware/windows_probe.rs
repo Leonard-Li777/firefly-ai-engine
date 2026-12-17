@@ -701,7 +701,9 @@ mod win_impl {
             if let Some(ref dir) = spec.current_dir {
                 cmd.current_dir(dir);
             }
-            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+            // 使用 Stdio::null() 而非 Stdio::piped()：常驻推理子进程（llama.cpp/WeMM）会持续输出日志，
+            // 无人消费的 Windows 4KB 匿名管道写满后会导致子进程 WriteFile 永久阻塞死锁
+            cmd.stdout(Stdio::null()).stderr(Stdio::null());
             cmd.creation_flags(CREATE_NO_WINDOW);
 
             let child = match cmd.spawn() {
