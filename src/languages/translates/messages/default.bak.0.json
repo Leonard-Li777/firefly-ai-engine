@@ -19238,13 +19238,24 @@
     "en-US": "The inference process unexpectedly exited ({detail}) while it was running and is trying to recover automatically.",
     "es-ES": "El proceso de inferencia salió inesperadamente ({detail}) mientras se estaba ejecutando y está intentando recuperarse automáticamente.",
     "ar-EG": "تم الخروج من عملية الاستدلال بشكل غير متوقع ({detail}) أثناء تشغيلها وتحاول الاسترداد تلقائيًا.",
-    "pt-PT": "O processo de inferência foi encerrado inesperadamente ({detail}) enquanto estava em execução e está tentando se recuperar automaticamente.",
+    "pt-PT": "O processo de inferência terminou inesperadamente ({detail}) durante a execução e está a tentar recuperar automaticamente.",
     "ru-RU": "Процесс вывода неожиданно завершился ({detail}) во время работы и пытается автоматически восстановиться.",
     "ja-JP": "推論プロセスは実行中に予期せず終了しました ({detail})。自動的に回復しようとしています。",
     "de-DE": "Der Rückschlussprozess wurde während der Ausführung unerwartet beendet ({detail}) und versucht, sich automatisch wiederherzustellen.",
     "fr-FR": "Le processus d'inférence s'est arrêté de manière inattendue ({detail}) alors qu'il était en cours d'exécution et tente de se rétablir automatiquement.",
-    "ko-KR": "추론 프로세스가 실행 중이었고 자동 복구를 시도하는 동안 예기치 않게 종료되었습니다({detail}).",
+    "ko-KR": "추론 프로세스가 실행 중 예기치 않게 종료되어({detail}) 자동 복구를 시도하고 있습니다.",
     "$files": ["src/lib/backend-i18n.ts(13308-13342)"],
-    "$id": 1749
+    "$id": 1749,
+    "$reviewed": {
+      "ar-EG": "095adcfa",
+      "de-DE": "b985cb3f",
+      "en-US": "2d03cf77",
+      "es-ES": "ef26b335",
+      "fr-FR": "dcca17b9",
+      "ja-JP": "9ada41fb",
+      "ko-KR": "89662269",
+      "pt-PT": "519f4b36",
+      "ru-RU": "c66cfb56"
+    }
   }
 }

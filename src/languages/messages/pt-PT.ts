@@ -575,5 +575,5 @@ export default  {
     "1721": "f16 (sem perdas / VRAM elevada)",
     "1722": "q8_0 (poupa 50% de VRAM · recomendado)",
     "1723": "q4_0 (ultraleve)",
-    "1749": "O processo de inferência foi encerrado inesperadamente ({detail}) enquanto estava em execução e está tentando se recuperar automaticamente."
+    "1749": "O processo de inferência terminou inesperadamente ({detail}) durante a execução e está a tentar recuperar automaticamente."
 }
