@@ -1097,6 +1097,30 @@ impl WeMMRunner {
             WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
             WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
         };
+        self.spawn_resident_server_locked(
+            slot,
+            backend,
+            binary_path,
+            model_path,
+            mmproj_path,
+            audio_path,
+            health_cfg,
+        )
+        .await
+    }
+
+    /// 内部无锁版常驻服务拉起（调用方必须已持有对应槽位的 `embed_lifecycle_lock` / `video_lifecycle_lock`）
+    #[allow(clippy::too_many_arguments)]
+    async fn spawn_resident_server_locked(
+        &self,
+        slot: WeMMServerSlot,
+        backend: WeMMComputeBackend,
+        binary_path: &Path,
+        model_path: &Path,
+        mmproj_path: &Path,
+        audio_path: &Path,
+        health_cfg: HealthPollConfig,
+    ) -> Result<(u32, u16), WeMMErrorKind> {
 
         if self.is_maintenance_in_progress() {
             return Err(WeMMErrorKind::EngineBusy {
@@ -1331,15 +1355,23 @@ impl WeMMRunner {
         slot: WeMMServerSlot,
         timeout: Duration,
     ) -> Vec<u32> {
-        let _lifecycle_guard = match slot {
-            WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
-            WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
-        };
-
         let _ = self
             .arbiter
             .begin_revoke(&format!("stop_{}", slot.slot_id()))
             .await;
+        self.stop_resident_server_process(slot, timeout).await
+    }
+
+    /// 仅停止指定槽位的常驻进程并清理发现文件（不触碰 arbiter 焦点租约状态，供 acquire 驱逐对侧残留槽位使用）
+    pub async fn stop_resident_server_process(
+        &self,
+        slot: WeMMServerSlot,
+        timeout: Duration,
+    ) -> Vec<u32> {
+        let _lifecycle_guard = match slot {
+            WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
+            WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
+        };
 
         let inst_opt = match slot {
             WeMMServerSlot::Embed => self.embed_server.lock().await.take(),
@@ -1381,6 +1413,50 @@ impl WeMMRunner {
         pids
     }
 
+    /// 回收已异常退出的僵死常驻服务实例（异步 reap 句柄、按归属删除发现文件、清空活跃槽位并记录崩溃错误）
+    async fn cleanup_exited_server(&self, slot: WeMMServerSlot, inst: ManagedServerInstance) {
+        let pid = inst.pid;
+        let port = inst.port;
+        let instance_id = inst.instance_id.clone();
+        warn!(
+            "[WeMMRunner] 检测到常驻服务 {} 已异常退出 (pid={}, port={})，回收句柄并清理发现文件",
+            slot.server_name(),
+            pid,
+            port
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = inst.handle.terminate_and_reap(Duration::from_secs(1));
+        })
+        .await;
+        let user_data_dir = self.user_data_dir();
+        if !user_data_dir.as_os_str().is_empty() {
+            let _ = remove_wemm_discovery_file_if_owned(
+                &user_data_dir,
+                slot,
+                pid,
+                &instance_id,
+            );
+        }
+        // 双重确认对应槽位仍为空，防止并发已拉起的新实例被误清或误写崩溃状态
+        let slot_still_empty = match slot {
+            WeMMServerSlot::Embed => self.embed_server.lock().await.is_none(),
+            WeMMServerSlot::Video => self.video_server.lock().await.is_none(),
+        };
+        if !slot_still_empty {
+            return;
+        }
+        if let Ok(mut st) = self.sse_state.write() {
+            if st.active_slot == Some(slot) {
+                st.active_slot = None;
+                st.active_backend = None;
+                st.progress = None;
+            }
+            st.updated_at_ms = now_unix_ms();
+        }
+        self.record_runtime_error(RuntimeSlotErrorCode::WemmProcessCrashed)
+            .await;
+    }
+
     /// 确保指定槽位的常驻 HTTP Server 处于健康存活状态；若未启动或已崩溃退出则解析运行时与模型三文件并自动拉起。
     pub async fn ensure_resident_server_running(
         &self,
@@ -1388,6 +1464,11 @@ impl WeMMRunner {
         models_dir: &Path,
         install_bin_dirs: &[PathBuf],
     ) -> Result<u16, WeMMErrorKind> {
+        let _lifecycle_guard = match slot {
+            WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
+            WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
+        };
+
         // 1. 快路径：若已有存活实例直接复用；若已异常退出则清理残留并记录崩溃状态后重拉
         let crashed_stale = {
             let mut slot_guard = match slot {
@@ -1404,35 +1485,7 @@ impl WeMMRunner {
         };
 
         if let Some(stale) = crashed_stale {
-            warn!(
-                "[WeMMRunner] 检测到常驻服务 {} 已异常退出 (pid={}, port={})，回收句柄并重新拉起",
-                slot.server_name(),
-                stale.pid,
-                stale.port
-            );
-            let stale_pid = stale.pid;
-            let stale_instance_id = stale.instance_id.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = stale.handle.terminate_and_reap(Duration::from_secs(2));
-            })
-            .await;
-            let user_data_dir = self.user_data_dir();
-            if !user_data_dir.as_os_str().is_empty() {
-                let _ = remove_wemm_discovery_file_if_owned(
-                    &user_data_dir,
-                    slot,
-                    stale_pid,
-                    &stale_instance_id,
-                );
-            }
-            if let Ok(mut st) = self.sse_state.write() {
-                if st.active_slot == Some(slot) {
-                    st.active_slot = None;
-                    st.active_backend = None;
-                }
-            }
-            self.record_runtime_error(RuntimeSlotErrorCode::WemmProcessCrashed)
-                .await;
+            self.cleanup_exited_server(slot, stale).await;
         }
 
         // 2. 解析常驻 HTTP Server 可执行文件与计算后端
@@ -1474,7 +1527,7 @@ impl WeMMRunner {
         );
 
         let (_pid, port) = self
-            .spawn_resident_server(
+            .spawn_resident_server_locked(
                 slot,
                 backend,
                 &binary_path,
@@ -1487,16 +1540,45 @@ impl WeMMRunner {
         Ok(port)
     }
 
-    /// 查询常驻服务当前监听端口（用于真实 HTTP 反代/转发）
+    /// 查询常驻服务当前监听端口（用于真实 HTTP 反代/转发）；若检测到进程树已退出则立即清理僵死实例并返回 None
     pub async fn resident_server_port(&self, slot: WeMMServerSlot) -> Option<u16> {
-        let guard = match slot {
-            WeMMServerSlot::Embed => self.embed_server.lock().await,
-            WeMMServerSlot::Video => self.video_server.lock().await,
+        // 1. 快路径：无 lifecycle_lock 轻量读槽位，存活直接返回 Some(port)，空槽直接返回 None
+        let needs_cleanup = {
+            let guard = match slot {
+                WeMMServerSlot::Embed => self.embed_server.lock().await,
+                WeMMServerSlot::Video => self.video_server.lock().await,
+            };
+            match guard.as_ref() {
+                Some(s) if !s.handle.is_tree_exited() => return Some(s.port),
+                Some(_) => true,
+                None => return None,
+            }
         };
-        guard
-            .as_ref()
-            .filter(|s| !s.handle.is_tree_exited())
-            .map(|s| s.port)
+
+        if !needs_cleanup {
+            return None;
+        }
+
+        // 2. 慢路径：获取槽位 lifecycle_lock 后双重校验，防止并发拉起的新实例被误清
+        let _lifecycle_guard = match slot {
+            WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
+            WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
+        };
+        let exited_inst = {
+            let mut guard = match slot {
+                WeMMServerSlot::Embed => self.embed_server.lock().await,
+                WeMMServerSlot::Video => self.video_server.lock().await,
+            };
+            match guard.as_ref() {
+                Some(s) if !s.handle.is_tree_exited() => return Some(s.port),
+                Some(_) => guard.take(),
+                None => None,
+            }
+        };
+        if let Some(exited) = exited_inst {
+            self.cleanup_exited_server(slot, exited).await;
+        }
+        None
     }
 
     #[cfg(test)]
@@ -1511,6 +1593,9 @@ impl WeMMRunner {
             }
             fn is_tree_exited(&self) -> bool {
                 false
+            }
+            fn is_managed_domain(&self) -> bool {
+                true
             }
         }
         let inst = ManagedServerInstance {

@@ -36,7 +36,7 @@ use crate::engine::wemm_runner::{
     CancelOutcome, WeMMErrorKind, WeMMRunner, WeMMServerSlot, ENGINE_TOKEN_HEADER,
     WEMM_EMBEDDING_DIM, WEMM_EMBED_SERVER_NAME, WEMM_JOB_KIND,
 };
-use crate::hardware::LeaseSeq;
+use crate::hardware::{FocusLeaseState, LeaseSeq};
 use crate::server::api::AppState;
 
 // ─────────────────────── 请求 / 响应契约结构 ───────────────────────
@@ -915,6 +915,48 @@ async fn post_wemm_focus_acquire(
 
     let _focus_guard = runner.focus_lifecycle_lock().lock().await;
 
+    let (target_slot, other_slot) = if req.wave_idx == 0 {
+        (WeMMServerSlot::Embed, WeMMServerSlot::Video)
+    } else {
+        (WeMMServerSlot::Video, WeMMServerSlot::Embed)
+    };
+
+    // 仅当当前不是其他工作区的活跃/热驻留租约（Free 或同工作区/无归属 IdleLease）且对侧槽位有运行实例时，
+    // 在 start_wave 预算检查前先停服并等待显存回收实证，避免旧模型占显存导致误报 VramBusy
+    let can_pre_evict_other = !runner.arbiter().has_active_leases()
+        && !runner.arbiter().is_audio_active()
+        && match runner.arbiter().focus_state().await {
+            FocusLeaseState::Free => true,
+            FocusLeaseState::IdleLease {
+                workspace_id: holder,
+                ..
+            } => holder.is_none() || holder.as_deref() == Some(req.workspace_id.as_str()),
+            _ => false,
+        };
+    let mut pre_evicted_pids = if can_pre_evict_other
+        && runner.resident_server_port(other_slot).await.is_some()
+    {
+        let pids = runner
+            .stop_resident_server_process(other_slot, Duration::from_secs(5))
+            .await;
+        if !pids.is_empty() {
+            if let Err(err) = runner
+                .arbiter()
+                .await_reclaim_or_quarantine(
+                    pids.clone(),
+                    runner.profile().swap_barrier_ms,
+                    "focus_acquire_pre_evict_other",
+                )
+                .await
+            {
+                return error_response(&req_id, WeMMRunner::map_lease_error(err));
+            }
+        }
+        pids
+    } else {
+        Vec::new()
+    };
+
     let grant = match runner
         .controller()
         .start_wave(WEMM_JOB_KIND, req.wave_idx, Some(req.workspace_id.clone()))
@@ -924,11 +966,14 @@ async fn post_wemm_focus_acquire(
         Err(err) => return error_response(&req_id, WeMMRunner::map_lease_error(err)),
     };
 
-    let target_slot = if req.wave_idx == 0 {
-        WeMMServerSlot::Embed
-    } else {
-        WeMMServerSlot::Video
-    };
+    // 若 start_wave 后对侧槽位仍有残留实例（例如前面因状态判断未预驱逐），兜底停服并保留 PID 供回滚使用
+    if runner.resident_server_port(other_slot).await.is_some() {
+        let post_other_pids = runner
+            .stop_resident_server_process(other_slot, Duration::from_secs(5))
+            .await;
+        pre_evicted_pids.extend(post_other_pids);
+    }
+
     let models_dir = {
         let cfg = state.coordinator.config.lock().await;
         cfg.models_dir.clone()
@@ -938,18 +983,32 @@ async fn post_wemm_focus_acquire(
         .ensure_resident_server_running(target_slot, &models_dir, &state.coordinator.install_bin_dirs)
         .await
     {
-        // 拉起常驻推理进程失败时立即回滚焦点租约，避免遗留僵尸租约阻塞后续任务
+        // 拉起常驻推理进程失败时先停服双槽位并收集 PIDs（合并对侧已驱逐 PID 并去重），再回滚焦点租约至 Free，避免残留 GPU 进程或僵尸租约
         let _ = runner.arbiter().begin_revoke("focus_acquire_spawn_failed").await;
+        let (mut evicted_pids, video_pids) = tokio::join!(
+            runner.stop_resident_server(WeMMServerSlot::Embed, Duration::from_secs(5)),
+            runner.stop_resident_server(WeMMServerSlot::Video, Duration::from_secs(5)),
+        );
+        evicted_pids.extend(video_pids);
+        evicted_pids.extend(pre_evicted_pids);
+        evicted_pids.sort_unstable();
+        evicted_pids.dedup();
         let _ = runner
             .arbiter()
             .await_reclaim_or_quarantine(
-                Vec::new(),
+                evicted_pids,
                 runner.profile().swap_barrier_ms,
                 "focus_acquire_spawn_failed",
             )
             .await;
         return error_response(&req_id, spawn_err);
     }
+
+    // 冷加载模型耗时可能较长，就绪后立即刷新一次租约心跳时间戳避免超过 TTL
+    let _ = runner
+        .arbiter()
+        .heartbeat_focus_lease(&grant.lease_id, &grant.lease_seq)
+        .await;
 
     (
         StatusCode::OK,
@@ -1058,16 +1117,27 @@ async fn post_wemm_focus_swap(
         .await
     {
         let _ = runner.arbiter().begin_revoke("focus_swap_spawn_failed").await;
+        let (mut evicted_pids, video_pids) = tokio::join!(
+            runner.stop_resident_server(WeMMServerSlot::Embed, Duration::from_secs(5)),
+            runner.stop_resident_server(WeMMServerSlot::Video, Duration::from_secs(5)),
+        );
+        evicted_pids.extend(video_pids);
         let _ = runner
             .arbiter()
             .await_reclaim_or_quarantine(
-                Vec::new(),
+                evicted_pids,
                 runner.profile().swap_barrier_ms,
                 "focus_swap_spawn_failed",
             )
             .await;
         return error_response(&req_id, spawn_err);
     }
+
+    // 冷加载模型耗时可能较长，就绪后立即刷新一次租约心跳时间戳避免超过 TTL
+    let _ = runner
+        .arbiter()
+        .heartbeat_focus_lease(&grant.lease_id, &grant.lease_seq)
+        .await;
 
     (
         StatusCode::OK,
@@ -1285,6 +1355,12 @@ async fn compute_or_forward_text_embedding(
             .filter_map(|n| n.as_f64().map(|f| f as f32))
             .collect();
         if vec.len() == WEMM_EMBEDDING_DIM {
+            if !vec.iter().all(|v| v.is_finite()) || !vec.iter().any(|&v| v != 0.0) {
+                return Err(WeMMErrorKind::DeterministicFailure {
+                    code: "WEMM_INVALID_EMBEDDING".to_string(),
+                    message: "upstream 文本嵌入向量非法（全零或含 NaN/Inf）".to_string(),
+                });
+            }
             return Ok(vec);
         }
     }
@@ -1350,6 +1426,12 @@ async fn compute_or_forward_chunk_embedding(
             .filter_map(|n| n.as_f64().map(|f| f as f32))
             .collect();
         if vec.len() == WEMM_EMBEDDING_DIM {
+            if !vec.iter().all(|v| v.is_finite()) || !vec.iter().any(|&v| v != 0.0) {
+                return Err(WeMMErrorKind::DeterministicFailure {
+                    code: "WEMM_INVALID_EMBEDDING".to_string(),
+                    message: "upstream 媒体分片嵌入向量非法（全零或含 NaN/Inf）".to_string(),
+                });
+            }
             return Ok(vec);
         }
     }
@@ -1409,6 +1491,17 @@ async fn run_or_forward_video_analyze(
         .json()
         .await
         .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    if summary.segments.is_empty()
+        || !summary
+            .segments
+            .iter()
+            .any(|s| !s.summary.trim().is_empty())
+    {
+        return Err(WeMMErrorKind::DeterministicFailure {
+            code: "WEMM_EMPTY_SUMMARY".to_string(),
+            message: "upstream 视频分析返回空摘要，拒绝产出无效 Stage3Summary".to_string(),
+        });
+    }
     Ok(summary)
 }
 
@@ -1561,20 +1654,20 @@ mod tests {
                     let start = body["start_sec"].as_f64().unwrap_or(0.0);
                     let end = body["end_sec"].as_f64().unwrap_or(4.0);
                     Json(json!({
-                        "schema_version": 1,
-                        "model_ver": "wemm-video-2b-q4_k_m",
-                        "quality_preset": "standard",
-                        "has_effective_audio": true,
+                        "schemaVersion": 1,
+                        "modelVer": "wemm-video-2b-q4_k_m",
+                        "qualityPreset": "standard",
+                        "hasEffectiveAudio": true,
                         "segments": [{
-                            "start_sec": start,
-                            "end_sec": end,
+                            "startSec": start,
+                            "endSec": end,
                             "summary": "雨夜街头慢镜头",
-                            "camera_movement": ["slow_pan"],
-                            "mood_tags": ["calm"],
-                            "bgm_description": "轻柔钢琴",
-                            "speech_text": "",
-                            "spoken_keywords": [],
-                            "anchor_time_sec": start
+                            "cameraMovement": ["slow_pan"],
+                            "moodTags": ["calm"],
+                            "bgmDescription": "轻柔钢琴",
+                            "speechText": "",
+                            "spokenKeywords": [],
+                            "anchorTimeSec": start
                         }]
                     }))
                 }),
@@ -1937,9 +2030,6 @@ mod tests {
         runner
             .attach_mock_resident_server_for_test(WeMMServerSlot::Embed, mock_port)
             .await;
-        runner
-            .attach_mock_resident_server_for_test(WeMMServerSlot::Video, mock_port)
-            .await;
         let tmp_dir = std::env::temp_dir();
         let media_path = tmp_dir.join("wemm_http_roundtrip.mp4");
 
@@ -2046,6 +2136,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_swap_bad.status(), StatusCode::CONFLICT);
+
+        // 切换至 Wave 1 前挂载 mock Video 常驻服务（Wave 0 acquire 期间严禁双模型驻留）
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Video, mock_port)
+            .await;
 
         let r_swap = app
             .clone()

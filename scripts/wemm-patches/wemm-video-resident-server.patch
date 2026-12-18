@@ -1,0 +1,704 @@
+diff --git a/native/CMakeLists.txt b/native/CMakeLists.txt
+index ca65e85..406628e 100644
+--- a/native/CMakeLists.txt
++++ b/native/CMakeLists.txt
+@@ -44,6 +44,22 @@ foreach(target wemm-native wemm-native-audio)
+     target_link_libraries(${target} PRIVATE llama mtmd ggml-cpu Threads::Threads)
+     install(TARGETS ${target} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+ endforeach()
++add_executable(wemm-video-server
++    src/wemm_video_server.cpp
++    "${LLAMA_CPP_DIR}/vendor/cpp-httplib/httplib.cpp")
++target_include_directories(wemm-video-server PRIVATE
++    include
++    "${LLAMA_CPP_DIR}/vendor"
++    "${LLAMA_CPP_DIR}/vendor/cpp-httplib")
++target_link_libraries(wemm-video-server PRIVATE llama mtmd ggml-cpu Threads::Threads)
++if(WIN32)
++    target_sources(wemm-video-server PRIVATE wemm_utf8.manifest)
++    target_link_libraries(wemm-video-server PRIVATE ws2_32)
++endif()
++if(MSVC)
++    target_compile_options(wemm-video-server PRIVATE /utf-8)
++endif()
++install(TARGETS wemm-video-server RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
+     target_link_libraries(ggml PUBLIC stdc++fs)
+     target_link_options(ggml PUBLIC "-Wl,--exclude-libs,libstdc++fs.a")
+diff --git a/native/src/wemm_video_server.cpp b/native/src/wemm_video_server.cpp
+new file mode 100644
+index 0000000..98d1c20
+--- /dev/null
++++ b/native/src/wemm_video_server.cpp
+@@ -0,0 +1,657 @@
++#ifdef _WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <winsock2.h>
++#include <windows.h>
++#else
++#include <csignal>
++#include <unistd.h>
++#endif
++
++#include "httplib.h"
++#include "ggml-backend.h"
++#include "llama.h"
++#include "mtmd.h"
++#include "mtmd-helper.h"
++#include "nlohmann/json.hpp"
++#include "native_audio_pipeline.h"
++#include "native_video.h"
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <iomanip>
++#include <iostream>
++#include <locale>
++#include <memory>
++#include <mutex>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++#include <thread>
++#include <vector>
++
++using json = nlohmann::ordered_json;
++namespace fs = std::filesystem;
++
++namespace {
++
++constexpr int kPortBindConflictExitCode = 98;
++
++struct ServerConfig {
++    std::string host = "127.0.0.1";
++    int port = 0;
++    std::string model_path;
++    std::string mmproj_path;
++    std::string audio_proj_path;
++    std::string instance_id;
++    std::string backend = "vulkan";
++    uint32_t parent_pid = 0;
++    int ubatch_size = 512;
++    int ctx_size = 8192;
++    int threads = 4;
++    int gpu_layers = -1;
++    int reasoning_budget = 0;
++    bool show_help = false;
++};
++
++void print_usage() {
++    std::cout
++        << "WeMM Video Resident HTTP Server (C++/ggml)\n"
++        << "  wemm-video-server --host 127.0.0.1 --port PORT --model MODEL.gguf --mmproj MMPROJ.gguf\n"
++        << "                    [--audio-proj AUDIO.gguf] [--reasoning-budget 0]\n"
++        << "                    [--instance-id UUID] [--parent-pid PID]\n"
++        << "                    [--backend cuda|vulkan|cpu] [--ubatch-size 512]\n"
++        << "                    [--ctx-size 8192] [--threads 4] [--gpu-layers, --n-gpu-layers <n>]\n"
++        << "                    [--help]\n";
++}
++
++ServerConfig parse_args(int argc, char ** argv) {
++    ServerConfig cfg;
++    for (int i = 1; i < argc; ++i) {
++        const std::string key = argv[i];
++        if (key == "--help" || key == "-h") {
++            cfg.show_help = true;
++            return cfg;
++        }
++        if (i + 1 >= argc) {
++            throw std::runtime_error("Missing value for option: " + key);
++        }
++        const std::string val = argv[++i];
++        if (key == "--host") cfg.host = val;
++        else if (key == "--port") cfg.port = std::stoi(val);
++        else if (key == "--model" || key == "-m") cfg.model_path = val;
++        else if (key == "--mmproj") cfg.mmproj_path = val;
++        else if (key == "--audio-proj") cfg.audio_proj_path = val;
++        else if (key == "--instance-id") cfg.instance_id = val;
++        else if (key == "--parent-pid") cfg.parent_pid = static_cast<uint32_t>(std::stoul(val));
++        else if (key == "--backend") cfg.backend = val;
++        else if (key == "--ubatch-size" || key == "--batch") cfg.ubatch_size = std::stoi(val);
++        else if (key == "--ctx-size" || key == "--context") cfg.ctx_size = std::stoi(val);
++        else if (key == "--threads") cfg.threads = std::stoi(val);
++        else if (key == "--gpu-layers" || key == "--n-gpu-layers") cfg.gpu_layers = std::stoi(val);
++        else if (key == "--reasoning-budget") cfg.reasoning_budget = std::stoi(val);
++        else throw std::runtime_error("Unknown option: " + key);
++    }
++    if (cfg.port <= 0 || cfg.port > 65535) {
++        throw std::runtime_error("Valid --port (1-65535) is required");
++    }
++    if (cfg.model_path.empty() || cfg.mmproj_path.empty()) {
++        throw std::runtime_error("--model and --mmproj are required");
++    }
++    if (cfg.gpu_layers < 0) {
++        cfg.gpu_layers = (cfg.backend == "cpu") ? 0 : 99;
++    }
++    return cfg;
++}
++
++uint32_t current_process_id() {
++#ifdef _WIN32
++    return static_cast<uint32_t>(GetCurrentProcessId());
++#else
++    return static_cast<uint32_t>(::getpid());
++#endif
++}
++
++#ifndef _WIN32
++bool is_parent_alive(uint32_t pid) {
++    if (pid == 0) return true;
++    return ::kill(static_cast<pid_t>(pid), 0) == 0;
++}
++#endif
++
++struct TempDirGuard {
++    fs::path dir;
++    explicit TempDirGuard(fs::path p) : dir(std::move(p)) {
++        fs::create_directories(dir);
++    }
++    ~TempDirGuard() {
++        std::error_code ec;
++        fs::remove_all(dir, ec);
++    }
++};
++
++void require(bool condition, const char * message) {
++    if (!condition) {
++        throw std::runtime_error(message);
++    }
++}
++
++std::string piece(const llama_vocab * vocab, llama_token token) {
++    std::vector<char> data(256);
++    int n = llama_token_to_piece(vocab, token, data.data(), int(data.size()), 0, false);
++    if (n < 0) {
++        data.resize(size_t(-n));
++        n = llama_token_to_piece(vocab, token, data.data(), int(data.size()), 0, false);
++    }
++    require(n >= 0, "cannot decode output token");
++    return std::string(data.data(), size_t(n));
++}
++
++bool run_ffmpeg_slice(const std::string & src, const std::string & dst,
++                      double start_sec, double end_sec, const std::string & log_path,
++                      bool reencode) {
++    if (!std::isfinite(start_sec) || !std::isfinite(end_sec) ||
++        start_sec < 0.0 || end_sec <= start_sec) {
++        return false;
++    }
++    std::string canonical_src;
++    try {
++        canonical_src = fs::canonical(src).string();
++    } catch (...) {
++        return false;
++    }
++    const double dur = std::max(0.1, end_sec - start_sec);
++    std::ostringstream ss_start, ss_dur;
++    ss_start.imbue(std::locale::classic());
++    ss_dur.imbue(std::locale::classic());
++    ss_start << std::fixed << std::setprecision(3) << start_sec;
++    ss_dur << std::fixed << std::setprecision(3) << dur;
++
++    std::vector<std::string> args = {
++        "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
++        "-ss", ss_start.str(), "-t", ss_dur.str(), "-i", canonical_src,
++        "-map", "0:v:0", "-map", "0:a?"
++    };
++    if (reencode) {
++        args.insert(args.end(), {"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"});
++    } else {
++        args.insert(args.end(), {"-c", "copy"});
++    }
++    args.push_back(dst);
++
++    try {
++        wemm_video::pipe_process proc(args, log_path);
++        proc.capture();
++        return fs::is_regular_file(dst) && fs::file_size(dst) > 0;
++    } catch (...) {
++        return false;
++    }
++}
++
++std::string trim_copy(const std::string & s) {
++    const auto first = s.find_first_not_of(" \t\r\n");
++    if (first == std::string::npos) return "";
++    const auto last = s.find_last_not_of(" \t\r\n");
++    return s.substr(first, last - first + 1);
++}
++
++std::string read_string(const json & obj, const char * key,
++                        const std::string & fallback = std::string()) {
++    if (!obj.is_object() || !obj.contains(key) || !obj.at(key).is_string()) return fallback;
++    return obj.at(key).get<std::string>();
++}
++
++std::vector<std::string> read_string_array(const json & obj, const char * key) {
++    std::vector<std::string> out;
++    if (!obj.is_object() || !obj.contains(key) || !obj.at(key).is_array()) return out;
++    for (const auto & item : obj.at(key)) {
++        if (item.is_string()) {
++            const auto t = trim_copy(item.get<std::string>());
++            if (!t.empty()) out.push_back(t);
++        }
++    }
++    return out;
++}
++
++json build_stage3_summary(const std::string & raw_text,
++                          double start_sec,
++                          double end_sec,
++                          int ctx_size,
++                          bool has_effective_audio) {
++    const std::string quality_preset = ctx_size >= 8192 ? "high" : "standard";
++    std::string cleaned = trim_copy(raw_text);
++    // Strip optional markdown code fences around JSON output
++    const auto brace_start = cleaned.find('{');
++    const auto brace_end = cleaned.rfind('}');
++    json parsed;
++    bool ok_json = false;
++    if (brace_start != std::string::npos && brace_end != std::string::npos && brace_end > brace_start) {
++        try {
++            parsed = json::parse(cleaned.substr(brace_start, brace_end - brace_start + 1));
++            ok_json = parsed.is_object();
++        } catch (...) {
++            ok_json = false;
++        }
++    }
++
++    const std::string summary_text = ok_json ? read_string(parsed, "summary", cleaned) : cleaned;
++    if (trim_copy(summary_text).empty()) {
++        throw std::runtime_error("empty Stage3 summary from model");
++    }
++
++    json segment;
++    if (ok_json) {
++        segment = {
++            {"startSec", start_sec},
++            {"endSec", end_sec},
++            {"summary", summary_text},
++            {"cameraMovement", read_string_array(parsed, "camera_movement")},
++            {"moodTags", read_string_array(parsed, "mood_tags")},
++            {"bgmDescription", read_string(parsed, "bgm_description")},
++            {"speechText", read_string(parsed, "speech_text")},
++            {"spokenKeywords", read_string_array(parsed, "spoken_keywords")},
++            {"anchorTimeSec", start_sec},
++        };
++    } else {
++        segment = {
++            {"startSec", start_sec},
++            {"endSec", end_sec},
++            {"summary", summary_text},
++            {"cameraMovement", json::array()},
++            {"moodTags", json::array()},
++            {"bgmDescription", ""},
++            {"speechText", ""},
++            {"spokenKeywords", json::array()},
++            {"anchorTimeSec", start_sec},
++        };
++    }
++
++    return {
++        {"schemaVersion", 1},
++        {"modelVer", "wemm-video-2b-q4_k_m"},
++        {"qualityPreset", quality_preset},
++        {"hasEffectiveAudio", has_effective_audio},
++        {"segments", json::array({segment})},
++    };
++}
++
++struct VideoEngine {
++    ServerConfig cfg;
++    std::unique_ptr<llama_model, decltype(&llama_model_free)> model{nullptr, llama_model_free};
++    std::unique_ptr<llama_context, decltype(&llama_free)> ctx{nullptr, llama_free};
++    std::unique_ptr<mtmd_context, decltype(&mtmd_free)> vision{nullptr, mtmd_free};
++    std::unique_ptr<wemm_audio::encoder> audio;
++    std::string loaded_audio_model;
++    int hidden = 0;
++    bool backend_initialized = false;
++    std::mutex infer_mu;
++    std::atomic<uint64_t> req_seq{0};
++
++    void shutdown() {
++        audio.reset();
++        vision.reset();
++        ctx.reset();
++        model.reset();
++    }
++
++    void load(std::atomic<double> & progress) {
++        progress.store(0.05);
++#ifdef _WIN32
++        if (!std::getenv("GGML_CUDA_DISABLE_GRAPHS")) _putenv_s("GGML_CUDA_DISABLE_GRAPHS", "1");
++        if (!std::getenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE")) _putenv_s("GGML_CUDA_CUBLAS_COMPUTE_TYPE", "f32");
++#else
++        if (!std::getenv("GGML_CUDA_DISABLE_GRAPHS")) setenv("GGML_CUDA_DISABLE_GRAPHS", "1", 0);
++        if (!std::getenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE")) setenv("GGML_CUDA_CUBLAS_COMPUTE_TYPE", "f32", 0);
++#endif
++        ggml_backend_load_all();
++        llama_backend_init();
++        backend_initialized = true;
++
++        auto mp = llama_model_default_params();
++        mp.n_gpu_layers = cfg.gpu_layers;
++        mp.progress_callback = [](float p, void * user_data) -> bool {
++            if (user_data) {
++                auto * prog = static_cast<std::atomic<double> *>(user_data);
++                const double clamped = std::clamp(static_cast<double>(p), 0.0, 1.0);
++                prog->store(0.05 + 0.40 * clamped);
++            }
++            return true;
++        };
++        mp.progress_callback_user_data = &progress;
++        model.reset(llama_model_load_from_file(cfg.model_path.c_str(), mp));
++        require(bool(model), "language model load failed");
++        progress.store(0.45);
++
++        auto cp = llama_context_default_params();
++        cp.n_ctx = cfg.ctx_size;
++        cp.n_batch = cp.n_ubatch = cfg.ubatch_size;
++        cp.n_threads = cp.n_threads_batch = cfg.threads;
++        cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
++        ctx.reset(llama_init_from_model(model.get(), cp));
++        require(bool(ctx), "language context allocation failed");
++        progress.store(0.65);
++
++        auto vp = mtmd_context_params_default();
++        vp.use_gpu = mp.n_gpu_layers != 0;
++        vp.n_threads = cfg.threads;
++        vp.image_min_tokens = 4;
++        vp.image_max_tokens = 768;
++        vp.warmup = false;
++        vp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
++        vision.reset(mtmd_init_from_file(cfg.mmproj_path.c_str(), model.get(), vp));
++        require(bool(vision) && mtmd_support_vision(vision.get()), "vision model load failed");
++        require(mtmd_decode_use_mrope(vision.get()), "expected MRoPE vision model");
++        hidden = llama_model_n_embd_inp(model.get());
++        progress.store(1.0);
++    }
++
++    std::string run_silent_video_infer(json & request, const std::string & work_dir, int max_new) {
++        if (!request.contains("native_prepared_media")) {
++            wemm_video::prepare(request, work_dir);
++        }
++        const std::string prompt = request.at("prompt").get<std::string>();
++        mtmd::bitmaps bitmaps;
++        auto options = mtmd_helper_init_opt_default();
++        for (const auto & media : request.at("native_prepared_media")) {
++            auto loaded = mtmd_helper_bitmap_init_from_file(
++                vision.get(), media.at("path").get<std::string>().c_str(), false, options);
++            require(loaded.bitmap && !loaded.video_ctx, "prepared native media must be RGB images");
++            const bool frame = media.value("video_frame", false);
++            mtmd_bitmap_set_mergeable(loaded.bitmap, frame);
++            if (frame) mtmd_bitmap_set_id(loaded.bitmap, media.at("id").get<std::string>().c_str());
++            bitmaps.entries.emplace_back(loaded.bitmap);
++        }
++
++        auto pointers = bitmaps.c_ptr();
++        mtmd_input_text text{prompt.data(), prompt.size(), false, true};
++        mtmd::input_chunks chunks(mtmd_input_chunks_init());
++        require(mtmd_tokenize(vision.get(), chunks.ptr.get(), &text,
++                              pointers.data(), pointers.size()) == 0,
++                "native tokenization failed");
++        bitmaps.entries.clear();
++
++        const size_t count = mtmd_input_chunks_size(chunks.ptr.get());
++        size_t n_tokens = 0;
++        for (size_t i = 0; i < count; ++i) {
++            n_tokens += mtmd_input_chunk_get_n_tokens(mtmd_input_chunks_get(chunks.ptr.get(), i));
++        }
++        require(n_tokens > 0 && n_tokens + size_t(max_new) <= llama_n_ctx(ctx.get()),
++                "context budget exceeded");
++
++        llama_memory_clear(llama_get_memory(ctx.get()), true);
++        llama_pos past = 0;
++        for (size_t i = 0; i < count; ++i) {
++            const auto * chunk = mtmd_input_chunks_get(chunks.ptr.get(), i);
++            const auto kind = mtmd_input_chunk_get_type(chunk);
++            if (kind == MTMD_INPUT_CHUNK_TYPE_TEXT) {
++                require(mtmd_helper_eval_chunk_single(
++                            vision.get(), ctx.get(), chunk, past, 0,
++                            cfg.ubatch_size, i + 1 == count, &past) == 0,
++                        "text prefill failed");
++            } else {
++                require(kind == MTMD_INPUT_CHUNK_TYPE_IMAGE, "unsupported chunk type");
++                require(mtmd_encode_chunk(vision.get(), chunk) == 0, "native vision encoding failed");
++                float * embeddings = mtmd_get_output_embd(vision.get());
++                require(embeddings != nullptr, "missing visual embeddings");
++                require(mtmd_helper_decode_image_chunk(
++                            vision.get(), ctx.get(), chunk, embeddings, past, 0,
++                            cfg.ubatch_size, &past, nullptr, nullptr) == 0,
++                        "visual prefill failed");
++            }
++        }
++
++        const auto * vocab = llama_model_get_vocab(model.get());
++        std::string output;
++        for (int step = 0; step < max_new; ++step) {
++            const float * logits = llama_get_logits_ith(ctx.get(), -1);
++            require(logits != nullptr, "missing logits");
++            llama_token token = std::max_element(logits, logits + llama_vocab_n_tokens(vocab)) - logits;
++            if (llama_vocab_is_eog(vocab, token)) break;
++            output += piece(vocab, token);
++            if (step + 1 == max_new) break;
++            llama_pos pos[4] = {past, past, past, 0};
++            ++past;
++            int32_t ns = 1;
++            llama_seq_id sid = 0;
++            llama_seq_id * seq = &sid;
++            int8_t need_logits = 1;
++            llama_batch batch{1, &token, nullptr, pos, &ns, &seq, &need_logits};
++            require(llama_decode(ctx.get(), batch) == 0, "generation decode failed");
++        }
++        return output;
++    }
++
++    json analyze_video(const std::string & media_path,
++                       double start_sec,
++                       double end_sec,
++                       int ctx_size,
++                       double fps,
++                       int max_frames,
++                       int total_pixels,
++                       bool thinking) {
++        std::lock_guard<std::mutex> lock(infer_mu);
++        require(fs::is_regular_file(media_path), "media_path does not exist");
++        const uint64_t seq = ++req_seq;
++        TempDirGuard work(fs::temp_directory_path() /
++                          ("wemm-video-" + std::to_string(current_process_id()) + "-" +
++                           std::to_string(seq) + "-" + std::to_string(cfg.port)));
++        const fs::path clip_path = work.dir / "segment.mp4";
++        const std::string slice_log = (work.dir / "slice.log").string();
++        if (!run_ffmpeg_slice(media_path, clip_path.string(), start_sec, end_sec, slice_log, false)) {
++            require(run_ffmpeg_slice(media_path, clip_path.string(), start_sec, end_sec, slice_log, true),
++                    "codec_error: ffmpeg failed to slice video segment");
++        }
++
++        const std::string canonical_clip = fs::canonical(clip_path).string();
++        const std::string user_instruction =
++            "请用简体中文客观分析这段视频的画面与音频，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
++            "{\"summary\":\"1-2句画面与声音摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
++            "\"bgm_description\":\"背景音乐或环境音描述\",\"speech_text\":\"清晰人声对白转写（无则空串）\","
++            "\"spoken_keywords\":[\"口语关键词\"]}";
++        const std::string assistant_prefix =
++            (!thinking || cfg.reasoning_budget == 0) ? "<think>\n\n</think>\n\n" : "";
++        const std::string prompt =
++            "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
++            "<|im_start|>user\n<__media__>\n" + user_instruction + "<|im_end|>\n"
++            "<|im_start|>assistant\n" + assistant_prefix;
++
++        const int max_new = 512;
++        bool has_effective_audio = false;
++        std::string generated_text;
++
++        if (!cfg.audio_proj_path.empty() && fs::is_regular_file(cfg.audio_proj_path)) {
++            try {
++                const fs::path av_dir = work.dir / "av";
++                fs::create_directories(av_dir);
++                json av_req = {
++                    {"prompt", prompt},
++                    {"media", json::array({canonical_clip})},
++                    {"raw_video", canonical_clip},
++                    {"raw_audio", json::array({canonical_clip})},
++                    {"use_audio_in_video", true},
++                    {"timestamp_interval_sec", 1.0},
++                    {"audio_projector", fs::canonical(cfg.audio_proj_path).string()},
++                    {"audio_compute", "bf16"},
++                    {"max_new_tokens", max_new},
++                    {"fps", fps},
++                    {"max_frames", max_frames},
++                    {"total_pixels", total_pixels},
++                    {"save_embeddings", false},
++                };
++                const auto av_res = wemm_audio::infer(
++                    av_req, av_dir.string(), model.get(), ctx.get(), vision.get(),
++                    cfg.gpu_layers, cfg.threads, cfg.ubatch_size, false,
++                    audio, loaded_audio_model);
++                generated_text = av_res.value("text", std::string());
++                has_effective_audio = true;
++            } catch (...) {
++                // Silent clip or audio stream unavailable -> fall back to visual-only analysis
++                has_effective_audio = false;
++            }
++        }
++
++        if (!has_effective_audio) {
++            const fs::path vid_dir = work.dir / "vid";
++            fs::create_directories(vid_dir);
++            json vid_req = {
++                {"prompt", prompt},
++                {"media", json::array({canonical_clip})},
++                {"raw_video", canonical_clip},
++                {"max_new_tokens", max_new},
++                {"fps", fps},
++                {"max_frames", max_frames},
++                {"total_pixels", total_pixels},
++                {"save_embeddings", false},
++            };
++            generated_text = run_silent_video_infer(vid_req, vid_dir.string(), max_new);
++        }
++
++        return build_stage3_summary(generated_text, start_sec, end_sec, ctx_size, has_effective_audio);
++    }
++};
++
++}  // namespace
++
++int main(int argc, char ** argv) {
++    ServerConfig cfg;
++    try {
++        cfg = parse_args(argc, argv);
++        if (cfg.show_help) {
++            print_usage();
++            return 0;
++        }
++    } catch (const std::exception & e) {
++        std::cerr << e.what() << '\n';
++        return 2;
++    }
++
++    httplib::Server svr;
++    if (!svr.bind_to_port(cfg.host, cfg.port)) {
++        std::cerr << "Port bind failed on " << cfg.host << ":" << cfg.port << '\n';
++        return kPortBindConflictExitCode;
++    }
++
++    std::atomic<bool> ready{false};
++    std::atomic<bool> stopping{false};
++    std::atomic<double> progress{0.0};
++    VideoEngine engine;
++    engine.cfg = cfg;
++
++    svr.Get("/health", [&](const httplib::Request &, httplib::Response & res) {
++        if (!ready.load()) {
++            json body = {
++                {"status", "loading"},
++                {"apiVersion", 1},
++                {"slot", "wemm_video"},
++                {"backend", cfg.backend},
++                {"instanceId", cfg.instance_id},
++                {"progress", progress.load()},
++            };
++            res.status = 503;
++            res.set_content(body.dump(), "application/json");
++            return;
++        }
++        json body = {
++            {"status", "ok"},
++            {"apiVersion", 1},
++            {"slot", "wemm_video"},
++            {"backend", cfg.backend},
++            {"instanceId", cfg.instance_id},
++        };
++        res.status = 200;
++        res.set_content(body.dump(), "application/json");
++    });
++
++    svr.Post("/video-analyze", [&](const httplib::Request & req, httplib::Response & res) {
++        if (!ready.load()) {
++            res.status = 503;
++            res.set_content(json({{"error", "model_loading"}}).dump(), "application/json");
++            return;
++        }
++        try {
++            const auto body = json::parse(req.body);
++            const std::string media_path = body.at("media_path").get<std::string>();
++            const double start_sec = body.value("start_sec", 0.0);
++            const double end_sec = body.value("end_sec", 30.0);
++            const int ctx_size = body.value("ctx_size", 4096);
++            const double fps = body.value("fps", 1.0);
++            const int max_frames = body.value("max_frames", 16);
++            const int total_pixels = body.value("total_pixels", 262144);
++            const bool thinking = body.value("thinking", false);
++            const auto summary = engine.analyze_video(
++                media_path, start_sec, end_sec, ctx_size, fps, max_frames, total_pixels, thinking);
++            res.status = 200;
++            res.set_content(summary.dump(-1, ' ', false, json::error_handler_t::replace),
++                            "application/json");
++        } catch (const std::exception & e) {
++            res.status = 500;
++            res.set_content(json({{"error", e.what()}}).dump(), "application/json");
++        }
++    });
++
++    std::thread http_thread([&]() { svr.listen_after_bind(); });
++    svr.wait_until_ready();
++
++    std::thread watchdog_thread([&]() {
++        if (cfg.parent_pid == 0) {
++            return;
++        }
++#ifdef _WIN32
++        HANDLE parent_handle = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(cfg.parent_pid));
++        if (!parent_handle) {
++            if (GetLastError() != ERROR_ACCESS_DENIED) {
++                stopping.store(true);
++                svr.stop();
++            }
++            return;
++        }
++        while (!stopping.load()) {
++            if (WaitForSingleObject(parent_handle, 1000) != WAIT_TIMEOUT) {
++                stopping.store(true);
++                svr.stop();
++                break;
++            }
++        }
++        CloseHandle(parent_handle);
++#else
++        while (!stopping.load()) {
++            std::this_thread::sleep_for(std::chrono::seconds(1));
++            if (!is_parent_alive(cfg.parent_pid)) {
++                stopping.store(true);
++                svr.stop();
++                break;
++            }
++        }
++#endif
++    });
++
++    int exit_code = 0;
++    try {
++        engine.load(progress);
++        ready.store(true);
++    } catch (const std::exception & e) {
++        std::cerr << "Model load failed: " << e.what() << '\n';
++        exit_code = 1;
++        stopping.store(true);
++        svr.stop();
++    }
++
++    if (http_thread.joinable()) http_thread.join();
++    stopping.store(true);
++    if (watchdog_thread.joinable()) watchdog_thread.join();
++    engine.shutdown();
++    if (engine.backend_initialized) {
++        llama_backend_free();
++    }
++    return exit_code;
++}
+diff --git a/native/wemm_utf8.manifest b/native/wemm_utf8.manifest
+new file mode 100644
+index 0000000..bddb2d9
+--- /dev/null
++++ b/native/wemm_utf8.manifest
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
++<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
++  <application xmlns="urn:schemas-microsoft-com:asm.v3">
++    <windowsSettings>
++      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
++    </windowsSettings>
++  </application>
++</assembly>

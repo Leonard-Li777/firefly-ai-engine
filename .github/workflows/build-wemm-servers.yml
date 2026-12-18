@@ -57,32 +57,40 @@ jobs:
             upstream_repo: 'Tencent/WeMM-Embedding'
             upstream_commit: 'a1935e10a486ad57efc626a1469ca3ca68dd3ac1'
             patch_file: 'scripts/wemm-patches/wemm-embedding-win32-ffmpeg8.patch'
+            server_patch_file: 'scripts/wemm-patches/wemm-embedding-resident-server.patch'
             cmake_subdir: 'runtime/gguf'
-            target_exe: 'wemm-native-embed.exe'
+            target_exe: 'wemm-embed-server.exe'
+            required_audio_flag: '--audio-gguf'
             backend_dll: 'ggml-vulkan.dll'
           - resource_id: 'wemm-embed-server'
             backend: 'cuda'
             upstream_repo: 'Tencent/WeMM-Embedding'
             upstream_commit: 'a1935e10a486ad57efc626a1469ca3ca68dd3ac1'
             patch_file: 'scripts/wemm-patches/wemm-embedding-win32-ffmpeg8.patch'
+            server_patch_file: 'scripts/wemm-patches/wemm-embedding-resident-server.patch'
             cmake_subdir: 'runtime/gguf'
-            target_exe: 'wemm-native-embed.exe'
+            target_exe: 'wemm-embed-server.exe'
+            required_audio_flag: '--audio-gguf'
             backend_dll: 'ggml-cuda.dll'
           - resource_id: 'wemm-video-server'
             backend: 'vulkan'
             upstream_repo: 'Tencent/WeMM-Video'
             upstream_commit: 'c076ad2b6b58d5233e5d103f5b0d504755898d1c'
             patch_file: 'scripts/wemm-patches/wemm-video-win32-ffmpeg8.patch'
+            server_patch_file: 'scripts/wemm-patches/wemm-video-resident-server.patch'
             cmake_subdir: 'native'
-            target_exe: 'wemm-native.exe'
+            target_exe: 'wemm-video-server.exe'
+            required_audio_flag: '--audio-proj'
             backend_dll: 'ggml-vulkan.dll'
           - resource_id: 'wemm-video-server'
             backend: 'cuda'
             upstream_repo: 'Tencent/WeMM-Video'
             upstream_commit: 'c076ad2b6b58d5233e5d103f5b0d504755898d1c'
             patch_file: 'scripts/wemm-patches/wemm-video-win32-ffmpeg8.patch'
+            server_patch_file: 'scripts/wemm-patches/wemm-video-resident-server.patch'
             cmake_subdir: 'native'
-            target_exe: 'wemm-native.exe'
+            target_exe: 'wemm-video-server.exe'
+            required_audio_flag: '--audio-proj'
             backend_dll: 'ggml-cuda.dll'
 
     steps:
@@ -109,14 +117,24 @@ jobs:
           Expand-Archive -Path $zipPath -DestinationPath $extractRoot -Force
           Move-Item -Path "$extractRoot\llama.cpp-$rev" -Destination "$PWD\llama.cpp" -Force
 
-      - name: Apply verified Windows & FFmpeg 8.x portability patch
+      - name: Apply verified Windows & Resident HTTP Server patches
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $patchAbs = (Resolve-Path "engine\${{ matrix.patch_file }}").Path
-          git -C upstream apply --check $patchAbs
-          git -C upstream apply $patchAbs
-          Write-Host "Applied patch: $patchAbs"
+          foreach ($relPatch in @('${{ matrix.patch_file }}', '${{ matrix.server_patch_file }}')) {
+            $patchAbs = (Resolve-Path "engine\$relPatch").Path
+            git -C upstream apply --check $patchAbs
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::[patch-gate] 补丁预检失败: $relPatch"
+              exit 1
+            }
+            git -C upstream apply $patchAbs
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "::error::[patch-gate] 补丁应用失败: $relPatch"
+              exit 1
+            }
+            Write-Host "Applied patch: $patchAbs"
+          }
 
       - name: Install Vulkan SDK
         if: matrix.backend == 'vulkan'
@@ -221,8 +239,8 @@ jobs:
           $stageDir = "$PWD\dist\$rid-$ver-win32-$backend-x64"
           New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-          # 仅拷贝 WeMM 运行时可执行文件与核心推理动态库，排除 llama-* CLI 工具及 *-impl.dll 冗余产物
-          Copy-Item -Path "$buildBin\wemm-*.exe" -Destination $stageDir -Force
+          # 仅拷贝目标常驻 Server 可执行文件与核心推理动态库，排除旧批处理 CLI 及 *-impl.dll 冗余产物
+          Copy-Item -Path "$buildBin\${{ matrix.target_exe }}" -Destination $stageDir -Force
           foreach ($dllPattern in @('ggml*.dll', 'llama.dll', 'mtmd.dll')) {
             Get-ChildItem -Path $buildBin -Filter $dllPattern -File | Copy-Item -Destination $stageDir -Force
           }
@@ -291,7 +309,25 @@ jobs:
             }
           }
 
-          # 写入包内构建清单（含 pinned commit 与文件 SHA-256）
+          # 常驻 HTTP Server CLI 契约机审门禁：严禁无 --port / --instance-id / --parent-pid 的批处理 CLI 产物被贴标 serverApi: 1
+          $serverExe = "$stageDir\${{ matrix.target_exe }}"
+          $helpOut = (& $serverExe --help 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host $helpOut
+            Write-Host "::error::[stage-gate] $serverExe --help 执行失败 (exit=$LASTEXITCODE)"
+            exit 1
+          }
+          $requiredFlags = @('--port', '--instance-id', '--parent-pid', '${{ matrix.required_audio_flag }}')
+          foreach ($flag in $requiredFlags) {
+            if ($helpOut -notmatch [regex]::Escape($flag)) {
+              Write-Host $helpOut
+              Write-Host "::error::[stage-gate] $serverExe --help 缺少常驻服务必需参数: $flag（拒绝签发 serverApi: 1）"
+              exit 1
+            }
+          }
+          Write-Host "[stage-gate] 常驻 HTTP Server CLI 契约校验通过: ${{ matrix.target_exe }} ($($requiredFlags -join ', '))"
+
+          # 写入包内构建清单（含 pinned commit、serverApi 与文件 SHA-256）
           $fileHashes = @()
           foreach ($f in (Get-ChildItem -LiteralPath $stageDir -File | Sort-Object Name)) {
             $h = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLower()
@@ -300,6 +336,7 @@ jobs:
           $pkgMeta = [ordered]@{
             resourceId = $rid
             version = $ver
+            serverApi = 1
             platform = 'win32-x64'
             backend = $backend
             upstreamRepo = '${{ matrix.upstream_repo }}'
