@@ -620,6 +620,8 @@ pub struct WeMMRunner {
     /// 槽位级启停串行锁，防止并发 spawn / stop 竞争导致子进程泄漏或发现文件错乱
     embed_lifecycle_lock: Arc<Mutex<()>>,
     video_lifecycle_lock: Arc<Mutex<()>>,
+    /// GPU 焦点租约生命周期串行锁（串行化 acquire / swap / release，杜绝 verify_lease_seq TOCTOU）
+    focus_lifecycle_lock: Arc<Mutex<()>>,
     /// 参数化显存档位配置
     profile: WeMMVramProfile,
     /// 心跳间隔（生产 3000ms，测试可缩短）
@@ -680,6 +682,7 @@ impl WeMMRunner {
             video_server: Arc::new(Mutex::new(None)),
             embed_lifecycle_lock: Arc::new(Mutex::new(())),
             video_lifecycle_lock: Arc::new(Mutex::new(())),
+            focus_lifecycle_lock: Arc::new(Mutex::new(())),
             heartbeat_interval_ms: profile.stream_heartbeat_interval_ms,
             profile,
         })
@@ -687,6 +690,10 @@ impl WeMMRunner {
 
     pub fn engine_boot_id(&self) -> &str {
         &self.engine_boot_id
+    }
+
+    pub fn focus_lifecycle_lock(&self) -> &Arc<Mutex<()>> {
+        &self.focus_lifecycle_lock
     }
 
     /// 配置 `userData` 目录（供发现文件写入/清理）

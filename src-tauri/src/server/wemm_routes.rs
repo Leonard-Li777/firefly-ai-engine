@@ -891,6 +891,8 @@ async fn post_wemm_focus_acquire(
         );
     }
 
+    let _focus_guard = runner.focus_lifecycle_lock().lock().await;
+
     match runner
         .controller()
         .start_wave(WEMM_JOB_KIND, req.wave_idx, Some(req.workspace_id.clone()))
@@ -952,7 +954,8 @@ async fn post_wemm_focus_swap(
         );
     }
 
-    // 必须先校验当前租约归属与纪元栅栏，严禁在校验前停服
+    // 在焦点生命周期串行锁内校验当前租约归属与纪元栅栏，并原子执行停服 + swap_wave，杜绝 TOCTOU
+    let _focus_guard = runner.focus_lifecycle_lock().lock().await;
     if !runner
         .arbiter()
         .verify_lease_seq(&req.lease_id, &req.lease_seq)
@@ -1045,15 +1048,36 @@ async fn post_wemm_focus_heartbeat(
 
 /// `POST /api/wemm/focus/release`
 /// 卸载/维护前停服双 WeMM 常驻子进程并回收 GPU 焦点租约（需有效 `X-Firefly-Engine-Token`）。
-/// 若请求体携带 `(lease_id, lease_seq)` 则按纪元栅栏做条件释放，不匹配当前持有者时幂等跳过，防止旧任务延迟释放误撤新租约。
+/// - 空体（0 字节）：保留卸载/维护态无条件释放；
+/// - 非空体：严格反序列化 `WemmFocusReleaseRequest` 并要求成对携带有效 `(lease_id, lease_seq)`，
+///   畸形或缺失字段一律返回 400（绝不退化为无条件强拆）；不匹配当前持有者时幂等跳过。
 async fn post_wemm_focus_release(
     State(state): State<AppState>,
     headers: HeaderMap,
-    body: Option<Json<WemmFocusReleaseRequest>>,
+    body_bytes: Bytes,
 ) -> Response {
-    let fallback_id = body
+    let parsed_req: Option<WemmFocusReleaseRequest> = if body_bytes.is_empty() {
+        None
+    } else {
+        match serde_json::from_slice::<WemmFocusReleaseRequest>(&body_bytes) {
+            Ok(req) => Some(req),
+            Err(err) => {
+                let req_id = extract_request_id(&headers, "focus_release");
+                let runner = state.coordinator.wemm_runner.clone();
+                if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+                    return resp;
+                }
+                return error_response(
+                    &req_id,
+                    WeMMErrorKind::SchemaError(format!("focus/release 请求体非法: {}", err)),
+                );
+            }
+        }
+    };
+
+    let fallback_id = parsed_req
         .as_ref()
-        .and_then(|Json(b)| b.request_id.as_deref())
+        .and_then(|b| b.request_id.as_deref())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("focus_release");
     let req_id = extract_request_id(&headers, fallback_id);
@@ -1062,19 +1086,40 @@ async fn post_wemm_focus_release(
         return resp;
     }
 
-    if let Some(Json(ref rel)) = body {
-        if let (Some(lid), Some(lseq)) = (rel.lease_id.as_deref(), rel.lease_seq.as_ref()) {
-            if !runner.arbiter().verify_lease_seq(lid, lseq).await {
-                return (
-                    StatusCode::OK,
-                    Json(json!({
-                        "ok": true,
-                        "skipped": true,
-                        "reason": "stale_lease",
-                    })),
-                )
-                    .into_response();
+    let fenced_lease: Option<(String, LeaseSeq)> = if let Some(rel) = parsed_req {
+        match (rel.lease_id, rel.lease_seq) {
+            (Some(lid), Some(lseq))
+                if !lid.trim().is_empty() && !lseq.boot_id.trim().is_empty() =>
+            {
+                Some((lid, lseq))
             }
+            _ => {
+                return error_response(
+                    &req_id,
+                    WeMMErrorKind::SchemaError(
+                        "非空 focus/release 请求体必须成对提供有效的 lease_id 与 lease_seq.bootId"
+                            .to_string(),
+                    ),
+                );
+            }
+        }
+    } else {
+        None
+    };
+
+    let _focus_guard = runner.focus_lifecycle_lock().lock().await;
+
+    if let Some((ref lid, ref lseq)) = fenced_lease {
+        if !runner.arbiter().verify_lease_seq(lid, lseq).await {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "skipped": true,
+                    "reason": "stale_lease",
+                })),
+            )
+                .into_response();
         }
     }
 
@@ -1929,14 +1974,69 @@ mod tests {
                 .unwrap();
         assert!(va_text.contains("\"type\":\"result\""));
 
-        // 6. POST /api/wemm/focus/release
+        // 6. POST /api/wemm/focus/release 边界验证：畸形体返回 400、旧租约幂等跳过、匹配租约正常释放
+        let r_rel_malformed = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/release")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from("{bad json"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_rel_malformed.status(), StatusCode::BAD_REQUEST);
+
+        let r_rel_partial = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/release")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "lease_id": lease_id_w1 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_rel_partial.status(), StatusCode::BAD_REQUEST);
+
+        let r_rel_stale = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/release")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "lease_id": lease_id, "lease_seq": lease_seq }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_rel_stale.status(), StatusCode::OK);
+        let stale_body: serde_json::Value = serde_json::from_slice(
+            &r_rel_stale.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(stale_body["skipped"], true);
+
         let r_rel = app
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/api/wemm/focus/release")
                     .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
-                    .body(Body::empty())
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "lease_id": lease_id_w1, "lease_seq": lease_seq_w1 }).to_string(),
+                    ))
                     .unwrap(),
             )
             .await
