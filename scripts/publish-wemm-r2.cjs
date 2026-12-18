@@ -319,28 +319,31 @@ async function main(argv = process.argv.slice(2)) {
         }
       }
       if (typeof cdnPurge.isConfigured === 'function' && cdnPurge.isConfigured()) {
+        const safePurge = async (label, assets, prefix) => {
+          try {
+            const res = await cdnPurge.purgeUploadedAssets(assets, { prefix })
+            logPurgeResult(label, res)
+          } catch (err) {
+            log(`⚠ CDN 刷新 ${label} 抛出异常（继续执行后续刷新）: ${err.message}`)
+          }
+        }
         if (opts.force) {
           const verAssets = entries.map(e => ({ name: e.fileName, sha256: e.sha256 }))
           if (verAssets.length > 0) {
-            const verPurge = await cdnPurge.purgeUploadedAssets(verAssets, {
-              prefix: `wemm-servers/${version}`
-            })
-            logPurgeResult(`强制覆盖包 wemm-servers/${version}/*`, verPurge)
+            await safePurge(
+              `强制覆盖包 wemm-servers/${version}/*`,
+              verAssets,
+              `wemm-servers/${version}`
+            )
           }
           const frAssets = entries
             .filter(e => e.backend === 'vulkan')
             .map(e => ({ name: `${e.resourceId}-${version}-win32-x64.zip`, sha256: e.sha256 }))
           if (frAssets.length > 0) {
-            const frPurge = await cdnPurge.purgeUploadedAssets(frAssets, {
-              prefix: 'firefly-resources'
-            })
-            logPurgeResult('强制覆盖包 firefly-resources/*', frPurge)
+            await safePurge('强制覆盖包 firefly-resources/*', frAssets, 'firefly-resources')
           }
         }
-        const latestPurge = await cdnPurge.purgeUploadedAssets([{ name: 'latest.json' }], {
-          prefix: 'wemm-servers'
-        })
-        logPurgeResult('latest.json', latestPurge)
+        await safePurge('latest.json', [{ name: 'latest.json' }], 'wemm-servers')
       } else {
         log('ℹ 未配置 CDN 刷新凭证，latest.json 将按 60s TTL 自动过期')
       }

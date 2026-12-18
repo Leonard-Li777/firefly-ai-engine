@@ -74,7 +74,25 @@ jobs:
             echo "::error::检查 GitHub Release '${TAG}' 失败（非 404 错误，已阻断防止误放行）: ${GH_ERR}"
             exit 1
           fi
-          LIVE_VER=$(curl -fsSL --max-time 10 -H 'Cache-Control: no-cache' "https://download.iocn.cn/wemm-servers/latest.json?t=$(date +%s)" 2>/dev/null | node -e "const fs=require('fs');try{const d=JSON.parse(fs.readFileSync(0,'utf8'));process.stdout.write(String(d.version||''));}catch{}" || true)
+          set +e
+          CURL_OUT=$(curl -sS --max-time 10 -H 'Cache-Control: no-cache' -w "\n%{http_code}" "https://download.iocn.cn/wemm-servers/latest.json?t=$(date +%s)" 2>&1)
+          CURL_RC=$?
+          set -e
+          LIVE_VER=""
+          if [ "$CURL_RC" -ne 0 ]; then
+            echo "::warning::无法连接 R2 latest.json（curl exit=${CURL_RC}），跳过 R2 线上版本比对，仅依赖 GitHub Release 门禁"
+          else
+            HTTP_CODE=$(printf '%s' "$CURL_OUT" | tail -n 1)
+            BODY=$(printf '%s' "$CURL_OUT" | sed '$d')
+            if [ "$HTTP_CODE" = "200" ]; then
+              LIVE_VER=$(printf '%s' "$BODY" | node -e "const fs=require('fs');try{const d=JSON.parse(fs.readFileSync(0,'utf8'));process.stdout.write(String(d.version||''));}catch{process.exit(2)}" || true)
+              if [ -z "$LIVE_VER" ]; then
+                echo "::warning::R2 latest.json 返回 HTTP 200 但解析 version 失败，请人工确认线上清单完整性"
+              fi
+            elif [ "$HTTP_CODE" != "404" ]; then
+              echo "::warning::R2 latest.json 返回异常状态码 HTTP ${HTTP_CODE}，跳过 R2 线上版本比对"
+            fi
+          fi
           if [ -n "$LIVE_VER" ] && [ "$LIVE_VER" = "$WEMM_VERSION" ]; then
             echo "::error::R2 线上 latest.json 当前已发布版本号 '${LIVE_VER}'！请递增 wemm_version 以防 CDN 缓存污染。"
             exit 1
