@@ -4,10 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       wemm_version:
-        description: 'WeMM 双 Server 发布版本号（如 v1.0.0）'
+        description: 'WeMM 双 Server 发布版本号（必须递增，如 v1.1.0）'
         required: true
         type: string
-        default: 'v1.0.0'
       cuda_architectures:
         description: 'CUDA 多架构列表（分号分隔）'
         required: false
@@ -43,10 +42,50 @@ env:
   LLAMA_CPP_PINNED_COMMIT: '88aaf325a7026ac1127d0897394b0a3d6413dc2a'
 
 jobs:
+  # 5 秒前置版本号防撞门禁：未勾选 force_publish 时严禁复用已发布版本号，避免浪费 25 分钟编译或撞 CDN 旧缓存
+  preflight-version:
+    name: Preflight Version Guard (${{ inputs.wemm_version }})
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate SemVer & Prevent Accidental Version Reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEMM_VERSION: ${{ inputs.wemm_version }}
+          FORCE_PUBLISH: ${{ inputs.force_publish }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$WEMM_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::非法版本号 '$WEMM_VERSION'，必须符合 SemVer 格式（例如 v1.1.0 或 v1.1.0-rc.1）"
+            exit 1
+          fi
+          if [ "$FORCE_PUBLISH" = "true" ]; then
+            echo "force_publish=true，跳过已存在版本号拦截（将强制覆盖并触发 CDN 刷新）"
+            exit 0
+          fi
+          TAG="wemm-servers-${WEMM_VERSION}"
+          set +e
+          GH_ERR=$(gh release view "$TAG" -R "${GITHUB_REPOSITORY}" 2>&1)
+          GH_RC=$?
+          set -e
+          if [ "$GH_RC" -eq 0 ]; then
+            echo "::error::GitHub Release '${TAG}' 已存在！每次更新 .exe 请递增 wemm_version（例如升至下一补丁/次版本号），或仅在确需覆盖时显式勾选 force_publish。"
+            exit 1
+          elif ! echo "$GH_ERR" | grep -qi "release not found"; then
+            echo "::error::检查 GitHub Release '${TAG}' 失败（非 404 错误，已阻断防止误放行）: ${GH_ERR}"
+            exit 1
+          fi
+          LIVE_VER=$(curl -fsSL --max-time 10 -H 'Cache-Control: no-cache' "https://download.iocn.cn/wemm-servers/latest.json?t=$(date +%s)" 2>/dev/null | node -e "const fs=require('fs');try{const d=JSON.parse(fs.readFileSync(0,'utf8'));process.stdout.write(String(d.version||''));}catch{}" || true)
+          if [ -n "$LIVE_VER" ] && [ "$LIVE_VER" = "$WEMM_VERSION" ]; then
+            echo "::error::R2 线上 latest.json 当前已发布版本号 '${LIVE_VER}'！请递增 wemm_version 以防 CDN 缓存污染。"
+            exit 1
+          fi
+          echo "Preflight passed: version=${WEMM_VERSION} (current R2 latest=${LIVE_VER:-none})"
+
   # 严格遵守 Spec v1.10.0 NEVER #1：两套 WeMM Server 各自在完全隔离的 job 与目录中独立编译链接，
   # 严禁共享 DLL 或合并动态库；模型 GGUF 权重走引擎 HuggingFace/ModelScope 下载模式，不纳入私仓。
   build-matrix:
     name: Build ${{ matrix.resource_id }} (win32-${{ matrix.backend }}-x64)
+    needs: [preflight-version]
     runs-on: windows-2025
     strategy:
       fail-fast: false
@@ -551,4 +590,5 @@ jobs:
             -R Leonard-Li777/firefly-resources \
             --ref release \
             -f wemm_version="${{ inputs.wemm_version }}" \
-            -f source_sha="${{ github.sha }}"
+            -f source_sha="${{ github.sha }}" \
+            -f force_publish="${{ inputs.force_publish }}"

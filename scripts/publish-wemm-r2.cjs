@@ -301,6 +301,52 @@ async function main(argv = process.argv.slice(2)) {
       }
     )
     log('↑ R2 wemm-servers/latest.json 已更新')
+
+    // 若已配置 Cloudflare / EdgeOne 凭证，自动精准刷新缓存（--force 时先刷新被覆盖的 ZIP，再刷新 latest.json，避免客户端读到新哈希却下到旧缓存包）
+    try {
+      const cdnPurge = require(path.join(frDir, 'lib/cdn-purge'))
+      const logPurgeResult = (label, res) => {
+        const cfPurged = res?.cloudflare?.purged ?? 0
+        const eoPurged = res?.edgeone?.purged ?? 0
+        const cfErrors = Array.isArray(res?.cloudflare?.errors) ? res.cloudflare.errors : []
+        const eoErrors = Array.isArray(res?.edgeone?.errors) ? res.edgeone.errors : []
+        log(`♻ CDN 刷新 ${label} 完成 (cf=${cfPurged}, eo=${eoPurged})`)
+        if (cfErrors.length > 0) {
+          log(`⚠ Cloudflare 刷新 ${label} 存在部分错误: ${cfErrors.join('; ')}`)
+        }
+        if (eoErrors.length > 0) {
+          log(`⚠ EdgeOne 刷新 ${label} 存在部分错误: ${eoErrors.join('; ')}`)
+        }
+      }
+      if (typeof cdnPurge.isConfigured === 'function' && cdnPurge.isConfigured()) {
+        if (opts.force) {
+          const verAssets = entries.map(e => ({ name: e.fileName, sha256: e.sha256 }))
+          if (verAssets.length > 0) {
+            const verPurge = await cdnPurge.purgeUploadedAssets(verAssets, {
+              prefix: `wemm-servers/${version}`
+            })
+            logPurgeResult(`强制覆盖包 wemm-servers/${version}/*`, verPurge)
+          }
+          const frAssets = entries
+            .filter(e => e.backend === 'vulkan')
+            .map(e => ({ name: `${e.resourceId}-${version}-win32-x64.zip`, sha256: e.sha256 }))
+          if (frAssets.length > 0) {
+            const frPurge = await cdnPurge.purgeUploadedAssets(frAssets, {
+              prefix: 'firefly-resources'
+            })
+            logPurgeResult('强制覆盖包 firefly-resources/*', frPurge)
+          }
+        }
+        const latestPurge = await cdnPurge.purgeUploadedAssets([{ name: 'latest.json' }], {
+          prefix: 'wemm-servers'
+        })
+        logPurgeResult('latest.json', latestPurge)
+      } else {
+        log('ℹ 未配置 CDN 刷新凭证，latest.json 将按 60s TTL 自动过期')
+      }
+    } catch (purgeErr) {
+      log(`⚠ CDN 缓存刷新异常（不影响 R2 上传结果）: ${purgeErr.message}`)
+    }
   } else {
     log('[dry-run] latest.json 预览:\n' + JSON.stringify(latestManifest, null, 2))
   }
