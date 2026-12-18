@@ -5,8 +5,7 @@ import {
   Boxes,
   Sliders,
   LayoutDashboard,
-  Download,
-  X,
+  AlertTriangle,
   Terminal,
   Bot,
   ExternalLink
@@ -204,15 +203,9 @@ export const App: React.FC = () => {
     }
   }, [models, isFirstUseModelsEmpty])
 
-  // 全局引导横幅：首次使用（无任何已下载模型）且未完成首次下载提交时显示；
-  // 点击直达模型管理，会话内可关闭（不持久化，下次启动若仍未下载会再出现）
-  const [guideBannerDismissed, setGuideBannerDismissed] = useState(false)
-  const showFirstUseBanner =
-    Array.isArray(models) &&
-    models.length > 0 &&
-    isFirstUseModelsEmpty &&
-    !guideBannerDismissed &&
-    !hasCompletedModelGuideDownload()
+  // 全局常驻警告横幅：只要本机无任何已下载模型就持续显示（不可关闭，也不受历史引导完成状态影响），
+  // 直至至少下载完成一个模型后自动消失
+  const showFirstUseBanner = isFirstUseModelsEmpty
 
   // Desktop 经 /api/engine/open-ui 触发的导航意图：error=错误分析侧边栏，logs=运行日志，models=模型管理
   useEffect(() => {
@@ -494,36 +487,31 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      {/* 首次使用全局引导横幅：本机无任何已下载模型时显示，点击直达模型管理 */}
+      {/* 全局常驻警告横幅：本机无任何已下载模型时持续显示，点击直达模型管理 */}
       {showFirstUseBanner && (
-        <div className="shrink-0 z-30 bg-primary/5 border-b border-primary/20 px-6 py-2.5 shadow-2xs">
+        <div
+          role="alert"
+          data-testid="first-use-no-model-banner"
+          className="shrink-0 z-30 bg-amber-500/15 border-b border-amber-500/35 px-6 py-2.5 shadow-2xs"
+        >
           <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <Download className="h-4 w-4 text-primary shrink-0" />
-              <span className="text-xs font-semibold text-foreground truncate">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span className="text-xs font-semibold text-amber-900 dark:text-amber-200 truncate">
                 {t('欢迎使用萤核AI引擎！首次使用请先下载一个模型，才能启动本地AI推理服务。')}
               </span>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {/* 已在模型管理页时无需跳转按钮，仅保留关闭 */}
-              {activeMainTab !== 'models' && (
+            {activeMainTab !== 'models' && (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-xs"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 text-white hover:bg-amber-600 dark:bg-amber-500 dark:text-amber-950 dark:hover:bg-amber-400 transition-colors shadow-xs"
                   onClick={() => setActiveMainTab('models')}
                 >
                   {t('前往下载模型')}
                 </button>
-              )}
-              <button
-                type="button"
-                className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-muted-foreground/60 hover:text-foreground hover:bg-muted/60 transition-colors"
-                title={t('暂不引导')}
-                onClick={() => setGuideBannerDismissed(true)}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}
