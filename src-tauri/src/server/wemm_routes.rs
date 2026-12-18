@@ -565,14 +565,14 @@ async fn post_wemm_video_analyze(
     }
     if !matches!(req.ctx_size, 4096 | 8192)
         || req.fps != 1
-        || !matches!(req.max_frames, 16 | 32)
-        || !matches!(req.total_pixels, 262_144 | 524_288)
+        || !matches!(req.max_frames, 8 | 16 | 32)
+        || !matches!(req.total_pixels, 131_072 | 262_144 | 524_288)
         || req.end_sec <= req.start_sec
     {
         return error_response(
             &req_id,
             WeMMErrorKind::SchemaError(
-                "video-analyze 参数非法（要求 ctx_size: 4096|8192, fps: 1, max_frames: 16|32, total_pixels: 262144|524288）"
+                "video-analyze 参数非法（要求 ctx_size: 4096|8192, fps: 1, max_frames: 8|16|32, total_pixels: 131072|262144|524288）"
                     .to_string(),
             ),
         );

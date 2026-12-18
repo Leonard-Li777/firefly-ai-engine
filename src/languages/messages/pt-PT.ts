@@ -19,7 +19,6 @@ export default  {
     "457": "Integração de terceiros",
     "458": "Bem-vindo ao motor Firefly AI! Para uso pela primeira vez, baixe um modelo antes de iniciar o serviço local de inferência de IA.",
     "459": "Ir para baixar o modelo",
-    "460": "Ignorar por agora",
     "461": "Mecanismo atualizado e implantado com sucesso",
     "462": "O download não foi concluído normalmente",
     "463": "Falha no download do mecanismo",
@@ -575,5 +574,6 @@ export default  {
     "1720": "Crítico",
     "1721": "f16 (sem perdas / VRAM elevada)",
     "1722": "q8_0 (poupa 50% de VRAM · recomendado)",
-    "1723": "q4_0 (ultraleve)"
+    "1723": "q4_0 (ultraleve)",
+    "1749": "O processo de inferência foi encerrado inesperadamente ({detail}) enquanto estava em execução e está tentando se recuperar automaticamente."
 }

@@ -19,7 +19,6 @@ export default  {
     "457": "Third-party integration",
     "458": "Welcome to Firefly AI engine! For first-time use, please download a model before starting the local AI inference service.",
     "459": "Go to download model",
-    "460": "Skip for now",
     "461": "Engine updated and deployed successfully",
     "462": "Download did not complete normally",
     "463": "Engine download failed",
@@ -575,5 +574,6 @@ export default  {
     "1720": "Critical",
     "1721": "f16 (lossless / high VRAM)",
     "1722": "q8_0 (saves 50% VRAM · recommended)",
-    "1723": "q4_0 (ultra-lightweight)"
+    "1723": "q4_0 (ultra-lightweight)",
+    "1749": "The inference process unexpectedly exited ({detail}) while it was running and is trying to recover automatically."
 }

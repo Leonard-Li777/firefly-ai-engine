@@ -58,7 +58,7 @@ export const ModelBubbleGuide: React.FC<ModelBubbleGuideProps> = ({ onSessionDis
 
       <div className="flex items-center gap-2 mb-2 pr-6">
         <Lightbulb className="h-4 w-4 text-amber-500 shrink-0" />
-        <span className="text-sm font-bold text-foreground">{t('欢迎使用模型库')}</span>
+        <span className="text-sm font-bold text-foreground">{t('欢迎使用模型库，请至少选择一个语言模型下载')}</span>
       </div>
 
       <div className="space-y-1.5 text-xs text-muted-foreground">

@@ -10,7 +10,9 @@
     "fr-FR": "Moteur Firefly AI",
     "ko-KR": "Firefly AI 엔진",
     "$files": [
+      "src/App.tsx(10981-10991)",
       "src/App.tsx(11189-11199)",
+      "src/App.tsx(11374-11384)",
       "src/App.tsx(11582-11592)",
       "src/App.tsx(7592-7602)",
       "src/App.tsx(7807-7817)",
@@ -57,7 +59,9 @@
     "fr-FR": "Moteur d'inférence IA local indépendant à haute disponibilité et plateforme de gestion de modèles",
     "ko-KR": "독립형 고가용성 온디바이스 AI 추론 엔진 및 모델 관리 플랫폼",
     "$files": [
+      "src/App.tsx(11487-11513)",
       "src/App.tsx(11695-11721)",
+      "src/App.tsx(11739-11765)",
       "src/App.tsx(11947-11973)",
       "src/App.tsx(8131-8157)",
       "src/App.tsx(8346-8372)",
@@ -96,6 +100,7 @@
     "fr-FR": "Maquette de bac à sable",
     "ko-KR": "샌드박스 모의",
     "$files": [
+      "src/App.tsx(12053-12064)",
       "src/App.tsx(12261-12272)",
       "src/App.tsx(8389-8400)",
       "src/App.tsx(8604-8615)",
@@ -141,6 +146,7 @@
       "src/App.tsx(11067-11073)",
       "src/App.tsx(11173-11179)",
       "src/App.tsx(11434-11440)",
+      "src/App.tsx(13610-13616)",
       "src/App.tsx(13818-13824)",
       "src/App.tsx(9664-9670)",
       "src/App.tsx(9879-9885)",
@@ -187,6 +193,7 @@
       "src/App.tsx(11152-11162)",
       "src/App.tsx(11258-11268)",
       "src/App.tsx(11519-11529)",
+      "src/App.tsx(13695-13705)",
       "src/App.tsx(13903-13913)",
       "src/components/chat/local-chat-view.tsx(2387-2397)",
       "src/components/chat/local-chat-view.tsx(2445-2455)",
@@ -230,6 +237,7 @@
       "src/App.tsx(11237-11245)",
       "src/App.tsx(11343-11351)",
       "src/App.tsx(11604-11612)",
+      "src/App.tsx(13780-13788)",
       "src/App.tsx(13988-13996)",
       "src/App.tsx(9751-9759)",
       "src/App.tsx(9966-9974)",
@@ -274,6 +282,7 @@
       "src/App.tsx(11299-11306)",
       "src/App.tsx(11405-11412)",
       "src/App.tsx(11666-11673)",
+      "src/App.tsx(13842-13849)",
       "src/App.tsx(14050-14057)",
       "src/App.tsx(9811-9818)"
     ],
@@ -311,6 +320,7 @@
       "src/App.tsx(11330-11340)",
       "src/App.tsx(11436-11446)",
       "src/App.tsx(11697-11707)",
+      "src/App.tsx(13873-13883)",
       "src/App.tsx(14081-14091)",
       "src/App.tsx(9841-9851)",
       "src/components/chat/local-chat-view.tsx(4899-4909)",
@@ -406,6 +416,7 @@
       "src/App.tsx(12886-12897)",
       "src/App.tsx(12996-13007)",
       "src/App.tsx(13257-13268)",
+      "src/App.tsx(15433-15444)",
       "src/App.tsx(15641-15652)"
     ],
     "$id": 447,
@@ -443,6 +454,7 @@
       "src/App.tsx(12901-12912)",
       "src/App.tsx(13011-13022)",
       "src/App.tsx(13272-13283)",
+      "src/App.tsx(15448-15459)",
       "src/App.tsx(15656-15667)"
     ],
     "$id": 448,
@@ -480,6 +492,7 @@
       "src/App.tsx(13255-13261)",
       "src/App.tsx(13357-13363)",
       "src/App.tsx(13618-13624)",
+      "src/App.tsx(15794-15800)",
       "src/App.tsx(16002-16008)"
     ],
     "$id": 449,
@@ -517,6 +530,7 @@
       "src/App.tsx(13265-13271)",
       "src/App.tsx(13367-13373)",
       "src/App.tsx(13628-13634)",
+      "src/App.tsx(15804-15810)",
       "src/App.tsx(16012-16018)"
     ],
     "$id": 450,
@@ -554,6 +568,7 @@
       "src/App.tsx(13430-13440)",
       "src/App.tsx(13527-13537)",
       "src/App.tsx(13788-13798)",
+      "src/App.tsx(15964-15974)",
       "src/App.tsx(16172-16182)"
     ],
     "$id": 451,
@@ -593,7 +608,9 @@
       "src/App.tsx(14672-14679)",
       "src/App.tsx(14850-14857)",
       "src/App.tsx(15111-15118)",
+      "src/App.tsx(16730-16737)",
       "src/App.tsx(16938-16945)",
+      "src/App.tsx(17287-17294)",
       "src/App.tsx(17495-17502)"
     ],
     "$id": 452,
@@ -633,7 +650,9 @@
       "src/App.tsx(15316-15324)",
       "src/App.tsx(15563-15571)",
       "src/App.tsx(15824-15832)",
+      "src/App.tsx(17452-17460)",
       "src/App.tsx(17660-17668)",
+      "src/App.tsx(18000-18008)",
       "src/App.tsx(18208-18216)"
     ],
     "$id": 453,
@@ -670,6 +689,7 @@
       "src/App.tsx(15607-15614)",
       "src/App.tsx(15857-15864)",
       "src/App.tsx(16118-16125)",
+      "src/App.tsx(18294-18301)",
       "src/App.tsx(18502-18509)"
     ],
     "$id": 1210,
@@ -709,7 +729,9 @@
       "src/App.tsx(16345-16354)",
       "src/App.tsx(16635-16644)",
       "src/App.tsx(16896-16905)",
+      "src/App.tsx(18521-18530)",
       "src/App.tsx(18729-18738)",
+      "src/App.tsx(19072-19081)",
       "src/App.tsx(19280-19289)"
     ],
     "$id": 454,
@@ -749,7 +771,9 @@
       "src/App.tsx(17063-17076)",
       "src/App.tsx(17403-17416)",
       "src/App.tsx(17664-17677)",
+      "src/App.tsx(19239-19252)",
       "src/App.tsx(19447-19460)",
+      "src/App.tsx(19840-19853)",
       "src/App.tsx(20048-20061)",
       "src/components/chat/local-chat-view.tsx(1783-1796)",
       "src/components/chat/local-chat-view.tsx(1841-1854)",
@@ -792,9 +816,12 @@
       "src/App.tsx(17830-17838)",
       "src/App.tsx(18120-18128)",
       "src/App.tsx(18381-18389)",
+      "src/App.tsx(20006-20014)",
       "src/App.tsx(20214-20222)",
+      "src/App.tsx(20557-20565)",
       "src/App.tsx(20765-20773)",
       "src/components/logs/engine-logs-view.tsx(10151-10159)",
+      "src/components/logs/engine-logs-view.tsx(10317-10325)",
       "src/components/logs/engine-logs-view.tsx(9854-9862)"
     ],
     "$id": 456,
@@ -834,7 +861,9 @@
       "src/App.tsx(18556-18565)",
       "src/App.tsx(18851-18860)",
       "src/App.tsx(19112-19121)",
+      "src/App.tsx(20732-20741)",
       "src/App.tsx(20940-20949)",
+      "src/App.tsx(21288-21297)",
       "src/App.tsx(21496-21505)"
     ],
     "$id": 457,
@@ -872,6 +901,7 @@
       "src/App.tsx(18951-18992)",
       "src/App.tsx(19468-19509)",
       "src/App.tsx(19729-19770)",
+      "src/App.tsx(22048-22089)",
       "src/App.tsx(22113-22154)"
     ],
     "$id": 458,
@@ -909,6 +939,7 @@
       "src/App.tsx(19541-19551)",
       "src/App.tsx(20047-20057)",
       "src/App.tsx(20308-20318)",
+      "src/App.tsx(22634-22644)",
       "src/App.tsx(22692-22702)",
       "src/components/dashboard/dashboard-view.tsx(16933-16943)",
       "src/components/dashboard/dashboard-view.tsx(17488-17498)",
@@ -4244,7 +4275,9 @@
       "src/components/dashboard/dashboard-view.tsx(24318-24325)",
       "src/components/logs/engine-logs-view.tsx(15259-15266)",
       "src/components/logs/engine-logs-view.tsx(15683-15690)",
+      "src/components/logs/engine-logs-view.tsx(15722-15729)",
       "src/components/logs/engine-logs-view.tsx(21098-21105)",
+      "src/components/logs/engine-logs-view.tsx(21561-21568)",
       "src/components/logs/engine-logs-view.tsx(21640-21647)"
     ],
     "$id": 542,
@@ -10122,7 +10155,7 @@
       "ru-RU": "2b2c5b3a"
     }
   },
-  "欢迎使用模型库": {
+  "欢迎使用模型库，请至少选择一个语言模型下载": {
     "en-US": "Welcome to the model library",
     "es-ES": "Bienvenido a la biblioteca de modelos.",
     "ar-EG": "مرحبا بكم في المكتبة النموذجية",
@@ -10134,6 +10167,7 @@
     "ko-KR": "모델 라이브러리에 오신 것을 환영합니다.",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(1771-1782)",
+      "src/components/model/model-bubble-guide.tsx(1771-1796)",
       "src/components/model/model-bubble-guide.tsx(1831-1842)"
     ],
     "$id": 702,
@@ -10161,6 +10195,7 @@
     "ko-KR": "모델",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2105-2111)",
+      "src/components/model/model-bubble-guide.tsx(2119-2125)",
       "src/components/model/model-bubble-guide.tsx(2172-2178)"
     ],
     "$id": 703,
@@ -10188,6 +10223,7 @@
     "ko-KR": ": AI의 두뇌에 해당하는 수천 명의 사람들은 서로 다른 얼굴을 가지고 있으며 AI 모델도 서로 다른 능력을 가지고 있습니다.",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2134-2165)",
+      "src/components/model/model-bubble-guide.tsx(2148-2179)",
       "src/components/model/model-bubble-guide.tsx(2202-2233)"
     ],
     "$id": 704,
@@ -10215,6 +10251,7 @@
     "ko-KR": "지능",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2434-2442)",
+      "src/components/model/model-bubble-guide.tsx(2448-2456)",
       "src/components/model/model-bubble-guide.tsx(2508-2516)",
       "src/components/model/model-list-panel.tsx(12178-12186)",
       "src/components/model/model-list-panel.tsx(12253-12261)",
@@ -10277,6 +10314,7 @@
     "ko-KR": ": 모델의 지능수준(초등학교, 중학교, 고등학교, 대학교)을 나타냅니다. 인텔리전스 수준이 높을수록 분석 품질이 향상되지만 그에 따라 다운로드 양, 시간 소모 및 리소스 사용량도 높아집니다.",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2465-2525)",
+      "src/components/model/model-bubble-guide.tsx(2479-2539)",
       "src/components/model/model-bubble-guide.tsx(2540-2600)"
     ],
     "$id": 706,
@@ -10304,6 +10342,7 @@
     "ko-KR": "예상 비디오 메모리",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2760-2768)",
+      "src/components/model/model-bubble-guide.tsx(2774-2782)",
       "src/components/model/model-bubble-guide.tsx(2841-2849)",
       "src/components/model/model-download-popover.tsx(10185-10193)",
       "src/components/model/model-download-popover.tsx(10485-10493)",
@@ -10369,6 +10408,7 @@
     "ko-KR": ": 모델을 실행하는 데 필요한 대략적인 비디오 메모리(VRAM)를 나타냅니다. 로컬 비디오 메모리와 비교해 보세요. 빨간색 표시는 로컬 비디오 메모리가 초과되어 원활하게 실행될 수 없음을 나타냅니다.",
     "$files": [
       "src/components/model/model-bubble-guide.tsx(2791-2846)",
+      "src/components/model/model-bubble-guide.tsx(2805-2860)",
       "src/components/model/model-bubble-guide.tsx(2873-2928)"
     ],
     "$id": 708,
@@ -14780,7 +14820,9 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(10197-10202)",
       "src/components/logs/engine-logs-view.tsx(10501-10506)",
+      "src/components/logs/engine-logs-view.tsx(10660-10665)",
       "src/components/logs/engine-logs-view.tsx(25472-25477)",
+      "src/components/logs/engine-logs-view.tsx(25935-25940)",
       "src/components/logs/engine-logs-view.tsx(26107-26112)"
     ],
     "$id": 659,
@@ -14808,7 +14850,8 @@
     "ko-KR": "전체",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(10956-10962)",
-      "src/components/logs/engine-logs-view.tsx(11278-11284)"
+      "src/components/logs/engine-logs-view.tsx(11278-11284)",
+      "src/components/logs/engine-logs-view.tsx(11419-11425)"
     ],
     "$id": 660,
     "$reviewed": {
@@ -14835,7 +14878,8 @@
     "ko-KR": "오류",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(11498-11504)",
-      "src/components/logs/engine-logs-view.tsx(11830-11836)"
+      "src/components/logs/engine-logs-view.tsx(11830-11836)",
+      "src/components/logs/engine-logs-view.tsx(11961-11967)"
     ],
     "$id": 661,
     "$reviewed": {
@@ -14862,7 +14906,8 @@
     "ko-KR": "경고",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(12293-12299)",
-      "src/components/logs/engine-logs-view.tsx(12640-12646)"
+      "src/components/logs/engine-logs-view.tsx(12640-12646)",
+      "src/components/logs/engine-logs-view.tsx(12756-12762)"
     ],
     "$id": 662,
     "$reviewed": {
@@ -14889,7 +14934,8 @@
     "ko-KR": "로그 검색...",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(13039-13050)",
-      "src/components/logs/engine-logs-view.tsx(13402-13413)"
+      "src/components/logs/engine-logs-view.tsx(13402-13413)",
+      "src/components/logs/engine-logs-view.tsx(13502-13513)"
     ],
     "$id": 663,
     "$reviewed": {
@@ -14916,7 +14962,8 @@
     "ko-KR": "찾다",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(13801-13807)",
-      "src/components/logs/engine-logs-view.tsx(14184-14190)"
+      "src/components/logs/engine-logs-view.tsx(14184-14190)",
+      "src/components/logs/engine-logs-view.tsx(14264-14270)"
     ],
     "$id": 664,
     "$reviewed": {
@@ -14943,7 +14990,8 @@
     "ko-KR": "현재: 기본적으로 여러 줄 레이아웃 확장",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14407-14422)",
-      "src/components/logs/engine-logs-view.tsx(14808-14823)"
+      "src/components/logs/engine-logs-view.tsx(14808-14823)",
+      "src/components/logs/engine-logs-view.tsx(14870-14885)"
     ],
     "$id": 665,
     "$reviewed": {
@@ -14970,7 +15018,8 @@
     "ko-KR": "현재: 기본적으로 한 줄 생략",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14426-14439)",
-      "src/components/logs/engine-logs-view.tsx(14827-14840)"
+      "src/components/logs/engine-logs-view.tsx(14827-14840)",
+      "src/components/logs/engine-logs-view.tsx(14889-14902)"
     ],
     "$id": 666,
     "$reviewed": {
@@ -14997,7 +15046,8 @@
     "ko-KR": "여러 줄 확장",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14754-14762)",
-      "src/components/logs/engine-logs-view.tsx(15163-15171)"
+      "src/components/logs/engine-logs-view.tsx(15163-15171)",
+      "src/components/logs/engine-logs-view.tsx(15217-15225)"
     ],
     "$id": 667,
     "$reviewed": {
@@ -15024,7 +15074,8 @@
     "ko-KR": "한 줄로 접기",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14766-14774)",
-      "src/components/logs/engine-logs-view.tsx(15175-15183)"
+      "src/components/logs/engine-logs-view.tsx(15175-15183)",
+      "src/components/logs/engine-logs-view.tsx(15229-15237)"
     ],
     "$id": 668,
     "$reviewed": {
@@ -15051,7 +15102,8 @@
     "ko-KR": "전체 복사",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(15429-15437)",
-      "src/components/logs/engine-logs-view.tsx(15858-15866)"
+      "src/components/logs/engine-logs-view.tsx(15858-15866)",
+      "src/components/logs/engine-logs-view.tsx(15892-15900)"
     ],
     "$id": 669,
     "$reviewed": {
@@ -15078,7 +15130,8 @@
     "ko-KR": "로그 지우기",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(15915-15923)",
-      "src/components/logs/engine-logs-view.tsx(16358-16366)"
+      "src/components/logs/engine-logs-view.tsx(16358-16366)",
+      "src/components/logs/engine-logs-view.tsx(16378-16386)"
     ],
     "$id": 670,
     "$reviewed": {
@@ -15105,7 +15158,8 @@
     "ko-KR": "최신 로그로 건너뛰기",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(16297-16307)",
-      "src/components/logs/engine-logs-view.tsx(16752-16762)"
+      "src/components/logs/engine-logs-view.tsx(16752-16762)",
+      "src/components/logs/engine-logs-view.tsx(16760-16770)"
     ],
     "$id": 671,
     "$reviewed": {
@@ -15132,6 +15186,7 @@
     "ko-KR": "일치하는 로그가 없습니다.",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(16957-16966)",
+      "src/components/logs/engine-logs-view.tsx(17420-17429)",
       "src/components/logs/engine-logs-view.tsx(17426-17435)"
     ],
     "$id": 672,
@@ -15159,6 +15214,7 @@
     "ko-KR": "아직 로그가 없습니다. 서비스 시작을 기다리는 중입니다...",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(16970-16988)",
+      "src/components/logs/engine-logs-view.tsx(17433-17451)",
       "src/components/logs/engine-logs-view.tsx(17439-17457)"
     ],
     "$id": 673,
@@ -15186,6 +15242,7 @@
     "ko-KR": "실행 명령",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18261-18286)",
+      "src/components/logs/engine-logs-view.tsx(18724-18749)",
       "src/components/logs/engine-logs-view.tsx(18752-18777)"
     ],
     "$id": 674,
@@ -15213,6 +15270,7 @@
     "ko-KR": "줄 바꿈 상태를 전환하려면 클릭하세요.",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18835-18847)",
+      "src/components/logs/engine-logs-view.tsx(19298-19310)",
       "src/components/logs/engine-logs-view.tsx(19333-19345)"
     ],
     "$id": 675,
@@ -15240,6 +15298,7 @@
     "ko-KR": "여러 줄 레이아웃",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18917-18925)",
+      "src/components/logs/engine-logs-view.tsx(19380-19388)",
       "src/components/logs/engine-logs-view.tsx(19417-19425)"
     ],
     "$id": 676,
@@ -15267,6 +15326,7 @@
     "ko-KR": "단일 행 컴팩트",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18929-18937)",
+      "src/components/logs/engine-logs-view.tsx(19392-19400)",
       "src/components/logs/engine-logs-view.tsx(19429-19437)"
     ],
     "$id": 677,
@@ -15294,6 +15354,7 @@
     "ko-KR": "단일 라인 압축 형식으로 전환",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(19506-19519)",
+      "src/components/logs/engine-logs-view.tsx(19969-19982)",
       "src/components/logs/engine-logs-view.tsx(20017-20030)"
     ],
     "$id": 678,
@@ -15321,6 +15382,7 @@
     "ko-KR": "매개변수 형식으로 여러 줄로 전환",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(19523-19537)",
+      "src/components/logs/engine-logs-view.tsx(19986-20000)",
       "src/components/logs/engine-logs-view.tsx(20034-20048)"
     ],
     "$id": 679,
@@ -15348,6 +15410,7 @@
     "ko-KR": "한 줄",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(19785-19791)",
+      "src/components/logs/engine-logs-view.tsx(20248-20254)",
       "src/components/logs/engine-logs-view.tsx(20301-20307)"
     ],
     "$id": 680,
@@ -15375,6 +15438,7 @@
     "ko-KR": "개행",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(20040-20046)",
+      "src/components/logs/engine-logs-view.tsx(20503-20509)",
       "src/components/logs/engine-logs-view.tsx(20561-20567)"
     ],
     "$id": 681,
@@ -15402,6 +15466,7 @@
     "ko-KR": "복사 명령",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(21306-21314)",
+      "src/components/logs/engine-logs-view.tsx(21769-21777)",
       "src/components/logs/engine-logs-view.tsx(21853-21861)"
     ],
     "$id": 682,
@@ -15429,6 +15494,7 @@
     "ko-KR": "전체 시작 명령을 자동으로 확장하려면 클릭하세요.",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(21901-21917)",
+      "src/components/logs/engine-logs-view.tsx(22364-22380)",
       "src/components/logs/engine-logs-view.tsx(22461-22477)"
     ],
     "$id": 683,
@@ -15456,6 +15522,7 @@
     "ko-KR": "한 줄로 축소하려면 클릭하세요.",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(21921-21932)",
+      "src/components/logs/engine-logs-view.tsx(22384-22395)",
       "src/components/logs/engine-logs-view.tsx(22481-22492)"
     ],
     "$id": 684,
@@ -15483,6 +15550,7 @@
     "ko-KR": "전체 펼치기",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(22531-22539)",
+      "src/components/logs/engine-logs-view.tsx(22994-23002)",
       "src/components/logs/engine-logs-view.tsx(23099-23107)"
     ],
     "$id": 685,
@@ -15510,6 +15578,7 @@
     "ko-KR": "단일 행을 접으려면 클릭하세요.",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(23274-23284)",
+      "src/components/logs/engine-logs-view.tsx(23737-23747)",
       "src/components/logs/engine-logs-view.tsx(23853-23863)"
     ],
     "$id": 686,
@@ -15537,6 +15606,7 @@
     "ko-KR": "자동스크롤이 켜져 있습니다.",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(25197-25208)",
+      "src/components/logs/engine-logs-view.tsx(25660-25671)",
       "src/components/logs/engine-logs-view.tsx(25825-25836)"
     ],
     "$id": 687,
@@ -15564,6 +15634,7 @@
     "ko-KR": "자동스크롤이 일시중지됨(다시 시작하려면 아래로 스크롤)",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(25293-25313)",
+      "src/components/logs/engine-logs-view.tsx(25756-25776)",
       "src/components/logs/engine-logs-view.tsx(25924-25944)"
     ],
     "$id": 688,
@@ -15591,6 +15662,7 @@
     "ko-KR": "로그",
     "$files": [
       "src/components/logs/engine-logs-view.tsx(25501-25508)",
+      "src/components/logs/engine-logs-view.tsx(25964-25971)",
       "src/components/logs/engine-logs-view.tsx(26136-26143)"
     ],
     "$id": 689,
@@ -16029,7 +16101,10 @@
     "de-DE": "Wenn die Engine startet, sucht sie unabhängig vom Modell-Download automatisch nach dem für Sie besten Berechnungs-Engine-Paket und lädt es herunter. Den jeweiligen Download-Fortschritt können Sie auf den Reitern „Modell“ und „Engine“ überprüfen.",
     "fr-FR": "Lorsque le moteur démarre, il recherche automatiquement et télécharge le meilleur package de moteur de calcul pour vous, indépendamment du téléchargement du modèle. Vous pouvez vérifier la progression du téléchargement respectif dans les onglets « Modèle » et « Moteur ».",
     "ko-KR": "엔진이 시작되면 모델 다운로드와 관계없이 가장 적합한 계산 엔진 패키지를 자동으로 일치시키고 다운로드합니다. \"모델\" 및 \"엔진\" 탭에서 해당 다운로드 진행 상황을 확인할 수 있습니다.",
-    "$files": ["src/components/model/model-bubble-guide.tsx(3032-3092)"],
+    "$files": [
+      "src/components/model/model-bubble-guide.tsx(3032-3092)",
+      "src/components/model/model-bubble-guide.tsx(3046-3106)"
+    ],
     "$id": 1479,
     "$reviewed": {
       "ar-EG": "11ff5974",
@@ -18469,7 +18544,8 @@
     "$files": [
       "src/lib/backend-i18n.ts(12198-12230)",
       "src/lib/backend-i18n.ts(13115-13147)",
-      "src/lib/backend-i18n.ts(13308-13340)"
+      "src/lib/backend-i18n.ts(13308-13340)",
+      "src/lib/backend-i18n.ts(13435-13467)"
     ],
     "$id": 1697,
     "$reviewed": {
@@ -18497,7 +18573,8 @@
     "$files": [
       "src/lib/backend-i18n.ts(12317-12342)",
       "src/lib/backend-i18n.ts(13234-13259)",
-      "src/lib/backend-i18n.ts(13427-13452)"
+      "src/lib/backend-i18n.ts(13427-13452)",
+      "src/lib/backend-i18n.ts(13554-13579)"
     ],
     "$id": 1698,
     "$reviewed": {
@@ -18525,7 +18602,8 @@
     "$files": [
       "src/lib/backend-i18n.ts(12424-12468)",
       "src/lib/backend-i18n.ts(13341-13385)",
-      "src/lib/backend-i18n.ts(13534-13578)"
+      "src/lib/backend-i18n.ts(13534-13578)",
+      "src/lib/backend-i18n.ts(13661-13705)"
     ],
     "$id": 1699,
     "$reviewed": {
@@ -18553,7 +18631,8 @@
     "$files": [
       "src/lib/backend-i18n.ts(12592-12630)",
       "src/lib/backend-i18n.ts(13509-13547)",
-      "src/lib/backend-i18n.ts(13702-13740)"
+      "src/lib/backend-i18n.ts(13702-13740)",
+      "src/lib/backend-i18n.ts(13829-13867)"
     ],
     "$id": 1700,
     "$reviewed": {
@@ -19154,5 +19233,18 @@
       "pt-PT": "6dc35492",
       "ru-RU": "6ebce4f3"
     }
+  },
+  "推理进程运行中意外退出（{detail}），正在尝试自动恢复": {
+    "en-US": "The inference process unexpectedly exited ({detail}) while it was running and is trying to recover automatically.",
+    "es-ES": "El proceso de inferencia salió inesperadamente ({detail}) mientras se estaba ejecutando y está intentando recuperarse automáticamente.",
+    "ar-EG": "تم الخروج من عملية الاستدلال بشكل غير متوقع ({detail}) أثناء تشغيلها وتحاول الاسترداد تلقائيًا.",
+    "pt-PT": "O processo de inferência foi encerrado inesperadamente ({detail}) enquanto estava em execução e está tentando se recuperar automaticamente.",
+    "ru-RU": "Процесс вывода неожиданно завершился ({detail}) во время работы и пытается автоматически восстановиться.",
+    "ja-JP": "推論プロセスは実行中に予期せず終了しました ({detail})。自動的に回復しようとしています。",
+    "de-DE": "Der Rückschlussprozess wurde während der Ausführung unerwartet beendet ({detail}) und versucht, sich automatisch wiederherzustellen.",
+    "fr-FR": "Le processus d'inférence s'est arrêté de manière inattendue ({detail}) alors qu'il était en cours d'exécution et tente de se rétablir automatiquement.",
+    "ko-KR": "추론 프로세스가 실행 중이었고 자동 복구를 시도하는 동안 예기치 않게 종료되었습니다({detail}).",
+    "$files": ["src/lib/backend-i18n.ts(13308-13342)"],
+    "$id": 1749
   }
 }

@@ -19,7 +19,6 @@ export default  {
     "457": "Drittanbieter-Integration",
     "458": "Willkommen bei der Firefly AI-Engine! Laden Sie bei der ersten Verwendung bitte ein Modell herunter, bevor Sie den lokalen KI-Inferenzdienst starten.",
     "459": "Gehen Sie zum Download des Modells",
-    "460": "Vorerst überspringen",
     "461": "Engine wurde erfolgreich aktualisiert und bereitgestellt",
     "462": "Der Download wurde nicht normal abgeschlossen",
     "463": "Der Engine-Download ist fehlgeschlagen",
@@ -575,5 +574,6 @@ export default  {
     "1720": "Kritisch",
     "1721": "f16 (verlustfrei / hoher VRAM)",
     "1722": "q8_0 (spart 50 % VRAM · empfohlen)",
-    "1723": "q4_0 (ultraleicht)"
+    "1723": "q4_0 (ultraleicht)",
+    "1749": "Der Rückschlussprozess wurde während der Ausführung unerwartet beendet ({detail}) und versucht, sich automatisch wiederherzustellen."
 }
