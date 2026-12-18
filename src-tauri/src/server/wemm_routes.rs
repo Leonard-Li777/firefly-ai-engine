@@ -85,6 +85,48 @@ pub struct WemmCancelRequest {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct WemmFocusAcquireRequest {
+    #[serde(default)]
+    pub request_id: Option<String>,
+    pub workspace_id: String,
+    #[serde(default)]
+    pub wave_idx: usize,
+}
+
+fn default_swap_wave_idx() -> usize {
+    1
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WemmFocusSwapRequest {
+    #[serde(default)]
+    pub request_id: Option<String>,
+    pub workspace_id: String,
+    pub lease_id: String,
+    pub lease_seq: LeaseSeq,
+    #[serde(default = "default_swap_wave_idx")]
+    pub to_wave_idx: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WemmFocusHeartbeatRequest {
+    #[serde(default)]
+    pub request_id: Option<String>,
+    pub lease_id: String,
+    pub lease_seq: LeaseSeq,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct WemmFocusReleaseRequest {
+    #[serde(default)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub lease_id: Option<String>,
+    #[serde(default)]
+    pub lease_seq: Option<LeaseSeq>,
+}
+
 /// Stage 3 结构化摘要产物（Spec §3.2 `Stage3Summary`, `schemaVersion = 1`）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -223,6 +265,9 @@ pub fn wemm_routes() -> Router<AppState> {
         .route("/api/wemm/embed", post(post_wemm_embed))
         .route("/api/wemm/video-analyze", post(post_wemm_video_analyze))
         .route("/api/wemm/cancel/{request_id}", post(post_wemm_cancel))
+        .route("/api/wemm/focus/acquire", post(post_wemm_focus_acquire))
+        .route("/api/wemm/focus/swap", post(post_wemm_focus_swap))
+        .route("/api/wemm/focus/heartbeat", post(post_wemm_focus_heartbeat))
         .route("/api/wemm/focus/release", post(post_wemm_focus_release))
 }
 
@@ -812,17 +857,228 @@ async fn post_wemm_cancel(
     }
 }
 
-/// `POST /api/wemm/focus/release`
-/// 卸载/维护前停服双 WeMM 常驻子进程并回收 GPU 焦点租约（需有效 `X-Firefly-Engine-Token`）
-async fn post_wemm_focus_release(
+/// `POST /api/wemm/focus/acquire`
+/// 申请指定 Wave（默认 0 = Stage 2）的 GPU 焦点独占租约，返回 `(lease_id, lease_seq)`
+async fn post_wemm_focus_acquire(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Json(req): Json<WemmFocusAcquireRequest>,
 ) -> Response {
-    let req_id = extract_request_id(&headers, "focus_release");
+    let fallback_id = req
+        .request_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("focus_acquire");
+    let req_id = extract_request_id(&headers, fallback_id);
     let runner = state.coordinator.wemm_runner.clone();
     if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
         return resp;
     }
+
+    if req.workspace_id.trim().is_empty() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError("workspace_id 不能为空".to_string()),
+        );
+    }
+    if req.wave_idx > 1 {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError(format!(
+                "wave_idx 非法（仅允许 0 或 1，收到 {}）",
+                req.wave_idx
+            )),
+        );
+    }
+
+    match runner
+        .controller()
+        .start_wave(WEMM_JOB_KIND, req.wave_idx, Some(req.workspace_id.clone()))
+        .await
+    {
+        Ok(grant) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "request_id": req_id,
+                "lease_id": grant.lease_id,
+                "lease_seq": grant.lease_seq,
+                "wave_idx": req.wave_idx,
+                "workspace_id": grant.workspace_id,
+            })),
+        )
+            .into_response(),
+        Err(err) => error_response(&req_id, WeMMRunner::map_lease_error(err)),
+    }
+}
+
+/// `POST /api/wemm/focus/swap`
+/// Wave 换入屏障：停服上一槽位常驻进程，经物理显存回收实证后签发下一 Wave 的新 `(lease_id, lease_seq)`
+async fn post_wemm_focus_swap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<WemmFocusSwapRequest>,
+) -> Response {
+    let fallback_id = req
+        .request_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("focus_swap");
+    let req_id = extract_request_id(&headers, fallback_id);
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    if req.workspace_id.trim().is_empty() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError("workspace_id 不能为空".to_string()),
+        );
+    }
+    if req.to_wave_idx > 1 {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError(format!(
+                "to_wave_idx 非法（仅允许 0 或 1，收到 {}）",
+                req.to_wave_idx
+            )),
+        );
+    }
+    if req.lease_id.trim().is_empty() || req.lease_seq.boot_id.trim().is_empty() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError("lease_id 与 lease_seq.bootId 不能为空".to_string()),
+        );
+    }
+
+    // 必须先校验当前租约归属与纪元栅栏，严禁在校验前停服
+    if !runner
+        .arbiter()
+        .verify_lease_seq(&req.lease_id, &req.lease_seq)
+        .await
+    {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::EmbedOwnerConflict(
+                "lease_id 或 lease_seq 与当前 GPU 槽位持有者不匹配，拒绝 swap".to_string(),
+            ),
+        );
+    }
+
+    let prev_slot = if req.to_wave_idx == 1 {
+        WeMMServerSlot::Embed
+    } else {
+        WeMMServerSlot::Video
+    };
+    let evicted_pids = runner
+        .stop_resident_server(prev_slot, Duration::from_secs(5))
+        .await;
+
+    match runner
+        .controller()
+        .swap_wave(
+            WEMM_JOB_KIND,
+            req.to_wave_idx,
+            Some(req.workspace_id.clone()),
+            evicted_pids,
+        )
+        .await
+    {
+        Ok(grant) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "request_id": req_id,
+                "lease_id": grant.lease_id,
+                "lease_seq": grant.lease_seq,
+                "wave_idx": req.to_wave_idx,
+                "workspace_id": grant.workspace_id,
+            })),
+        )
+            .into_response(),
+        Err(err) => error_response(&req_id, WeMMRunner::map_lease_error(err)),
+    }
+}
+
+/// `POST /api/wemm/focus/heartbeat`
+/// 续约当前活跃 GPU 焦点租约
+async fn post_wemm_focus_heartbeat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<WemmFocusHeartbeatRequest>,
+) -> Response {
+    let fallback_id = req
+        .request_id
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("focus_heartbeat");
+    let req_id = extract_request_id(&headers, fallback_id);
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    if req.lease_id.trim().is_empty() || req.lease_seq.boot_id.trim().is_empty() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::SchemaError("lease_id 与 lease_seq.bootId 不能为空".to_string()),
+        );
+    }
+
+    match runner
+        .arbiter()
+        .heartbeat_focus_lease(&req.lease_id, &req.lease_seq)
+        .await
+    {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "request_id": req_id,
+            })),
+        )
+            .into_response(),
+        Err(err) => error_response(&req_id, WeMMRunner::map_lease_error(err)),
+    }
+}
+
+/// `POST /api/wemm/focus/release`
+/// 卸载/维护前停服双 WeMM 常驻子进程并回收 GPU 焦点租约（需有效 `X-Firefly-Engine-Token`）。
+/// 若请求体携带 `(lease_id, lease_seq)` 则按纪元栅栏做条件释放，不匹配当前持有者时幂等跳过，防止旧任务延迟释放误撤新租约。
+async fn post_wemm_focus_release(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Option<Json<WemmFocusReleaseRequest>>,
+) -> Response {
+    let fallback_id = body
+        .as_ref()
+        .and_then(|Json(b)| b.request_id.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("focus_release");
+    let req_id = extract_request_id(&headers, fallback_id);
+    let runner = state.coordinator.wemm_runner.clone();
+    if let Err(resp) = verify_request_auth(&runner, &headers, &req_id) {
+        return resp;
+    }
+
+    if let Some(Json(ref rel)) = body {
+        if let (Some(lid), Some(lseq)) = (rel.lease_id.as_deref(), rel.lease_seq.as_ref()) {
+            if !runner.arbiter().verify_lease_seq(lid, lseq).await {
+                return (
+                    StatusCode::OK,
+                    Json(json!({
+                        "ok": true,
+                        "skipped": true,
+                        "reason": "stale_lease",
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let _ = runner.arbiter().begin_revoke("focus_release").await;
 
     let (mut pids, video_pids) = tokio::join!(
         runner.stop_resident_server(WeMMServerSlot::Embed, Duration::from_secs(5)),
@@ -1497,5 +1753,194 @@ mod tests {
             serde_json::from_slice(&r_ok.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(body["ok"], true);
         assert_eq!(body["focusState"], "free");
+    }
+
+    #[tokio::test]
+    async fn focus_acquire_heartbeat_swap_and_release_http_roundtrip() {
+        let (app, _runner) = build_test_app();
+        let tmp_dir = std::env::temp_dir();
+        let media_path = tmp_dir.join("wemm_http_roundtrip.mp4");
+
+        // 1. POST /api/wemm/focus/acquire (Wave 0 = Stage 2)
+        let r_acq = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/acquire")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "workspace_id": "ws_http_1", "wave_idx": 0 }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_acq.status(), StatusCode::OK);
+        let acq: serde_json::Value =
+            serde_json::from_slice(&r_acq.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(acq["ok"], true);
+        let lease_id = acq["lease_id"].as_str().unwrap().to_string();
+        let lease_seq = acq["lease_seq"].clone();
+        assert!(lease_seq["bootId"].is_string());
+        assert!(lease_seq["seq"].is_u64());
+
+        // 2. POST /api/wemm/focus/heartbeat
+        let r_hb = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/heartbeat")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "lease_id": lease_id, "lease_seq": lease_seq }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_hb.status(), StatusCode::OK);
+
+        // 3. POST /api/wemm/embed (media_segment) with HTTP-acquired lease
+        let r_emb = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req_http_s2",
+                            "lease_id": lease_id,
+                            "lease_seq": lease_seq,
+                            "workspace_id": "ws_http_1",
+                            "mode": "media_segment",
+                            "media_path": media_path.to_string_lossy(),
+                            "seg_index": 0,
+                            "start_sec": 0.0,
+                            "end_sec": 4.0,
+                            "start_chunk_idx": 0,
+                            "output_dim": 512,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_emb.status(), StatusCode::OK);
+        let emb_text =
+            String::from_utf8(r_emb.into_body().collect().await.unwrap().to_bytes().to_vec())
+                .unwrap();
+        assert!(emb_text.contains("\"type\":\"chunk\""));
+        assert!(emb_text.contains("\"type\":\"done\""));
+
+        // 4. POST /api/wemm/focus/swap (Wave 0 -> Wave 1)
+        // 先验证错误 lease_id 会被 409 拦截而不破坏活跃租约
+        let r_swap_bad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/swap")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "workspace_id": "ws_http_1",
+                            "lease_id": "stale_lease",
+                            "lease_seq": lease_seq,
+                            "to_wave_idx": 1
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_swap_bad.status(), StatusCode::CONFLICT);
+
+        let r_swap = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/swap")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "workspace_id": "ws_http_1",
+                            "lease_id": lease_id,
+                            "lease_seq": lease_seq,
+                            "to_wave_idx": 1
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_swap.status(), StatusCode::OK);
+        let swap: serde_json::Value =
+            serde_json::from_slice(&r_swap.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        let lease_id_w1 = swap["lease_id"].as_str().unwrap().to_string();
+        let lease_seq_w1 = swap["lease_seq"].clone();
+
+        // 5. POST /api/wemm/video-analyze with swapped Wave 1 lease
+        let r_va = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/video-analyze")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req_http_s3",
+                            "lease_id": lease_id_w1,
+                            "lease_seq": lease_seq_w1,
+                            "workspace_id": "ws_http_1",
+                            "media_path": media_path.to_string_lossy(),
+                            "seg_index": 0,
+                            "start_sec": 0.0,
+                            "end_sec": 4.0,
+                            "ctx_size": 4096,
+                            "fps": 1,
+                            "max_frames": 16,
+                            "total_pixels": 262144,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_va.status(), StatusCode::OK);
+        let va_text =
+            String::from_utf8(r_va.into_body().collect().await.unwrap().to_bytes().to_vec())
+                .unwrap();
+        assert!(va_text.contains("\"type\":\"result\""));
+
+        // 6. POST /api/wemm/focus/release
+        let r_rel = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/release")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_rel.status(), StatusCode::OK);
     }
 }
