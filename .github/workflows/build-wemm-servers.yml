@@ -105,6 +105,11 @@ jobs:
     name: Build ${{ matrix.resource_id }} (win32-${{ matrix.backend }}-x64)
     needs: [preflight-version]
     runs-on: windows-2025
+    env:
+      # 仅使用 GitHub Actions Cache 作为 sccache 后端，严禁写入 10GB 免费额度 Cloudflare R2
+      SCCACHE_GHA_ENABLED: 'true'
+      SCCACHE_IDLE_TIMEOUT: '0'
+      SCCACHE_BASEDIRS: ${{ github.workspace }}
     strategy:
       fail-fast: false
       matrix:
@@ -218,8 +223,62 @@ jobs:
           arch: x64
           toolset: '14.44'
 
-      - name: Install CUDA Toolkit (multi-arch)
+      - name: Setup sccache (GitHub Actions Cache)
+        id: sccache-setup
+        uses: mozilla-actions/sccache-action@v0.0.10
+        continue-on-error: true
+
+      - name: Cache CUDA Toolkit (12.6.3)
+        id: cuda-cache
         if: matrix.backend == 'cuda'
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6
+          key: wemm-cuda-toolkit-windows-2025-12.6.3-nvcc-cudart-cublas-curand-v1
+
+      - name: Verify & Export CUDA Environment (Cache Hit)
+        id: cuda-verify
+        if: matrix.backend == 'cuda' && steps.cuda-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cudaPath = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6'
+          $requiredStatic = @(
+            'bin\nvcc.exe',
+            'include\cuda_runtime.h',
+            'lib\x64\cudart.lib',
+            'lib\x64\cublas.lib'
+          )
+          $missing = @()
+          foreach ($rel in $requiredStatic) {
+            if (-not (Test-Path -LiteralPath (Join-Path $cudaPath $rel) -PathType Leaf)) {
+              $missing += $rel
+            }
+          }
+          $binCandidates = @("$cudaPath\bin\x64", "$cudaPath\bin") | Where-Object { Test-Path -LiteralPath $_ -PathType Container }
+          foreach ($dll in @('cudart64_12.dll', 'cublas64_12.dll', 'cublasLt64_12.dll', 'curand64_12.dll')) {
+            $found = $false
+            foreach ($dir in $binCandidates) {
+              if (Test-Path -LiteralPath (Join-Path $dir $dll) -PathType Leaf) { $found = $true; break }
+            }
+            if (-not $found) { $missing += $dll }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host "::warning::[cuda-cache] 缓存命中但校验缺失关键文件 ($($missing -join ', '))，自动回退至完整安装"
+            Add-Content $env:GITHUB_OUTPUT "valid=false"
+            exit 0
+          }
+          Add-Content $env:GITHUB_ENV "CUDA_PATH=$cudaPath"
+          Add-Content $env:GITHUB_ENV "CUDA_PATH_V12_6=$cudaPath"
+          Add-Content $env:GITHUB_PATH "$cudaPath\bin"
+          if (Test-Path -LiteralPath "$cudaPath\libnvvp" -PathType Container) {
+            Add-Content $env:GITHUB_PATH "$cudaPath\libnvvp"
+          }
+          Add-Content $env:GITHUB_OUTPUT "valid=true"
+          Write-Host "Restored & verified CUDA Toolkit from GitHub Actions Cache: $cudaPath"
+
+      - name: Install CUDA Toolkit (multi-arch)
+        if: matrix.backend == 'cuda' && steps.cuda-verify.outputs.valid != 'true'
         uses: Jimver/cuda-toolkit@v0.2.21
         with:
           cuda: '12.6.3'
@@ -232,6 +291,7 @@ jobs:
           $srcDir = (Resolve-Path "upstream\${{ matrix.cmake_subdir }}").Path
           $llamaDir = (Resolve-Path "llama.cpp").Path
           $buildDir = "$PWD\build-${{ matrix.resource_id }}-${{ matrix.backend }}"
+          $useSccache = ('${{ steps.sccache-setup.outcome }}' -eq 'success') -and ($null -ne (Get-Command sccache -ErrorAction SilentlyContinue))
 
           $commonArgs = @(
             '-S', $srcDir,
@@ -252,6 +312,18 @@ jobs:
             '-DGGML_AVX512_VNNI=OFF',
             '-DGGML_AVX512_BF16=OFF'
           )
+
+          if ($useSccache) {
+            $commonArgs += @(
+              '-DCMAKE_C_COMPILER_LAUNCHER=sccache',
+              '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache',
+              '-DCMAKE_POLICY_DEFAULT_CMP0141=NEW',
+              '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded'
+            )
+            Write-Host "sccache enabled for C/C++ compilation (GHA Cache backend)"
+          } else {
+            Write-Host "::warning::sccache 不可用，自动回退至直连编译"
+          }
 
           if ("${{ matrix.resource_id }}" -eq "wemm-embed-server") {
             $commonArgs += @(
@@ -276,12 +348,40 @@ jobs:
               '-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler',
               '-DGGML_CUDA_FA_ALL_QUANTS=OFF'
             )
+            if ($useSccache) {
+              $commonArgs += @('-DCMAKE_CUDA_COMPILER_LAUNCHER=sccache')
+              Write-Host "sccache enabled for CUDA (nvcc) compilation (GHA Cache backend)"
+            }
           }
 
           cmake @commonArgs
-          # 控制并发度，防止 Windows CUDA ptxas 内存峰值溢出
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # 控制并发度，防止 Windows CUDA ptxas 内存峰值溢出；显式构建目标常驻 Server 与对应后端库，跳过未打包的旧批处理 CLI
           $jobs = if ("${{ matrix.backend }}" -eq "cuda") { 2 } else { 4 }
-          cmake --build $buildDir --config Release --parallel $jobs
+          $backendTarget = if ("${{ matrix.backend }}" -eq "cuda") { 'ggml-cuda' } else { 'ggml-vulkan' }
+          cmake --build $buildDir --config Release --target ${{ matrix.resource_id }} $backendTarget --parallel $jobs
+          $buildExit = $LASTEXITCODE
+
+          if ($useSccache) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              Write-Host "=== sccache stats (${{ matrix.resource_id }} / ${{ matrix.backend }}) ==="
+              $stats = (sccache --show-stats 2>&1 | Out-String)
+              Write-Host $stats
+              Add-Content $env:GITHUB_STEP_SUMMARY "### sccache Stats (${{ matrix.resource_id }} / ${{ matrix.backend }})"
+              Add-Content $env:GITHUB_STEP_SUMMARY '```text'
+              Add-Content $env:GITHUB_STEP_SUMMARY $stats.TrimEnd()
+              Add-Content $env:GITHUB_STEP_SUMMARY '```'
+            } catch {
+              Write-Host "::warning::sccache --show-stats 采集失败（不影响构建结果）: $_"
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+          }
+
+          exit $buildExit
 
       - name: Stage & Verify Package (${{ matrix.resource_id }} / ${{ matrix.backend }})
         shell: pwsh
@@ -432,6 +532,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.resource_id }}-${{ inputs.wemm_version }}-win32-${{ matrix.backend }}-x64
+          compression-level: 0
           path: |
             dist/*.zip
             dist/*.sha256
