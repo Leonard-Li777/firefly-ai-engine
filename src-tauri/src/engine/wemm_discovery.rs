@@ -789,16 +789,24 @@ pub fn is_safe_manifest_basename(name: &str) -> bool {
     Path::new(name).file_name() == Some(OsStr::new(name))
 }
 
-/// 实时 O(1) stat 级核验 `{models_dir}/_wemm/{module_id}/manifest.json` 与三伴随权重文件就绪态。
+/// 解析后的 WeMM 三伴随模型权重绝对路径（language / mmproj / audio）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeMMModelPaths {
+    pub language: PathBuf,
+    pub mmproj: PathBuf,
+    pub audio: PathBuf,
+}
+
+/// 实时 O(1) stat 级核验并解析 `{models_dir}/_wemm/{module_id}/manifest.json` 与三伴随权重文件路径。
 ///
 /// 硬性规则：
 /// - 严禁计算 SHA-256（仅做 `metadata().len() == f.size` 核验）；
-/// - 严禁内存缓存（文件被删或大小被改后下一次调用即时返回 `false`）；
+/// - 严禁内存缓存（文件被删或大小被改后下一次调用即时返回 `None`）；
 /// - 必须满足：`schemaVersion === 1`、`moduleId === module_id`、3 个文件角色完整覆盖
 ///   `language` / `mmproj` / `audio`、所有 `name` 为安全相对 basename、且 3 文件真实存在且大小匹配。
-pub fn probe_wemm_model_ready(models_dir: &Path, module_id: &str) -> bool {
+pub fn resolve_wemm_model_paths(models_dir: &Path, module_id: &str) -> Option<WeMMModelPaths> {
     if models_dir.as_os_str().is_empty() || module_id.is_empty() {
-        return false;
+        return None;
     }
     let wemm_root = models_dir.join("_wemm");
     let module_dir = wemm_root.join(module_id);
@@ -815,85 +823,135 @@ pub fn probe_wemm_model_ready(models_dir: &Path, module_id: &str) -> bool {
             .map(|m| m.file_type().is_file())
             .unwrap_or(false)
     {
-        return false;
+        return None;
     }
 
-    let content = match std::fs::read_to_string(&manifest_path) {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-
-    let manifest: WeMMModelManifestV1 = match serde_json::from_str(&content) {
-        Ok(m) => m,
-        Err(_) => return false,
-    };
+    let content = std::fs::read_to_string(&manifest_path).ok()?;
+    let manifest: WeMMModelManifestV1 = serde_json::from_str(&content).ok()?;
 
     if manifest.schema_version != 1 || manifest.module_id != module_id {
-        return false;
+        return None;
     }
 
     if manifest.files.len() != 3 {
-        return false;
+        return None;
     }
 
-    let mut seen_roles: HashSet<&str> = HashSet::with_capacity(3);
+    let mut language: Option<PathBuf> = None;
+    let mut mmproj: Option<PathBuf> = None;
+    let mut audio: Option<PathBuf> = None;
+
     for file in &manifest.files {
-        if !matches!(file.role.as_str(), "language" | "mmproj" | "audio") {
-            return false;
-        }
-        if !seen_roles.insert(file.role.as_str()) {
-            return false;
-        }
         if !is_safe_manifest_basename(&file.name) || file.size == 0 {
-            return false;
+            return None;
         }
         let file_path = module_dir.join(&file.name);
         match std::fs::symlink_metadata(&file_path) {
             Ok(meta) if meta.file_type().is_file() && meta.len() == file.size => {}
-            _ => return false,
+            _ => return None,
+        }
+        match file.role.as_str() {
+            "language" => {
+                if language.replace(file_path).is_some() {
+                    return None;
+                }
+            }
+            "mmproj" => {
+                if mmproj.replace(file_path).is_some() {
+                    return None;
+                }
+            }
+            "audio" => {
+                if audio.replace(file_path).is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
         }
     }
 
-    seen_roles.len() == 3
+    Some(WeMMModelPaths {
+        language: language?,
+        mmproj: mmproj?,
+        audio: audio?,
+    })
 }
 
-/// 探测指定 WeMM 运行时可执行文件是否已就绪（O(1) 路径存在性检查）
-pub fn probe_wemm_runtime_ready(
+/// 实时 O(1) stat 级核验 `{models_dir}/_wemm/{module_id}/manifest.json` 与三伴随权重文件就绪态。
+pub fn probe_wemm_model_ready(models_dir: &Path, module_id: &str) -> bool {
+    resolve_wemm_model_paths(models_dir, module_id).is_some()
+}
+
+/// 从运行时目录中的 `build-manifest.json` / `.checkpoint.json` 或随包 CUDA DLL 推断计算后端
+fn detect_runtime_backend(runtime_dir: &Path) -> WeMMComputeBackend {
+    for meta_file in ["build-manifest.json", ".checkpoint.json"] {
+        if let Ok(content) = std::fs::read_to_string(runtime_dir.join(meta_file)) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(backend) = val.get("backend").and_then(|v| v.as_str()) {
+                    if backend.eq_ignore_ascii_case("cuda") {
+                        return WeMMComputeBackend::Cuda;
+                    }
+                    if backend.eq_ignore_ascii_case("vulkan") {
+                        return WeMMComputeBackend::Vulkan;
+                    }
+                }
+            }
+        }
+    }
+    if runtime_dir.join("ggml-cuda.dll").is_file() || runtime_dir.join("libggml-cuda.so").is_file()
+    {
+        WeMMComputeBackend::Cuda
+    } else {
+        WeMMComputeBackend::Vulkan
+    }
+}
+
+/// 解析指定 WeMM 槽位的常驻 HTTP Server 可执行文件路径与计算后端（O(1) 路径核验）。
+/// 优先匹配 `{userData}/wemm-runtimes/{wemm-embed-server|wemm-video-server}`，
+/// 严格仅识别常驻 HTTP Server 二进制，绝不回落至纯批处理 CLI（`wemm-native-embed.exe` / `wemm-native.exe`）。
+pub fn resolve_wemm_runtime_binary(
     install_bin_dirs: &[PathBuf],
     user_data_dir: &Path,
     slot: WeMMServerSlot,
-) -> bool {
+) -> Option<(PathBuf, WeMMComputeBackend)> {
     let exe_names: &[&str] = match slot {
-        WeMMServerSlot::Embed => &[
-            "wemm-embed-server.exe",
-            "wemm-native-embed.exe",
-            "wemm-embed-server",
-        ],
-        WeMMServerSlot::Video => &[
-            "wemm-video-server.exe",
-            "wemm-native.exe",
-            "wemm-video-server",
-        ],
+        WeMMServerSlot::Embed => &["wemm-embed-server.exe", "wemm-embed-server"],
+        WeMMServerSlot::Video => &["wemm-video-server.exe", "wemm-video-server"],
     };
 
-    let mut candidate_roots: Vec<PathBuf> = install_bin_dirs.to_vec();
+    let mut candidate_roots: Vec<PathBuf> = Vec::new();
     if !user_data_dir.as_os_str().is_empty() {
         candidate_roots.push(user_data_dir.join("wemm-runtimes").join(slot.server_name()));
         candidate_roots.push(user_data_dir.join("plugins").join(slot.slot_id()));
         candidate_roots.push(user_data_dir.join("resources").join(slot.server_name()));
         candidate_roots.push(user_data_dir.join("bin").join(slot.server_name()));
     }
+    candidate_roots.extend(install_bin_dirs.iter().cloned());
 
     for root in candidate_roots {
         for exe in exe_names {
-            if root.join(exe).is_file() {
-                return true;
+            let direct = root.join(exe);
+            if direct.is_file() {
+                let backend = detect_runtime_backend(&root);
+                return Some((direct, backend));
             }
-            if root.join(slot.server_name()).join(exe).is_file() {
-                return true;
+            let nested_dir = root.join(slot.server_name());
+            let nested = nested_dir.join(exe);
+            if nested.is_file() {
+                let backend = detect_runtime_backend(&nested_dir);
+                return Some((nested, backend));
             }
         }
     }
 
-    false
+    None
+}
+
+/// 探测指定 WeMM 运行时常驻 HTTP Server 可执行文件是否已就绪（O(1) 路径存在性检查）
+pub fn probe_wemm_runtime_ready(
+    install_bin_dirs: &[PathBuf],
+    user_data_dir: &Path,
+    slot: WeMMServerSlot,
+) -> bool {
+    resolve_wemm_runtime_binary(install_bin_dirs, user_data_dir, slot).is_some()
 }

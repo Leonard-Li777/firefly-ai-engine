@@ -448,6 +448,17 @@ async fn handle_embed_media_segment(runner: Arc<WeMMRunner>, req: WemmEmbedReque
         );
     }
 
+    // Fail-closed：开流前确认常驻 wemm-embed-server 已就绪，绝不返回 200 伪成功流
+    if runner.resident_server_port(WeMMServerSlot::Embed).await.is_none() {
+        return error_response(
+            &req.request_id,
+            WeMMErrorKind::DeterministicFailure {
+                code: "WEMM_SERVER_NOT_RUNNING".to_string(),
+                message: "常驻 wemm-embed-server 未运行，拒绝执行音画向量编码".to_string(),
+            },
+        );
+    }
+
     let active_entry = match runner
         .register_active_request(
             req.request_id.clone(),
@@ -636,6 +647,17 @@ async fn post_wemm_video_analyze(
         return error_response(
             &req_id,
             WeMMErrorKind::EmbedOwnerConflict("lease_id 或 lease_seq 与当前 GPU 槽位持有者不匹配".to_string()),
+        );
+    }
+
+    // Fail-closed：开流前确认常驻 wemm-video-server 已就绪，绝不返回 200 伪成功流
+    if runner.resident_server_port(WeMMServerSlot::Video).await.is_none() {
+        return error_response(
+            &req_id,
+            WeMMErrorKind::DeterministicFailure {
+                code: "WEMM_SERVER_NOT_RUNNING".to_string(),
+                message: "常驻 wemm-video-server 未运行，拒绝执行内容描述推理".to_string(),
+            },
         );
     }
 
@@ -893,25 +915,54 @@ async fn post_wemm_focus_acquire(
 
     let _focus_guard = runner.focus_lifecycle_lock().lock().await;
 
-    match runner
+    let grant = match runner
         .controller()
         .start_wave(WEMM_JOB_KIND, req.wave_idx, Some(req.workspace_id.clone()))
         .await
     {
-        Ok(grant) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "request_id": req_id,
-                "lease_id": grant.lease_id,
-                "lease_seq": grant.lease_seq,
-                "wave_idx": req.wave_idx,
-                "workspace_id": grant.workspace_id,
-            })),
-        )
-            .into_response(),
-        Err(err) => error_response(&req_id, WeMMRunner::map_lease_error(err)),
+        Ok(grant) => grant,
+        Err(err) => return error_response(&req_id, WeMMRunner::map_lease_error(err)),
+    };
+
+    let target_slot = if req.wave_idx == 0 {
+        WeMMServerSlot::Embed
+    } else {
+        WeMMServerSlot::Video
+    };
+    let models_dir = {
+        let cfg = state.coordinator.config.lock().await;
+        cfg.models_dir.clone()
+    };
+
+    if let Err(spawn_err) = runner
+        .ensure_resident_server_running(target_slot, &models_dir, &state.coordinator.install_bin_dirs)
+        .await
+    {
+        // 拉起常驻推理进程失败时立即回滚焦点租约，避免遗留僵尸租约阻塞后续任务
+        let _ = runner.arbiter().begin_revoke("focus_acquire_spawn_failed").await;
+        let _ = runner
+            .arbiter()
+            .await_reclaim_or_quarantine(
+                Vec::new(),
+                runner.profile().swap_barrier_ms,
+                "focus_acquire_spawn_failed",
+            )
+            .await;
+        return error_response(&req_id, spawn_err);
     }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "request_id": req_id,
+            "lease_id": grant.lease_id,
+            "lease_seq": grant.lease_seq,
+            "wave_idx": req.wave_idx,
+            "workspace_id": grant.workspace_id,
+        })),
+    )
+        .into_response()
 }
 
 /// `POST /api/wemm/focus/swap`
@@ -978,7 +1029,7 @@ async fn post_wemm_focus_swap(
         .stop_resident_server(prev_slot, Duration::from_secs(5))
         .await;
 
-    match runner
+    let grant = match runner
         .controller()
         .swap_wave(
             WEMM_JOB_KIND,
@@ -988,20 +1039,48 @@ async fn post_wemm_focus_swap(
         )
         .await
     {
-        Ok(grant) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "request_id": req_id,
-                "lease_id": grant.lease_id,
-                "lease_seq": grant.lease_seq,
-                "wave_idx": req.to_wave_idx,
-                "workspace_id": grant.workspace_id,
-            })),
-        )
-            .into_response(),
-        Err(err) => error_response(&req_id, WeMMRunner::map_lease_error(err)),
+        Ok(grant) => grant,
+        Err(err) => return error_response(&req_id, WeMMRunner::map_lease_error(err)),
+    };
+
+    let target_slot = if req.to_wave_idx == 0 {
+        WeMMServerSlot::Embed
+    } else {
+        WeMMServerSlot::Video
+    };
+    let models_dir = {
+        let cfg = state.coordinator.config.lock().await;
+        cfg.models_dir.clone()
+    };
+
+    if let Err(spawn_err) = runner
+        .ensure_resident_server_running(target_slot, &models_dir, &state.coordinator.install_bin_dirs)
+        .await
+    {
+        let _ = runner.arbiter().begin_revoke("focus_swap_spawn_failed").await;
+        let _ = runner
+            .arbiter()
+            .await_reclaim_or_quarantine(
+                Vec::new(),
+                runner.profile().swap_barrier_ms,
+                "focus_swap_spawn_failed",
+            )
+            .await;
+        return error_response(&req_id, spawn_err);
     }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "request_id": req_id,
+            "lease_id": grant.lease_id,
+            "lease_seq": grant.lease_seq,
+            "wave_idx": req.to_wave_idx,
+            "workspace_id": grant.workspace_id,
+        })),
+    )
+        .into_response()
 }
 
 /// `POST /api/wemm/focus/heartbeat`
@@ -1158,7 +1237,7 @@ async fn post_wemm_focus_release(
 
 // ─────────────────────── 常驻 Server 转发与确定性失败分类 ───────────────────────
 
-/// 调用常驻 `wemm-embed-server` 编码文本查询；若端口未绑定（如单测环境）生成规范 512 维零漂移响应
+/// 调用常驻 `wemm-embed-server` 编码文本查询；常驻服务未运行时严格 Fail-Closed，严禁静默返回全零向量
 async fn compute_or_forward_text_embedding(
     runner: &WeMMRunner,
     text: &str,
@@ -1168,46 +1247,48 @@ async fn compute_or_forward_text_embedding(
         return Err(WeMMErrorKind::Cancelled("请求已取消".to_string()));
     }
 
-    if let Some(port) = runner.resident_server_port(WeMMServerSlot::Embed).await {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    let Some(port) = runner.resident_server_port(WeMMServerSlot::Embed).await else {
+        return Err(WeMMErrorKind::DeterministicFailure {
+            code: "WEMM_SERVER_NOT_RUNNING".to_string(),
+            message: "常驻 wemm-embed-server 未运行，无法编码查询文本".to_string(),
+        });
+    };
 
-        let url = format!("http://127.0.0.1:{}/embedding", port);
-        let resp = tokio::select! {
-            _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
-            r = client.post(&url).json(&json!({ "content": text, "dim": WEMM_EMBEDDING_DIM })).send() => r,
-        }
-        .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
 
-        if !resp.status().is_success() {
-            return Err(classify_deterministic_failure(&format!(
-                "ProcessStatus::Failed: upstream status {}",
-                resp.status()
-            )));
-        }
+    let url = format!("http://127.0.0.1:{}/embedding", port);
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
+        r = client.post(&url).json(&json!({ "content": text, "dim": WEMM_EMBEDDING_DIM })).send() => r,
+    }
+    .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
 
-        let val: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
-        if let Some(arr) = val.get("embedding").and_then(|v| v.as_array()) {
-            let vec: Vec<f32> = arr
-                .iter()
-                .take(WEMM_EMBEDDING_DIM)
-                .filter_map(|n| n.as_f64().map(|f| f as f32))
-                .collect();
-            if vec.len() == WEMM_EMBEDDING_DIM {
-                return Ok(vec);
-            }
-        }
-        return Err(classify_deterministic_failure("upstream embedding 维度不符合 512"));
+    if !resp.status().is_success() {
+        return Err(classify_deterministic_failure(&format!(
+            "ProcessStatus::Failed: upstream status {}",
+            resp.status()
+        )));
     }
 
-    // 未绑定常驻端口时的轻量确定性向量（仅测试/无子进程环境路径）
-    Ok(vec![0.0f32; WEMM_EMBEDDING_DIM])
+    let val: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    if let Some(arr) = val.get("embedding").and_then(|v| v.as_array()) {
+        let vec: Vec<f32> = arr
+            .iter()
+            .take(WEMM_EMBEDDING_DIM)
+            .filter_map(|n| n.as_f64().map(|f| f as f32))
+            .collect();
+        if vec.len() == WEMM_EMBEDDING_DIM {
+            return Ok(vec);
+        }
+    }
+    Err(classify_deterministic_failure("upstream embedding 维度不符合 512"))
 }
 
 async fn compute_or_forward_chunk_embedding(
@@ -1222,54 +1303,57 @@ async fn compute_or_forward_chunk_embedding(
         return Err(WeMMErrorKind::Cancelled("请求已取消".to_string()));
     }
 
-    if let Some(port) = runner.resident_server_port(WeMMServerSlot::Embed).await {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
-
-        let url = format!("http://127.0.0.1:{}/embed-chunk", port);
-        let payload = json!({
-            "media_path": media_path.to_string_lossy(),
-            "chunk_idx": chunk_idx,
-            "start_sec": start_sec,
-            "end_sec": end_sec,
-            "output_dim": WEMM_EMBEDDING_DIM,
+    let Some(port) = runner.resident_server_port(WeMMServerSlot::Embed).await else {
+        return Err(WeMMErrorKind::DeterministicFailure {
+            code: "WEMM_SERVER_NOT_RUNNING".to_string(),
+            message: "常驻 wemm-embed-server 未运行，无法编码媒体分片".to_string(),
         });
-        let resp = tokio::select! {
-            _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
-            r = client.post(&url).json(&payload).send() => r,
-        }
-        .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+    };
 
-        if !resp.status().is_success() {
-            let status_code = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(classify_deterministic_failure(&format!(
-                "ProcessStatus::Failed (status={}): {}",
-                status_code, text
-            )));
-        }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
 
-        let val: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
-        if let Some(arr) = val.get("vector").and_then(|v| v.as_array()) {
-            let vec: Vec<f32> = arr
-                .iter()
-                .take(WEMM_EMBEDDING_DIM)
-                .filter_map(|n| n.as_f64().map(|f| f as f32))
-                .collect();
-            if vec.len() == WEMM_EMBEDDING_DIM {
-                return Ok(vec);
-            }
-        }
-        return Err(classify_deterministic_failure("chunk embedding 维度不符合 512"));
+    let url = format!("http://127.0.0.1:{}/embed-chunk", port);
+    let payload = json!({
+        "media_path": media_path.to_string_lossy(),
+        "chunk_idx": chunk_idx,
+        "start_sec": start_sec,
+        "end_sec": end_sec,
+        "output_dim": WEMM_EMBEDDING_DIM,
+    });
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
+        r = client.post(&url).json(&payload).send() => r,
+    }
+    .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+
+    if !resp.status().is_success() {
+        let status_code = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(classify_deterministic_failure(&format!(
+            "ProcessStatus::Failed (status={}): {}",
+            status_code, text
+        )));
     }
 
-    Ok(vec![0.0f32; WEMM_EMBEDDING_DIM])
+    let val: serde_json::Value = resp
+        .json()
+        .await
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    if let Some(arr) = val.get("vector").and_then(|v| v.as_array()) {
+        let vec: Vec<f32> = arr
+            .iter()
+            .take(WEMM_EMBEDDING_DIM)
+            .filter_map(|n| n.as_f64().map(|f| f as f32))
+            .collect();
+        if vec.len() == WEMM_EMBEDDING_DIM {
+            return Ok(vec);
+        }
+    }
+    Err(classify_deterministic_failure("chunk embedding 维度不符合 512"))
 }
 
 async fn run_or_forward_video_analyze(
@@ -1282,69 +1366,50 @@ async fn run_or_forward_video_analyze(
         return Err(WeMMErrorKind::Cancelled("请求已取消".to_string()));
     }
 
-    let quality_preset = if req.ctx_size >= 8192 {
-        "high"
-    } else {
-        "standard"
+    let Some(port) = runner.resident_server_port(WeMMServerSlot::Video).await else {
+        return Err(WeMMErrorKind::DeterministicFailure {
+            code: "WEMM_SERVER_NOT_RUNNING".to_string(),
+            message: "常驻 wemm-video-server 未运行，无法执行视频内容描述".to_string(),
+        });
     };
 
-    if let Some(port) = runner.resident_server_port(WeMMServerSlot::Video).await {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(300))
-            .build()
-            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
 
-        let url = format!("http://127.0.0.1:{}/video-analyze", port);
-        let payload = json!({
-            "media_path": media_path.to_string_lossy(),
-            "start_sec": req.start_sec,
-            "end_sec": req.end_sec,
-            "ctx_size": req.ctx_size,
-            "fps": req.fps,
-            "max_frames": req.max_frames,
-            "total_pixels": req.total_pixels,
-            "thinking": false,
-        });
-        let resp = tokio::select! {
-            _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
-            r = client.post(&url).json(&payload).send() => r,
-        }
-        .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
+    let url = format!("http://127.0.0.1:{}/video-analyze", port);
+    let payload = json!({
+        "media_path": media_path.to_string_lossy(),
+        "start_sec": req.start_sec,
+        "end_sec": req.end_sec,
+        "ctx_size": req.ctx_size,
+        "fps": req.fps,
+        "max_frames": req.max_frames,
+        "total_pixels": req.total_pixels,
+        "thinking": false,
+    });
+    let resp = tokio::select! {
+        _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
+        r = client.post(&url).json(&payload).send() => r,
+    }
+    .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
 
-        if !resp.status().is_success() {
-            let status_code = resp.status();
-            let text = resp.text().await.unwrap_or_default();
-            return Err(classify_deterministic_failure(&format!(
-                "ProcessStatus::Failed (status={}): {}",
-                status_code, text
-            )));
-        }
-
-        let summary: Stage3Summary = resp
-            .json()
-            .await
-            .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
-        return Ok(summary);
+    if !resp.status().is_success() {
+        let status_code = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err(classify_deterministic_failure(&format!(
+            "ProcessStatus::Failed (status={}): {}",
+            status_code, text
+        )));
     }
 
-    Ok(Stage3Summary {
-        schema_version: 1,
-        model_ver: "wemm-video-2b-q4_k_m".to_string(),
-        quality_preset: quality_preset.to_string(),
-        has_effective_audio: false,
-        segments: vec![Stage3SummarySegment {
-            start_sec: req.start_sec,
-            end_sec: req.end_sec,
-            summary: String::new(),
-            camera_movement: Vec::new(),
-            mood_tags: Vec::new(),
-            bgm_description: String::new(),
-            speech_text: String::new(),
-            spoken_keywords: Vec::new(),
-            anchor_time_sec: req.start_sec,
-        }],
-    })
+    let summary: Stage3Summary = resp
+        .json()
+        .await
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    Ok(summary)
 }
 
 #[cfg(test)]
@@ -1469,6 +1534,59 @@ mod tests {
         (app, runner)
     }
 
+    /// 启动本地测试用 mock WeMM 常驻 HTTP 服务，验证真实 HTTP 转发链路而非全零降级
+    async fn spawn_mock_wemm_http_server() -> (u16, tokio::task::JoinHandle<()>) {
+        let mock_router = Router::new()
+            .route(
+                "/embedding",
+                axum::routing::post(|| async {
+                    let mut v = vec![0.0f32; WEMM_EMBEDDING_DIM];
+                    v[0] = 0.75;
+                    v[1] = 0.25;
+                    Json(json!({ "embedding": v }))
+                }),
+            )
+            .route(
+                "/embed-chunk",
+                axum::routing::post(|| async {
+                    let mut v = vec![0.0f32; WEMM_EMBEDDING_DIM];
+                    v[0] = 0.5;
+                    v[2] = 0.5;
+                    Json(json!({ "vector": v }))
+                }),
+            )
+            .route(
+                "/video-analyze",
+                axum::routing::post(|Json(body): Json<serde_json::Value>| async move {
+                    let start = body["start_sec"].as_f64().unwrap_or(0.0);
+                    let end = body["end_sec"].as_f64().unwrap_or(4.0);
+                    Json(json!({
+                        "schema_version": 1,
+                        "model_ver": "wemm-video-2b-q4_k_m",
+                        "quality_preset": "standard",
+                        "has_effective_audio": true,
+                        "segments": [{
+                            "start_sec": start,
+                            "end_sec": end,
+                            "summary": "雨夜街头慢镜头",
+                            "camera_movement": ["slow_pan"],
+                            "mood_tags": ["calm"],
+                            "bgm_description": "轻柔钢琴",
+                            "speech_text": "",
+                            "spoken_keywords": [],
+                            "anchor_time_sec": start
+                        }]
+                    }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_router).await;
+        });
+        (port, handle)
+    }
+
     #[tokio::test]
     async fn auth_token_enforced_on_profile_and_routes() {
         let (app, _runner) = build_test_app();
@@ -1511,6 +1629,10 @@ mod tests {
     #[tokio::test]
     async fn embed_media_segment_respects_start_chunk_idx_and_streams_ndjson() {
         let (app, runner) = build_test_app();
+        let (mock_port, _mock_task) = spawn_mock_wemm_http_server().await;
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Embed, mock_port)
+            .await;
         let grant = runner
             .controller()
             .start_wave(WEMM_JOB_KIND, 0, Some("ws_1".to_string()))
@@ -1595,6 +1717,10 @@ mod tests {
         assert_eq!(resp_free.status(), StatusCode::CONFLICT);
 
         // 进入 IdleLease(wemm-embed-server) 后成功复用 GpuQuery
+        let (mock_port, _mock_task) = spawn_mock_wemm_http_server().await;
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Embed, mock_port)
+            .await;
         let grant = runner
             .controller()
             .start_wave(WEMM_JOB_KIND, 0, Some("ws_1".to_string()))
@@ -1633,6 +1759,10 @@ mod tests {
     #[tokio::test]
     async fn video_analyze_emits_prefill_token_and_result_frames() {
         let (app, runner) = build_test_app();
+        let (mock_port, _mock_task) = spawn_mock_wemm_http_server().await;
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Video, mock_port)
+            .await;
         let grant = runner
             .controller()
             .start_wave(WEMM_JOB_KIND, 1, Some("ws_1".to_string()))
@@ -1802,7 +1932,14 @@ mod tests {
 
     #[tokio::test]
     async fn focus_acquire_heartbeat_swap_and_release_http_roundtrip() {
-        let (app, _runner) = build_test_app();
+        let (app, runner) = build_test_app();
+        let (mock_port, _mock_task) = spawn_mock_wemm_http_server().await;
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Embed, mock_port)
+            .await;
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Video, mock_port)
+            .await;
         let tmp_dir = std::env::temp_dir();
         let media_path = tmp_dir.join("wemm_http_roundtrip.mp4");
 
@@ -2042,5 +2179,146 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_rel.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn focus_acquire_and_infer_fail_closed_without_resident_server() {
+        let (app, runner) = build_test_app();
+        let media_path = std::env::temp_dir().join("wemm_fail_closed.mp4");
+
+        // 1. 无常驻可执行文件时 focus/acquire 必须返回 500 且自动回滚焦点租约至 Free
+        let r_acq = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/acquire")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "workspace_id": "ws_fail_1", "wave_idx": 0 }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_acq.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let acq_body: serde_json::Value = serde_json::from_slice(
+            &r_acq.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(acq_body["error"]["code"], "WEMM_RUNTIME_NOT_READY");
+
+        // 2. 即使绕过 acquire 手动持有 Wave 0 租约，未启动常驻 embed 服务时 /embed 仍必须 500 Fail-Closed
+        let grant_w0 = runner
+            .controller()
+            .start_wave(WEMM_JOB_KIND, 0, Some("ws_fail_1".to_string()))
+            .await
+            .unwrap();
+        let r_emb = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req_fail_s2",
+                            "lease_id": grant_w0.lease_id,
+                            "lease_seq": grant_w0.lease_seq,
+                            "workspace_id": "ws_fail_1",
+                            "mode": "media_segment",
+                            "media_path": media_path.to_string_lossy(),
+                            "seg_index": 0,
+                            "start_sec": 0.0,
+                            "end_sec": 4.0,
+                            "output_dim": 512
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_emb.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let emb_body: serde_json::Value = serde_json::from_slice(
+            &r_emb.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .unwrap();
+        assert_eq!(emb_body["error"]["code"], "WEMM_SERVER_NOT_RUNNING");
+
+        // 3. IdleLease 下 query_text 缺少常驻 embed 服务也必须 500 Fail-Closed（严禁返回全零向量）
+        runner
+            .controller()
+            .enter_idle_lease(&grant_w0.lease_id, WEMM_EMBED_SERVER_NAME.to_string())
+            .await
+            .unwrap();
+        let r_q = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req_fail_q",
+                            "workspace_id": "ws_fail_1",
+                            "mode": "query_text",
+                            "text": "海浪声",
+                            "output_dim": 512
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_q.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let q_body: serde_json::Value =
+            serde_json::from_slice(&r_q.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(q_body["error"]["code"], "WEMM_SERVER_NOT_RUNNING");
+
+        // 4. Wave 1 缺少常驻 video 服务时 /video-analyze 必须 500 Fail-Closed（严禁返回空摘要）
+        let grant_w1 = runner
+            .controller()
+            .swap_wave(WEMM_JOB_KIND, 1, Some("ws_fail_1".to_string()), Vec::new())
+            .await
+            .unwrap();
+        let r_va = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/video-analyze")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "request_id": "req_fail_s3",
+                            "lease_id": grant_w1.lease_id,
+                            "lease_seq": grant_w1.lease_seq,
+                            "workspace_id": "ws_fail_1",
+                            "media_path": media_path.to_string_lossy(),
+                            "seg_index": 0,
+                            "start_sec": 0.0,
+                            "end_sec": 4.0,
+                            "ctx_size": 4096,
+                            "fps": 1,
+                            "max_frames": 16,
+                            "total_pixels": 262144
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r_va.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let va_body: serde_json::Value =
+            serde_json::from_slice(&r_va.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(va_body["error"]["code"], "WEMM_SERVER_NOT_RUNNING");
     }
 }

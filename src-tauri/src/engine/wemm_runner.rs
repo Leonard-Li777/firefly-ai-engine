@@ -28,9 +28,10 @@ use crate::engine::wemm_discovery::{
     build_wemm_child_env_whitelist, build_wemm_server_args, cleanup_orphan_wemm_discovery_files,
     is_port_available_on_loopback, plan_candidate_ports, poll_wemm_health,
     probe_wemm_model_ready, probe_wemm_runtime_ready, remove_wemm_discovery_file_if_owned,
-    write_wemm_discovery_file_atomic, HealthPollConfig, HealthWaitFailure, WeMMComputeBackend,
-    WeMMDiscoveryConfig, WEMM_EMBED_PORT_END, WEMM_EMBED_PORT_ENV, WEMM_EMBED_PORT_START,
-    WEMM_VIDEO_PORT_END, WEMM_VIDEO_PORT_ENV, WEMM_VIDEO_PORT_START,
+    resolve_wemm_model_paths, resolve_wemm_runtime_binary, write_wemm_discovery_file_atomic,
+    HealthPollConfig, HealthWaitFailure, WeMMComputeBackend, WeMMDiscoveryConfig,
+    WEMM_EMBED_PORT_END, WEMM_EMBED_PORT_ENV, WEMM_EMBED_PORT_START, WEMM_VIDEO_PORT_END,
+    WEMM_VIDEO_PORT_ENV, WEMM_VIDEO_PORT_START,
 };
 use crate::hardware::driver_compliance::NvidiaGpuProbeInfo;
 use crate::hardware::{
@@ -1138,7 +1139,7 @@ impl WeMMRunner {
             }
 
             let instance_id = uuid::Uuid::new_v4().to_string();
-            let args = build_wemm_server_args(
+            let mut args = build_wemm_server_args(
                 slot,
                 port,
                 model_path,
@@ -1147,6 +1148,8 @@ impl WeMMRunner {
                 &instance_id,
                 parent_pid,
             );
+            args.push("--backend".to_string());
+            args.push(backend.as_str().to_string());
 
             let spec = ManagedProcessSpec {
                 program: binary_path.to_path_buf(),
@@ -1378,11 +1381,153 @@ impl WeMMRunner {
         pids
     }
 
+    /// 确保指定槽位的常驻 HTTP Server 处于健康存活状态；若未启动或已崩溃退出则解析运行时与模型三文件并自动拉起。
+    pub async fn ensure_resident_server_running(
+        &self,
+        slot: WeMMServerSlot,
+        models_dir: &Path,
+        install_bin_dirs: &[PathBuf],
+    ) -> Result<u16, WeMMErrorKind> {
+        // 1. 快路径：若已有存活实例直接复用；若已异常退出则清理残留并记录崩溃状态后重拉
+        let crashed_stale = {
+            let mut slot_guard = match slot {
+                WeMMServerSlot::Embed => self.embed_server.lock().await,
+                WeMMServerSlot::Video => self.video_server.lock().await,
+            };
+            match slot_guard.as_ref() {
+                Some(inst) if !inst.handle.is_tree_exited() => {
+                    return Ok(inst.port);
+                }
+                Some(_) => slot_guard.take(),
+                None => None,
+            }
+        };
+
+        if let Some(stale) = crashed_stale {
+            warn!(
+                "[WeMMRunner] 检测到常驻服务 {} 已异常退出 (pid={}, port={})，回收句柄并重新拉起",
+                slot.server_name(),
+                stale.pid,
+                stale.port
+            );
+            let stale_pid = stale.pid;
+            let stale_instance_id = stale.instance_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = stale.handle.terminate_and_reap(Duration::from_secs(2));
+            })
+            .await;
+            let user_data_dir = self.user_data_dir();
+            if !user_data_dir.as_os_str().is_empty() {
+                let _ = remove_wemm_discovery_file_if_owned(
+                    &user_data_dir,
+                    slot,
+                    stale_pid,
+                    &stale_instance_id,
+                );
+            }
+            if let Ok(mut st) = self.sse_state.write() {
+                if st.active_slot == Some(slot) {
+                    st.active_slot = None;
+                    st.active_backend = None;
+                }
+            }
+            self.record_runtime_error(RuntimeSlotErrorCode::WemmProcessCrashed)
+                .await;
+        }
+
+        // 2. 解析常驻 HTTP Server 可执行文件与计算后端
+        let user_data_dir = self.user_data_dir();
+        let Some((binary_path, backend)) =
+            resolve_wemm_runtime_binary(install_bin_dirs, &user_data_dir, slot)
+        else {
+            self.record_runtime_error(RuntimeSlotErrorCode::WemmStartFailed)
+                .await;
+            return Err(WeMMErrorKind::DeterministicFailure {
+                code: "WEMM_RUNTIME_NOT_READY".to_string(),
+                message: format!(
+                    "未找到常驻 HTTP 推理运行时 {}，请先安装或更新影音深度增强组件",
+                    slot.server_name()
+                ),
+            });
+        };
+
+        // 3. O(1) stat 核验并解析三伴随模型权重路径
+        let Some(model_paths) = resolve_wemm_model_paths(models_dir, slot.slot_id()) else {
+            self.record_runtime_error(RuntimeSlotErrorCode::WemmStartFailed)
+                .await;
+            return Err(WeMMErrorKind::DeterministicFailure {
+                code: "WEMM_MODEL_NOT_READY".to_string(),
+                message: format!(
+                    "模型目录 {:?} 下缺少完整 {} 权重清单（manifest.json 及三伴随文件）",
+                    models_dir,
+                    slot.slot_id()
+                ),
+            });
+        };
+
+        info!(
+            "[WeMMRunner] 准备拉起常驻推理服务 {} (backend={}, binary={:?}, model={:?})",
+            slot.server_name(),
+            backend.as_str(),
+            binary_path,
+            model_paths.language
+        );
+
+        let (_pid, port) = self
+            .spawn_resident_server(
+                slot,
+                backend,
+                &binary_path,
+                &model_paths.language,
+                &model_paths.mmproj,
+                &model_paths.audio,
+                HealthPollConfig::default(),
+            )
+            .await?;
+        Ok(port)
+    }
+
     /// 查询常驻服务当前监听端口（用于真实 HTTP 反代/转发）
     pub async fn resident_server_port(&self, slot: WeMMServerSlot) -> Option<u16> {
+        let guard = match slot {
+            WeMMServerSlot::Embed => self.embed_server.lock().await,
+            WeMMServerSlot::Video => self.video_server.lock().await,
+        };
+        guard
+            .as_ref()
+            .filter(|s| !s.handle.is_tree_exited())
+            .map(|s| s.port)
+    }
+
+    #[cfg(test)]
+    pub async fn attach_mock_resident_server_for_test(&self, slot: WeMMServerSlot, port: u16) {
+        struct AliveMockHandle;
+        impl ManagedProcessHandle for AliveMockHandle {
+            fn pid(&self) -> Option<u32> {
+                Some(std::process::id())
+            }
+            fn terminate_and_reap(&self, _timeout: Duration) -> anyhow::Result<bool> {
+                Ok(true)
+            }
+            fn is_tree_exited(&self) -> bool {
+                false
+            }
+        }
+        let inst = ManagedServerInstance {
+            slot,
+            backend: WeMMComputeBackend::Vulkan,
+            port,
+            pid: std::process::id(),
+            instance_id: format!("test-mock-{}", port),
+            handle: Box::new(AliveMockHandle),
+        };
         match slot {
-            WeMMServerSlot::Embed => self.embed_server.lock().await.as_ref().map(|s| s.port),
-            WeMMServerSlot::Video => self.video_server.lock().await.as_ref().map(|s| s.port),
+            WeMMServerSlot::Embed => {
+                *self.embed_server.lock().await = Some(inst);
+            }
+            WeMMServerSlot::Video => {
+                *self.video_server.lock().await = Some(inst);
+            }
         }
     }
 
