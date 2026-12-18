@@ -54,7 +54,7 @@ jobs:
           FORCE_PUBLISH: ${{ inputs.force_publish }}
         run: |
           set -euo pipefail
-          if [[ ! "$WEMM_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          if [[ ! "$WEMM_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "::error::非法版本号 '$WEMM_VERSION'，必须符合 SemVer 格式（例如 v1.1.0 或 v1.1.0-rc.1）"
             exit 1
           fi
@@ -109,7 +109,6 @@ jobs:
       # 仅使用 GitHub Actions Cache 作为 sccache 后端，严禁写入 10GB 免费额度 Cloudflare R2
       SCCACHE_GHA_ENABLED: 'true'
       SCCACHE_IDLE_TIMEOUT: '0'
-      SCCACHE_BASEDIRS: ${{ github.workspace }}
     strategy:
       fail-fast: false
       matrix:
@@ -245,9 +244,12 @@ jobs:
           $cudaPath = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.6'
           $requiredStatic = @(
             'bin\nvcc.exe',
+            'bin\ptxas.exe',
             'include\cuda_runtime.h',
             'lib\x64\cudart.lib',
-            'lib\x64\cublas.lib'
+            'lib\x64\cublas.lib',
+            'lib\x64\cublasLt.lib',
+            'lib\x64\curand.lib'
           )
           $missing = @()
           foreach ($rel in $requiredStatic) {
@@ -264,12 +266,16 @@ jobs:
             if (-not $found) { $missing += $dll }
           }
           if ($missing.Count -gt 0) {
-            Write-Host "::warning::[cuda-cache] 缓存命中但校验缺失关键文件 ($($missing -join ', '))，自动回退至完整安装"
+            Write-Host "::warning::[cuda-cache] 缓存命中但校验缺失关键文件 ($($missing -join ', '))，清理残留目录并回退至完整安装（如需修复坏缓存请删除旧缓存或升级 cache key 版本后缀）"
+            Remove-Item -LiteralPath $cudaPath -Recurse -Force -ErrorAction SilentlyContinue
             Add-Content $env:GITHUB_OUTPUT "valid=false"
             exit 0
           }
           Add-Content $env:GITHUB_ENV "CUDA_PATH=$cudaPath"
           Add-Content $env:GITHUB_ENV "CUDA_PATH_V12_6=$cudaPath"
+          if (Test-Path -LiteralPath "$cudaPath\bin\x64" -PathType Container) {
+            Add-Content $env:GITHUB_PATH "$cudaPath\bin\x64"
+          }
           Add-Content $env:GITHUB_PATH "$cudaPath\bin"
           if (Test-Path -LiteralPath "$cudaPath\libnvvp" -PathType Container) {
             Add-Content $env:GITHUB_PATH "$cudaPath\libnvvp"
@@ -292,6 +298,22 @@ jobs:
           $llamaDir = (Resolve-Path "llama.cpp").Path
           $buildDir = "$PWD\build-${{ matrix.resource_id }}-${{ matrix.backend }}"
           $useSccache = ('${{ steps.sccache-setup.outcome }}' -eq 'success') -and ($null -ne (Get-Command sccache -ErrorAction SilentlyContinue))
+          if ($useSccache) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+              sccache --start-server 2>&1 | Out-Host
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::warning::sccache --start-server 探活失败（exit=$LASTEXITCODE），自动回退至直连编译"
+                $useSccache = $false
+              }
+            } catch {
+              Write-Host "::warning::sccache --start-server 探活异常，自动回退至直连编译: $_"
+              $useSccache = $false
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+          }
 
           $commonArgs = @(
             '-S', $srcDir,
@@ -357,10 +379,10 @@ jobs:
           cmake @commonArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # 控制并发度，防止 Windows CUDA ptxas 内存峰值溢出；显式构建目标常驻 Server 与对应后端库，跳过未打包的旧批处理 CLI
+          # 控制并发度，防止 Windows CUDA ptxas 内存峰值溢出；显式构建目标常驻 Server、ggml-cpu 与对应后端库，跳过未打包的旧批处理 CLI
           $jobs = if ("${{ matrix.backend }}" -eq "cuda") { 2 } else { 4 }
           $backendTarget = if ("${{ matrix.backend }}" -eq "cuda") { 'ggml-cuda' } else { 'ggml-vulkan' }
-          cmake --build $buildDir --config Release --target ${{ matrix.resource_id }} $backendTarget --parallel $jobs
+          cmake --build $buildDir --config Release --target ${{ matrix.resource_id }} ggml-cpu $backendTarget --parallel $jobs
           $buildExit = $LASTEXITCODE
 
           if ($useSccache) {
