@@ -75,8 +75,20 @@ pub struct WemmVideoAnalyzeRequest {
     pub end_sec: f64,
     pub ctx_size: u32,     // 4096 | 8192
     pub fps: u32,          // 1
-    pub max_frames: u32,   // 16 | 32
-    pub total_pixels: u32, // 262144 | 524288
+    pub max_frames: u32,   // 8 | 16 | 32
+    pub total_pixels: u32, // 131072 | 262144 | 524288
+    /// 为 true 时强制纯视觉模式（不加载 2 GiB audio.gguf，由外部 CPU SenseVoice 补齐语音转写）
+    #[serde(default)]
+    pub visual_only: bool,
+    /// 可选：外部 CPU SenseVoice 语音转写文本（纯视觉模式下注入 prompt 并兜底回填 speechText）
+    #[serde(default)]
+    pub asr_transcript: Option<String>,
+    /// 可选：覆盖单次推理最大输出 token 数（不写死在推理进程内，按 ctx_size 边界安全限幅）
+    #[serde(default)]
+    pub max_new_tokens: Option<u32>,
+    /// 可选：覆盖推理提示词模板（免重编译调优）
+    #[serde(default)]
+    pub user_prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -92,6 +104,8 @@ pub struct WemmFocusAcquireRequest {
     pub workspace_id: String,
     #[serde(default)]
     pub wave_idx: usize,
+    #[serde(default)]
+    pub visual_only: bool,
 }
 
 fn default_swap_wave_idx() -> usize {
@@ -107,6 +121,8 @@ pub struct WemmFocusSwapRequest {
     pub lease_seq: LeaseSeq,
     #[serde(default = "default_swap_wave_idx")]
     pub to_wave_idx: usize,
+    #[serde(default)]
+    pub visual_only: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -757,23 +773,11 @@ async fn post_wemm_video_analyze(
             return;
         }
 
-        // 阶段 2：token decode 进度帧
-        let token_frame = json!({
-            "type": "progress",
-            "phase": "token",
-            "request_id": req.request_id,
-            "lease_id": req.lease_id,
-            "lease_seq": req.lease_seq,
-            "monotonic_ms": stream_start.elapsed().as_millis() as u64,
-        });
-        if tx.send(encode_ndjson_line(&token_frame)).await.is_err() {
-            cancel_token.cancel();
-            hb_handle.abort();
-            runner_worker.finish_active_request(&req.request_id).await;
-            return;
-        }
-
-        // 阶段 3：执行或转发至常驻 wemm-video-server（取消时绝不产出残缺 summary）
+        // 阶段 2：执行或转发至常驻 wemm-video-server（取消时绝不产出残缺 summary）
+        // 注意：上游 wemm-video-server 当前为一次性 JSON 响应（非逐 token 流式推送），
+        // 推理期间必须停留在 prefill 阶段并仅由 3s heartbeat 保活，绝不能在推理前提前发送
+        // `phase: "token"`，否则客户端 30s token-only decode_stall 看门狗会在长视频切片
+        // 推理超过 30 秒时误杀请求（heartbeat 帧按设计不重置 stallTimer）。
         let summary_res = run_or_forward_video_analyze(
             &runner_worker,
             &validated_path,
@@ -802,6 +806,22 @@ async fn post_wemm_video_analyze(
 
         match summary_res {
             Ok(summary) => {
+                // 阶段 3：上游完整响应返回后发送 token 完成进度帧，再立即发送 result 帧
+                let token_frame = json!({
+                    "type": "progress",
+                    "phase": "token",
+                    "request_id": req.request_id,
+                    "lease_id": req.lease_id,
+                    "lease_seq": req.lease_seq,
+                    "monotonic_ms": stream_start.elapsed().as_millis() as u64,
+                });
+                if tx.send(encode_ndjson_line(&token_frame)).await.is_err() {
+                    cancel_token.cancel();
+                    hb_handle.abort();
+                    runner_worker.finish_active_request(&req.request_id).await;
+                    return;
+                }
+
                 let result_frame = json!({
                     "type": "result",
                     "request_id": req.request_id,
@@ -923,8 +943,9 @@ async fn post_wemm_focus_acquire(
         (WeMMServerSlot::Video, WeMMServerSlot::Embed)
     };
 
-    // 仅当当前不是其他工作区的活跃/热驻留租约（Free 或同工作区/无归属 IdleLease）且对侧槽位有运行实例时，
-    // 在 start_wave 预算检查前先停服并等待显存回收实证，避免旧模型占显存导致误报 VramBusy
+    // 仅当当前不是其他工作区的活跃/热驻留租约（Free 或同工作区/无归属 IdleLease）时，
+    // 在 start_wave 预算检查前先停掉通用推理服务（llama-server.exe 等）以及对侧 WeMM 槽位，
+    // 避免通用模型与 WeMM 双常驻顶满显存或导致误报 VramBusy
     let can_pre_evict_other = !runner.arbiter().has_active_leases()
         && !runner.arbiter().is_audio_active()
         && match runner.arbiter().focus_state().await {
@@ -935,6 +956,20 @@ async fn post_wemm_focus_acquire(
             } => holder.is_none() || holder.as_deref() == Some(req.workspace_id.as_str()),
             _ => false,
         };
+    if can_pre_evict_other && state.coordinator.guard.status().await == crate::engine::ProcessStatus::Running {
+        tracing::info!(
+            req_id = %req_id,
+            workspace_id = %req.workspace_id,
+            "[WeMM] focus/acquire 预驱逐运行中的通用引擎服务（llama-server）以释放 GPU 显存"
+        );
+        if let Err(err) = state.coordinator.stop_service().await {
+            tracing::warn!(
+                req_id = %req_id,
+                error = %err,
+                "[WeMM] focus/acquire 预停止通用引擎服务失败（已忽略继续）"
+            );
+        }
+    }
     let mut pre_evicted_pids = if can_pre_evict_other
         && runner.resident_server_port(other_slot).await.is_some()
     {
@@ -982,7 +1017,12 @@ async fn post_wemm_focus_acquire(
     };
 
     if let Err(spawn_err) = runner
-        .ensure_resident_server_running(target_slot, &models_dir, &state.coordinator.install_bin_dirs)
+        .ensure_resident_server_running_with_options(
+            target_slot,
+            &models_dir,
+            &state.coordinator.install_bin_dirs,
+            target_slot == WeMMServerSlot::Video && req.visual_only,
+        )
         .await
     {
         // 拉起常驻推理进程失败时先停服双槽位并收集 PIDs（合并对侧已驱逐 PID 并去重），再回滚焦点租约至 Free，避免残留 GPU 进程或僵尸租约
@@ -1115,7 +1155,12 @@ async fn post_wemm_focus_swap(
     };
 
     if let Err(spawn_err) = runner
-        .ensure_resident_server_running(target_slot, &models_dir, &state.coordinator.install_bin_dirs)
+        .ensure_resident_server_running_with_options(
+            target_slot,
+            &models_dir,
+            &state.coordinator.install_bin_dirs,
+            target_slot == WeMMServerSlot::Video && req.visual_only,
+        )
         .await
     {
         let _ = runner.arbiter().begin_revoke("focus_swap_spawn_failed").await;
@@ -1476,7 +1521,16 @@ async fn run_or_forward_video_analyze(
     let client = shared_wemm_http_client()?;
 
     let url = format!("http://127.0.0.1:{}/video-analyze", port);
-    let payload = json!({
+    let trimmed_asr = req
+        .asr_transcript
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let effective_max_new_tokens = req
+        .max_new_tokens
+        .unwrap_or_else(|| (req.ctx_size / 4).clamp(512, 1024))
+        .clamp(128, (req.ctx_size / 2).max(512));
+    let mut payload = json!({
         "media_path": media_path.to_string_lossy(),
         "start_sec": req.start_sec,
         "end_sec": req.end_sec,
@@ -1484,8 +1538,21 @@ async fn run_or_forward_video_analyze(
         "fps": req.fps,
         "max_frames": req.max_frames,
         "total_pixels": req.total_pixels,
+        "max_new_tokens": effective_max_new_tokens,
         "thinking": false,
+        "visual_only": req.visual_only,
     });
+    if let Some(prompt) = req
+        .user_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        payload["user_prompt"] = json!(prompt);
+    }
+    if let Some(asr) = trimmed_asr {
+        payload["asr_transcript"] = json!(asr);
+    }
     let resp = tokio::select! {
         _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
         r = client
@@ -1505,10 +1572,11 @@ async fn run_or_forward_video_analyze(
         )));
     }
 
-    let summary: Stage3Summary = resp
+    let mut summary: Stage3Summary = resp
         .json()
         .await
         .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    repair_stage3_summary_segments(&mut summary);
     if summary.segments.is_empty()
         || !summary
             .segments
@@ -1520,7 +1588,264 @@ async fn run_or_forward_video_analyze(
             message: "upstream 视频分析返回空摘要，拒绝产出无效 Stage3Summary".to_string(),
         });
     }
+    if req.visual_only {
+        if let Some(asr) = trimmed_asr {
+            if let Some(first_seg) = summary.segments.first_mut() {
+                if first_seg.speech_text.trim().is_empty() {
+                    first_seg.speech_text = asr.to_string();
+                }
+            }
+            summary.has_effective_audio = true;
+        }
+    }
     Ok(summary)
+}
+
+/// 从被 `max_new_tokens` 截断的半成品 JSON 文本中容错提取指定字符串字段（支持转义与末尾未闭合引号）
+fn extract_json_string_field_lenient(raw: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let mut search_from = 0usize;
+    let value_start = loop {
+        let rel = raw[search_from..].find(&needle)?;
+        let after_key = search_from + rel + needle.len();
+        let rest = &raw[after_key..];
+        let trimmed = rest.trim_start();
+        if let Some(after_colon) = trimmed.strip_prefix(':') {
+            let after_colon_trimmed = after_colon.trim_start();
+            if let Some(after_quote) = after_colon_trimmed.strip_prefix('"') {
+                let offset = raw.len() - after_quote.len();
+                break offset;
+            }
+        }
+        search_from = after_key;
+    };
+
+    let bytes = raw.as_bytes();
+    let mut i = value_start;
+    let mut out = String::new();
+    while i < bytes.len() {
+        let ch = raw[i..].chars().next()?;
+        if ch == '"' {
+            let trimmed = out.trim().to_string();
+            return if trimmed.is_empty() { None } else { Some(trimmed) };
+        }
+        if ch == '\\' {
+            i += 1;
+            let Some(next) = raw[i..].chars().next() else {
+                break;
+            };
+            match next {
+                '"' | '\\' | '/' => {
+                    out.push(next);
+                    i += next.len_utf8();
+                }
+                'n' => {
+                    out.push('\n');
+                    i += 1;
+                }
+                'r' => {
+                    out.push('\r');
+                    i += 1;
+                }
+                't' => {
+                    out.push('\t');
+                    i += 1;
+                }
+                'u' => {
+                    i += 1;
+                    if i + 4 <= raw.len() {
+                        if let Ok(code) = u32::from_str_radix(&raw[i..i + 4], 16) {
+                            if let Some(c) = char::from_u32(code) {
+                                out.push(c);
+                            }
+                        }
+                        i += 4;
+                    } else {
+                        break;
+                    }
+                }
+                other => {
+                    out.push(other);
+                    i += other.len_utf8();
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    let trimmed = out.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+fn extract_json_string_array_field_lenient(raw: &str, key: &str) -> Vec<String> {
+    let needle = format!("\"{}\"", key);
+    let Some(pos) = raw.find(&needle) else {
+        return Vec::new();
+    };
+    let rest = raw[pos + needle.len()..].trim_start();
+    let Some(after_colon) = rest.strip_prefix(':') else {
+        return Vec::new();
+    };
+    let Some(after_bracket) = after_colon.trim_start().strip_prefix('[') else {
+        return Vec::new();
+    };
+    let body = match after_bracket.find(']') {
+        Some(end) => &after_bracket[..end],
+        None => after_bracket,
+    };
+    let mut out = Vec::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue;
+        }
+        let mut item = String::new();
+        while let Some(ic) = chars.next() {
+            if ic == '"' {
+                break;
+            }
+            if ic == '\\' {
+                if let Some(esc) = chars.next() {
+                    match esc {
+                        'n' => item.push('\n'),
+                        'r' => item.push('\r'),
+                        't' => item.push('\t'),
+                        other => item.push(other),
+                    }
+                }
+            } else {
+                item.push(ic);
+            }
+        }
+        let trimmed = item.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+/// 容错修复被 `max_new_tokens` 截断或包裹 Markdown 代码块的 Stage 3 分段摘要
+fn repair_stage3_summary_segments(summary: &mut Stage3Summary) {
+    for seg in &mut summary.segments {
+        let raw = seg.summary.trim();
+        if !raw.starts_with('{') && !raw.starts_with("```") {
+            continue;
+        }
+        let mut cleaned = raw;
+        if let Some(stripped) = cleaned.strip_prefix("```") {
+            cleaned = stripped
+                .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                .trim_start();
+            if let Some(no_end) = cleaned.strip_suffix("```") {
+                cleaned = no_end.trim();
+            }
+        }
+        let Some(brace_start) = cleaned.find('{') else {
+            continue;
+        };
+        let candidate = &cleaned[brace_start..];
+        let parsed_obj: Option<serde_json::Map<String, serde_json::Value>> =
+            candidate.rfind('}').and_then(|end| {
+                serde_json::from_str::<serde_json::Value>(&candidate[..=end])
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+            });
+
+        let pick_str = |camel: &str, snake: &str| -> Option<String> {
+            if let Some(ref obj) = parsed_obj {
+                if let Some(s) = obj
+                    .get(camel)
+                    .or_else(|| obj.get(snake))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Some(s.to_string());
+                }
+            }
+            extract_json_string_field_lenient(candidate, camel)
+                .or_else(|| extract_json_string_field_lenient(candidate, snake))
+        };
+
+        let pick_arr = |camel: &str, snake: &str| -> Vec<String> {
+            if let Some(ref obj) = parsed_obj {
+                if let Some(arr) = obj
+                    .get(camel)
+                    .or_else(|| obj.get(snake))
+                    .and_then(|v| v.as_array())
+                {
+                    let vals: Vec<String> = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::trim))
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                        .collect();
+                    if !vals.is_empty() {
+                        return vals;
+                    }
+                }
+            }
+            let a = extract_json_string_array_field_lenient(candidate, camel);
+            if !a.is_empty() {
+                a
+            } else {
+                extract_json_string_array_field_lenient(candidate, snake)
+            }
+        };
+
+        let Some(recovered_summary) = pick_str("summary", "summary") else {
+            continue;
+        };
+        let recovered_speech = if seg.speech_text.trim().is_empty() {
+            pick_str("speechText", "speech_text")
+        } else {
+            None
+        };
+        let recovered_bgm = if seg.bgm_description.trim().is_empty() {
+            pick_str("bgmDescription", "bgm_description")
+        } else {
+            None
+        };
+        let recovered_cam = if seg.camera_movement.is_empty() {
+            pick_arr("cameraMovement", "camera_movement")
+        } else {
+            Vec::new()
+        };
+        let recovered_tags = if seg.mood_tags.is_empty() {
+            pick_arr("moodTags", "mood_tags")
+        } else {
+            Vec::new()
+        };
+        let recovered_kw = if seg.spoken_keywords.is_empty() {
+            pick_arr("spokenKeywords", "spoken_keywords")
+        } else {
+            Vec::new()
+        };
+
+        seg.summary = recovered_summary;
+        if let Some(speech) = recovered_speech {
+            seg.speech_text = speech;
+            summary.has_effective_audio = true;
+        }
+        if let Some(bgm) = recovered_bgm {
+            seg.bgm_description = bgm;
+        }
+        if !recovered_cam.is_empty() {
+            seg.camera_movement = recovered_cam;
+        }
+        if !recovered_tags.is_empty() {
+            seg.mood_tags = recovered_tags;
+        }
+        if !recovered_kw.is_empty() {
+            seg.spoken_keywords = recovered_kw;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2514,5 +2839,35 @@ mod tests {
         let va_body: serde_json::Value =
             serde_json::from_slice(&r_va.into_body().collect().await.unwrap().to_bytes()).unwrap();
         assert_eq!(va_body["error"]["code"], "WEMM_SERVER_NOT_RUNNING");
+    }
+
+    #[test]
+    fn repair_stage3_summary_recovers_truncated_json_in_summary_field() {
+        let mut summary = Stage3Summary {
+            schema_version: 1,
+            model_ver: "wemm-video-2b-q4_k_m".to_string(),
+            quality_preset: "standard".to_string(),
+            has_effective_audio: false,
+            segments: vec![Stage3SummarySegment {
+                start_sec: 0.0,
+                end_sec: 413.0,
+                summary: r#"{"summary":"一位女性演奏小提琴的特写，随后切换至乐队演奏场景。", "camera_movement": ["特写", "切换"], "mood_tags": ["轻松", "戏谑"], "bgm_description": "背景音乐为管弦乐", "speech_text": "潜规则解读，注意以下每句话均只代表个人观点...几番的操作蚂蚁"#.to_string(),
+                camera_movement: vec![],
+                mood_tags: vec![],
+                bgm_description: String::new(),
+                speech_text: String::new(),
+                spoken_keywords: vec![],
+                anchor_time_sec: 0.0,
+            }],
+        };
+
+        repair_stage3_summary_segments(&mut summary);
+        let seg = &summary.segments[0];
+        assert_eq!(seg.summary, "一位女性演奏小提琴的特写，随后切换至乐队演奏场景。");
+        assert_eq!(seg.camera_movement, vec!["特写", "切换"]);
+        assert_eq!(seg.mood_tags, vec!["轻松", "戏谑"]);
+        assert_eq!(seg.bgm_description, "背景音乐为管弦乐");
+        assert!(seg.speech_text.contains("潜规则解读"));
+        assert!(summary.has_effective_audio);
     }
 }

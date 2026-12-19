@@ -64,12 +64,19 @@ pub const WEMM_CHUNK_WINDOW_SEC: f64 = 20.0;
 /// 末切片最小独立时长（< 2.0s 并入前一片）
 pub const WEMM_TAIL_MERGE_THRESHOLD_SEC: f64 = 2.0;
 
+fn default_stage3_visual_only_min_net_mb() -> u64 {
+    3584
+}
+
 /// 经 Gate 0-b 校准的参数化显存/调度档位配置（Spec §2.4）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WeMMVramProfile {
     pub profile_ver: String,
     pub stage2_min_net_mb: u64,
+    /// 纯视觉模式 + CPU SenseVoice 最低净显存 (MB)，初值 3.5 GiB = 3584 MB（覆盖 6 GB 空闲显存显卡）
+    #[serde(default = "default_stage3_visual_only_min_net_mb")]
+    pub stage3_visual_only_min_net_mb: u64,
     pub stage3_standard_min_net_mb: u64,
     pub stage3_high_min_net_mb: u64,
     pub cpu_stage2_min_free_ram_mb: u64,
@@ -89,6 +96,7 @@ impl Default for WeMMVramProfile {
         Self {
             profile_ver: "v1.10.0-initial".to_string(),
             stage2_min_net_mb: 3072,
+            stage3_visual_only_min_net_mb: 3584,
             stage3_standard_min_net_mb: 5120,
             stage3_high_min_net_mb: 10752,
             cpu_stage2_min_free_ram_mb: 9728,
@@ -255,6 +263,7 @@ struct ManagedServerInstance {
     port: u16,
     pid: u32,
     instance_id: String,
+    visual_only: bool,
     handle: Box<dyn ManagedProcessHandle>,
 }
 
@@ -532,7 +541,8 @@ impl FocusJob for WeMMFocusJob {
                 wave_idx: 1,
                 name: "stage3_av_video".to_string(),
                 server_slot: WEMM_VIDEO_SLOT.to_string(),
-                min_net_vram_mb: self.profile.stage3_standard_min_net_mb,
+                // 允许 3.5 GiB+ 净显存（~6 GB 空闲显存）以纯视觉模式进入 Wave 1；5.0 GiB+ 走原生音画模式
+                min_net_vram_mb: self.profile.stage3_visual_only_min_net_mb,
             },
         ]
     }
@@ -771,9 +781,29 @@ impl WeMMRunner {
         self.notify_state_changed().await;
     }
 
+    /// 当 WeMM 专注槽位已通过 `/health` 鉴证（`active_slot.is_some()`）且持租（`focus_state == "held"`）
+    /// 且不在切换/加载进度过渡期时，仲裁阶段应投影为 `"serving"`（而非继续停留在 LLM 侧的 `"idle"`），
+    /// 确保 Desktop Footer 左侧从「正在准备...」及时切换为「运行中」。
+    fn resolve_effective_arbiter_phase(
+        raw_arbiter_phase: &str,
+        focus_state: &str,
+        st: &WeMMSseRuntimeState,
+    ) -> String {
+        if raw_arbiter_phase == "idle"
+            && st.active_slot.is_some()
+            && focus_state == "held"
+            && st.swapping_to.is_none()
+            && st.progress.is_none()
+        {
+            "serving".to_string()
+        } else {
+            raw_arbiter_phase.to_string()
+        }
+    }
+
     /// 获取只读 SSE `wemm` 运行态摘要（供 `EngineStatus.wemm` 序列化输出）
     pub async fn get_sse_summary(&self) -> EngineSseWeMMSummary {
-        let arbiter_phase = self.arbiter.arbiter_phase_str().await.to_string();
+        let raw_arbiter_phase = self.arbiter.arbiter_phase_str().await;
         let focus_state = self.arbiter.focus_state_str().await.to_string();
         let snap = self.arbiter.sample_budget();
         let vram_mb = if snap.current_usage_bytes > 0 {
@@ -786,6 +816,8 @@ impl WeMMRunner {
             .read()
             .map(|g| g.clone())
             .unwrap_or_default();
+        let arbiter_phase =
+            Self::resolve_effective_arbiter_phase(raw_arbiter_phase, &focus_state, &st);
         let active_slot = st
             .active_slot
             .map(|s| s.sse_slot_name().to_string())
@@ -921,7 +953,7 @@ impl WeMMRunner {
         let focus_state_enum = self.arbiter.focus_state().await;
         let quarantined = matches!(focus_state_enum, FocusLeaseState::Quarantined { .. });
         let can_start = self.arbiter.can_start_focus_job().await;
-        let arbiter_phase = self.arbiter.arbiter_phase_str().await.to_string();
+        let raw_arbiter_phase = self.arbiter.arbiter_phase_str().await;
         let focus_state = focus_state_enum.as_str().to_string();
 
         let user_data_dir = self.user_data_dir();
@@ -937,6 +969,8 @@ impl WeMMRunner {
             .read()
             .map(|g| g.clone())
             .unwrap_or_default();
+        let arbiter_phase =
+            Self::resolve_effective_arbiter_phase(raw_arbiter_phase, &focus_state, &st);
         let active_slot = st
             .active_slot
             .map(|s| s.sse_slot_name().to_string())
@@ -1103,7 +1137,7 @@ impl WeMMRunner {
             binary_path,
             model_path,
             mmproj_path,
-            audio_path,
+            Some(audio_path),
             health_cfg,
         )
         .await
@@ -1118,7 +1152,7 @@ impl WeMMRunner {
         binary_path: &Path,
         model_path: &Path,
         mmproj_path: &Path,
-        audio_path: &Path,
+        audio_path: Option<&Path>,
         health_cfg: HealthPollConfig,
     ) -> Result<(u32, u16), WeMMErrorKind> {
 
@@ -1257,6 +1291,7 @@ impl WeMMRunner {
                         port,
                         pid,
                         instance_id,
+                        visual_only: slot == WeMMServerSlot::Video && audio_path.is_none(),
                         handle,
                     };
 
@@ -1457,35 +1492,77 @@ impl WeMMRunner {
             .await;
     }
 
-    /// 确保指定槽位的常驻 HTTP Server 处于健康存活状态；若未启动或已崩溃退出则解析运行时与模型三文件并自动拉起。
+    /// 确保指定槽位的常驻 HTTP Server 处于健康存活状态；若未启动或已崩溃退出则解析运行时与模型权重并自动拉起。
     pub async fn ensure_resident_server_running(
         &self,
         slot: WeMMServerSlot,
         models_dir: &Path,
         install_bin_dirs: &[PathBuf],
     ) -> Result<u16, WeMMErrorKind> {
+        self.ensure_resident_server_running_with_options(slot, models_dir, install_bin_dirs, false)
+            .await
+    }
+
+    /// 带模式选项的常驻服务拉起：当 `slot == Video && visual_only == true` 时跳过 `--audio-proj`（省 ~2 GiB 显存）；
+    /// 若已有 Video 实例但 `visual_only` 模式不匹配，则先安全停服再按目标模式重建。
+    pub async fn ensure_resident_server_running_with_options(
+        &self,
+        slot: WeMMServerSlot,
+        models_dir: &Path,
+        install_bin_dirs: &[PathBuf],
+        visual_only: bool,
+    ) -> Result<u16, WeMMErrorKind> {
+        let effective_visual_only = slot == WeMMServerSlot::Video && visual_only;
         let _lifecycle_guard = match slot {
             WeMMServerSlot::Embed => self.embed_lifecycle_lock.lock().await,
             WeMMServerSlot::Video => self.video_lifecycle_lock.lock().await,
         };
 
-        // 1. 快路径：若已有存活实例直接复用；若已异常退出则清理残留并记录崩溃状态后重拉
-        let crashed_stale = {
+        // 1. 快路径：若已有存活且模式一致的实例直接复用；模式不一致则温和停服后重建；已退出则清理残留并重拉
+        let (crashed_stale, mode_mismatch_inst) = {
             let mut slot_guard = match slot {
                 WeMMServerSlot::Embed => self.embed_server.lock().await,
                 WeMMServerSlot::Video => self.video_server.lock().await,
             };
             match slot_guard.as_ref() {
-                Some(inst) if !inst.handle.is_tree_exited() => {
+                Some(inst)
+                    if !inst.handle.is_tree_exited()
+                        && inst.visual_only == effective_visual_only =>
+                {
                     return Ok(inst.port);
                 }
-                Some(_) => slot_guard.take(),
-                None => None,
+                Some(inst) if !inst.handle.is_tree_exited() => (None, slot_guard.take()),
+                Some(_) => (slot_guard.take(), None),
+                None => (None, None),
             }
         };
 
         if let Some(stale) = crashed_stale {
             self.cleanup_exited_server(slot, stale).await;
+        }
+        if let Some(mismatch) = mode_mismatch_inst {
+            info!(
+                "[WeMMRunner] {} 运行模式切换 (visual_only: {} -> {})，停服旧实例 pid={} 后重建",
+                slot.server_name(),
+                mismatch.visual_only,
+                effective_visual_only,
+                mismatch.pid
+            );
+            let pid = mismatch.pid;
+            let instance_id = mismatch.instance_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = mismatch.handle.terminate_and_reap(Duration::from_secs(5));
+            })
+            .await;
+            let user_data_dir = self.user_data_dir();
+            if !user_data_dir.as_os_str().is_empty() {
+                let _ = remove_wemm_discovery_file_if_owned(
+                    &user_data_dir,
+                    slot,
+                    pid,
+                    &instance_id,
+                );
+            }
         }
 
         // 2. 解析常驻 HTTP Server 可执行文件与计算后端
@@ -1519,13 +1596,19 @@ impl WeMMRunner {
         };
 
         info!(
-            "[WeMMRunner] 准备拉起常驻推理服务 {} (backend={}, binary={:?}, model={:?})",
+            "[WeMMRunner] 准备拉起常驻推理服务 {} (backend={}, visual_only={}, binary={:?}, model={:?})",
             slot.server_name(),
             backend.as_str(),
+            effective_visual_only,
             binary_path,
             model_paths.language
         );
 
+        let audio_arg = if effective_visual_only {
+            None
+        } else {
+            Some(model_paths.audio.as_path())
+        };
         let (_pid, port) = self
             .spawn_resident_server_locked(
                 slot,
@@ -1533,7 +1616,7 @@ impl WeMMRunner {
                 &binary_path,
                 &model_paths.language,
                 &model_paths.mmproj,
-                &model_paths.audio,
+                audio_arg,
                 HealthPollConfig::default(),
             )
             .await?;
@@ -1604,6 +1687,7 @@ impl WeMMRunner {
             port,
             pid: std::process::id(),
             instance_id: format!("test-mock-{}", port),
+            visual_only: false,
             handle: Box::new(AliveMockHandle),
         };
         match slot {
@@ -1729,5 +1813,38 @@ mod tests {
         assert!(downgraded);
         assert!(frames < 32);
         assert!(frames >= 1);
+    }
+
+    #[test]
+    fn effective_arbiter_phase_projects_serving_when_wemm_slot_held_and_ready() {
+        let ready_embed = WeMMSseRuntimeState {
+            active_slot: Some(WeMMServerSlot::Embed),
+            ..WeMMSseRuntimeState::default()
+        };
+        assert_eq!(
+            WeMMRunner::resolve_effective_arbiter_phase("idle", "held", &ready_embed),
+            "serving"
+        );
+        // 非 held 态或仍在切换/进度过渡期时，保持原 arbiter_phase
+        assert_eq!(
+            WeMMRunner::resolve_effective_arbiter_phase("idle", "free", &ready_embed),
+            "idle"
+        );
+        let swapping = WeMMSseRuntimeState {
+            swapping_to: Some("wemm_video".to_string()),
+            ..ready_embed.clone()
+        };
+        assert_eq!(
+            WeMMRunner::resolve_effective_arbiter_phase("idle", "held", &swapping),
+            "idle"
+        );
+        let not_ready = WeMMSseRuntimeState {
+            active_slot: None,
+            ..ready_embed
+        };
+        assert_eq!(
+            WeMMRunner::resolve_effective_arbiter_phase("idle", "held", &not_ready),
+            "idle"
+        );
     }
 }

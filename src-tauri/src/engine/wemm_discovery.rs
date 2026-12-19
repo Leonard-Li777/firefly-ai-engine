@@ -461,13 +461,14 @@ pub fn build_wemm_child_env_whitelist(
     result
 }
 
-/// 构造 WeMM 常驻 C++ Server CLI 参数（严格区分双二进制音频标志与必填 `--mmproj` / `--instance-id` / `--parent-pid`）
+/// 构造 WeMM 常驻 C++ Server CLI 参数（严格区分双二进制音频标志与必填 `--mmproj` / `--instance-id` / `--parent-pid`；
+/// 当 `audio_path` 为 `None` 时省略音频投影权重参数，使 `wemm-video-server` 以纯视觉模式启动，节省 ~2 GiB 显存）
 pub fn build_wemm_server_args(
     slot: WeMMServerSlot,
     port: u16,
     model_path: &Path,
     mmproj_path: &Path,
-    audio_path: &Path,
+    audio_path: Option<&Path>,
     instance_id: &str,
     parent_pid: u32,
 ) -> Vec<String> {
@@ -480,13 +481,15 @@ pub fn build_wemm_server_args(
         model_path.to_string_lossy().to_string(),
         "--mmproj".to_string(),
         mmproj_path.to_string_lossy().to_string(),
-        slot.audio_cli_flag().to_string(),
-        audio_path.to_string_lossy().to_string(),
-        "--instance-id".to_string(),
-        instance_id.to_string(),
-        "--parent-pid".to_string(),
-        parent_pid.to_string(),
     ];
+    if let Some(audio) = audio_path {
+        args.push(slot.audio_cli_flag().to_string());
+        args.push(audio.to_string_lossy().to_string());
+    }
+    args.push("--instance-id".to_string());
+    args.push(instance_id.to_string());
+    args.push("--parent-pid".to_string());
+    args.push(parent_pid.to_string());
 
     match slot {
         WeMMServerSlot::Embed => {
@@ -954,4 +957,42 @@ pub fn probe_wemm_runtime_ready(
     slot: WeMMServerSlot,
 ) -> bool {
     resolve_wemm_runtime_binary(install_bin_dirs, user_data_dir, slot).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_wemm_server_args_omits_audio_proj_in_visual_only_mode() {
+        let model = Path::new("/models/language.gguf");
+        let mmproj = Path::new("/models/mmproj.gguf");
+        let audio = Path::new("/models/audio.gguf");
+
+        let native_args = build_wemm_server_args(
+            WeMMServerSlot::Video,
+            19001,
+            model,
+            mmproj,
+            Some(audio),
+            "inst-1",
+            1234,
+        );
+        assert!(native_args.iter().any(|a| a == "--audio-proj"));
+        assert!(native_args.iter().any(|a| a == "/models/audio.gguf"));
+
+        let visual_only_args = build_wemm_server_args(
+            WeMMServerSlot::Video,
+            19001,
+            model,
+            mmproj,
+            None,
+            "inst-1",
+            1234,
+        );
+        assert!(!visual_only_args.iter().any(|a| a == "--audio-proj"));
+        assert!(!visual_only_args.iter().any(|a| a == "/models/audio.gguf"));
+        assert!(visual_only_args.iter().any(|a| a == "--mmproj"));
+        assert!(visual_only_args.iter().any(|a| a == "--model"));
+    }
 }

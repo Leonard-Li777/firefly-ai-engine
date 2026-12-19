@@ -294,6 +294,7 @@ mod win_impl {
 
                 let mut best_adapter: *mut c_void = std::ptr::null_mut();
                 let mut max_dedicated_vram: usize = 0;
+                let mut best_luid: (i32, u32) = (0, 0);
 
                 let mut idx = 0u32;
                 loop {
@@ -320,6 +321,7 @@ mod win_impl {
                             rel_best(best_adapter);
                         }
                         max_dedicated_vram = desc.dedicated_video_memory;
+                        best_luid = (desc.adapter_luid_high, desc.adapter_luid_low);
                         best_adapter = adapter;
                     } else {
                         release_adapter(adapter);
@@ -334,11 +336,12 @@ mod win_impl {
                     return None;
                 }
 
+                // IID_IDXGIAdapter3 = {645967A4-1392-4310-A798-8053CE3E93FD} (dxgi1_4.h)
                 let iid_adapter3 = windows_sys::core::GUID {
-                    data1: 0x64596774,
-                    data2: 0x9f45,
-                    data3: 0x4374,
-                    data4: [0xa0, 0x2f, 0xda, 0x1d, 0x0a, 0xdd, 0xb8, 0x6b],
+                    data1: 0x645967a4,
+                    data2: 0x1392,
+                    data3: 0x4310,
+                    data4: [0xa7, 0x98, 0x80, 0x53, 0xce, 0x3e, 0x93, 0xfd],
                 };
                 let adapter_vtable = *(best_adapter as *mut *mut usize);
                 let query_interface: unsafe extern "system" fn(
@@ -365,12 +368,16 @@ mod win_impl {
                     let adapter3_vtable = *(adapter3 as *mut *mut usize);
                     let release_adapter3: unsafe extern "system" fn(*mut c_void) -> u32 =
                         std::mem::transmute(adapter3_vtable.add(2).read());
+                    // IDXGIAdapter3Vtbl slot 14 = QueryVideoMemoryInfo
+                    // (0..2 IUnknown, 3..6 IDXGIObject, 7..9 IDXGIAdapter, 10 GetDesc1, 11 GetDesc2,
+                    //  12 RegisterHardwareContentProtectionTeardownStatusEvent,
+                    //  13 UnregisterHardwareContentProtectionTeardownStatus, 14 QueryVideoMemoryInfo)
                     let query_video_mem: unsafe extern "system" fn(
                         *mut c_void,
                         u32,
                         u32,
                         *mut DxgiQueryVideoMemoryInfo,
-                    ) -> i32 = std::mem::transmute(adapter3_vtable.add(16).read());
+                    ) -> i32 = std::mem::transmute(adapter3_vtable.add(14).read());
 
                     let mut mem_info: DxgiQueryVideoMemoryInfo = std::mem::zeroed();
                     let qres = query_video_mem(adapter3, 0, 0, &mut mem_info);
@@ -378,10 +385,32 @@ mod win_impl {
                     FreeLibrary(dxgi_dll);
 
                     if qres == 0 && mem_info.budget > 0 {
+                        // IDXGIAdapter3::QueryVideoMemoryInfo 的 CurrentUsage 仅统计当前进程自身显存，
+                        // 不含同机其他 GPU 进程（如 llama-server、浏览器、桌面合成器等）。
+                        // 通过 PDH `\GPU Adapter Memory(luid_...)\Dedicated Usage` 校准整卡真实已用显存：
+                        // - DXGI `Budget` 是 WDDM 分配给当前进程的预算（会被其他进程占用动态压低，但允许一定超配）
+                        // - PDH `Dedicated Usage` 是整卡所有进程的物理专用显存总占用
+                        // 因此真实可用空闲取 `min(dxgi_process_free, physical_vram - adapter_used)`，
+                        // 并回填 `effective_budget = min(physical_vram, effective_usage + safe_free)`，
+                        // 既不把其他进程占用的显存误判为空闲，也不对 WDDM 缩减后的 `Budget` 重复扣减。
+                        let physical_vram = max_dedicated_vram as u64;
+                        let dxgi_process_free = mem_info.budget.saturating_sub(mem_info.current_usage);
+                        let (effective_budget, effective_usage) =
+                            if let Some(adapter_used) =
+                                Self::query_adapter_dedicated_usage_pdh(best_luid.0, best_luid.1)
+                            {
+                                let physical_free = physical_vram.saturating_sub(adapter_used);
+                                let safe_free = dxgi_process_free.min(physical_free);
+                                let usage = mem_info.current_usage.max(adapter_used);
+                                let budget = usage.saturating_add(safe_free).min(physical_vram);
+                                (budget, usage)
+                            } else {
+                                (mem_info.budget, mem_info.current_usage)
+                            };
                         return Some((
-                            mem_info.budget,
-                            mem_info.current_usage,
-                            max_dedicated_vram as u64,
+                            effective_budget,
+                            effective_usage,
+                            physical_vram,
                             true,
                         ));
                     }
@@ -412,6 +441,97 @@ mod win_impl {
                 let ok = GetExitCodeProcess(handle, &mut exit_code);
                 CloseHandle(handle);
                 ok != 0 && exit_code == STILL_ACTIVE as u32
+            }
+        }
+
+        /// 通过 PDH `\GPU Adapter Memory(luid_0x{high:08x}_0x{low:08x}_phys_0)\Dedicated Usage`
+        /// 查询目标独显整卡真实已用专用显存（字节），覆盖所有进程（含 llama-server、浏览器等）。
+        fn query_adapter_dedicated_usage_pdh(luid_high: i32, luid_low: u32) -> Option<u64> {
+            const PDH_FMT_LARGE: u32 = 0x0000_0400;
+
+            #[repr(C)]
+            struct PdhFmtCounterValue {
+                c_status: u32,
+                _pad: u32,
+                large_value: i64,
+            }
+
+            unsafe {
+                let pdh = LoadLibraryA(b"pdh.dll\0".as_ptr());
+                if pdh.is_null() {
+                    return None;
+                }
+
+                let p_open = GetProcAddress(pdh, b"PdhOpenQueryW\0".as_ptr());
+                let p_add = GetProcAddress(pdh, b"PdhAddEnglishCounterW\0".as_ptr());
+                let p_collect = GetProcAddress(pdh, b"PdhCollectQueryData\0".as_ptr());
+                let p_fmt = GetProcAddress(pdh, b"PdhGetFormattedCounterValue\0".as_ptr());
+                let p_close = GetProcAddress(pdh, b"PdhCloseQuery\0".as_ptr());
+
+                let (Some(p_open), Some(p_add), Some(p_collect), Some(p_fmt), Some(p_close)) =
+                    (p_open, p_add, p_collect, p_fmt, p_close)
+                else {
+                    FreeLibrary(pdh);
+                    return None;
+                };
+
+                type FnOpen = unsafe extern "system" fn(*const u16, usize, *mut *mut c_void) -> u32;
+                type FnAdd =
+                    unsafe extern "system" fn(*mut c_void, *const u16, usize, *mut *mut c_void) -> u32;
+                type FnCollect = unsafe extern "system" fn(*mut c_void) -> u32;
+                type FnFmt = unsafe extern "system" fn(
+                    *mut c_void,
+                    u32,
+                    *mut u32,
+                    *mut PdhFmtCounterValue,
+                ) -> u32;
+                type FnClose = unsafe extern "system" fn(*mut c_void) -> u32;
+
+                let open_fn: FnOpen = std::mem::transmute(p_open);
+                let add_fn: FnAdd = std::mem::transmute(p_add);
+                let collect_fn: FnCollect = std::mem::transmute(p_collect);
+                let fmt_fn: FnFmt = std::mem::transmute(p_fmt);
+                let close_fn: FnClose = std::mem::transmute(p_close);
+
+                let mut query: *mut c_void = std::ptr::null_mut();
+                if open_fn(std::ptr::null(), 0, &mut query) != 0 || query.is_null() {
+                    FreeLibrary(pdh);
+                    return None;
+                }
+
+                let path_str = format!(
+                    "\\GPU Adapter Memory(luid_0x{:08x}_0x{:08x}_phys_0)\\Dedicated Usage",
+                    luid_high as u32, luid_low
+                );
+                let wide: Vec<u16> = std::ffi::OsStr::new(&path_str)
+                    .encode_wide()
+                    .chain(std::iter::once(0))
+                    .collect();
+
+                let mut counter: *mut c_void = std::ptr::null_mut();
+                if add_fn(query, wide.as_ptr(), 0, &mut counter) != 0 {
+                    close_fn(query);
+                    FreeLibrary(pdh);
+                    return None;
+                }
+
+                if collect_fn(query) != 0 {
+                    close_fn(query);
+                    FreeLibrary(pdh);
+                    return None;
+                }
+
+                let mut val: PdhFmtCounterValue = std::mem::zeroed();
+                let mut ctype: u32 = 0;
+                let fmt_status = fmt_fn(counter, PDH_FMT_LARGE, &mut ctype, &mut val);
+                close_fn(query);
+                FreeLibrary(pdh);
+
+                if fmt_status == 0 && val.c_status == 0 && val.large_value > 0 {
+                    Some(val.large_value as u64)
+                } else {
+                    None
+                }
             }
         }
 
@@ -952,11 +1072,12 @@ mod win_impl {
                 return None;
             }
 
+            // IID_IDXGIAdapter3 = {645967A4-1392-4310-A798-8053CE3E93FD} (dxgi1_4.h)
             let iid_adapter3 = windows_sys::core::GUID {
-                data1: 0x64596774,
-                data2: 0x9f45,
-                data3: 0x4374,
-                data4: [0xa0, 0x2f, 0xda, 0x1d, 0x0a, 0xdd, 0xb8, 0x6b],
+                data1: 0x645967a4,
+                data2: 0x1392,
+                data3: 0x4310,
+                data4: [0xa7, 0x98, 0x80, 0x53, 0xce, 0x3e, 0x93, 0xfd],
             };
             let avt = *(adapter as *mut *mut usize);
             let qi: unsafe extern "system" fn(
@@ -976,9 +1097,9 @@ mod win_impl {
             }
 
             let a3vt = *(adapter3 as *mut *mut usize);
-            // IDXGIAdapter3::RegisterVideoMemoryBudgetChangeNotificationEvent = slot 17
+            // IDXGIAdapter3::RegisterVideoMemoryBudgetChangeNotificationEvent = slot 16
             let reg_fn: unsafe extern "system" fn(*mut c_void, HANDLE, *mut u32) -> i32 =
-                std::mem::transmute(a3vt.add(17).read());
+                std::mem::transmute(a3vt.add(16).read());
             let mut cookie: u32 = 0;
             if reg_fn(adapter3, event_handle, &mut cookie) == 0 {
                 Some((dxgi_dll, adapter3, cookie))
@@ -999,14 +1120,40 @@ mod win_impl {
     ) {
         unsafe {
             let a3vt = *(adapter3 as *mut *mut usize);
-            // IDXGIAdapter3::UnregisterVideoMemoryBudgetChangeNotification = slot 18
+            // IDXGIAdapter3::UnregisterVideoMemoryBudgetChangeNotification = slot 17
             let unreg_fn: unsafe extern "system" fn(*mut c_void, u32) =
-                std::mem::transmute(a3vt.add(18).read());
+                std::mem::transmute(a3vt.add(17).read());
             let rel_a3: unsafe extern "system" fn(*mut c_void) -> u32 =
                 std::mem::transmute(a3vt.add(2).read());
             unreg_fn(adapter3, cookie);
             rel_a3(adapter3);
             FreeLibrary(dxgi_dll);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use crate::hardware::platform_probe::{PlatformProbe, ProbeConfidence, ProbeSource};
+
+    #[test]
+    fn windows_probe_dxgi_returns_high_confidence_snapshot() {
+        let probe = WindowsProbe::new();
+        let snap = probe.sample_budget();
+        eprintln!(
+            "[windows_probe_test] source={:?} confidence={:?} budget_mb={} usage_mb={} net_vram_mb={} physical_vram_mb={}",
+            snap.source,
+            snap.confidence,
+            snap.budget_bytes / (1024 * 1024),
+            snap.current_usage_bytes / (1024 * 1024),
+            snap.net_vram_mb,
+            snap.physical_vram_mb
+        );
+        if snap.physical_vram_mb > 0 {
+            assert_eq!(snap.source, ProbeSource::Dxgi);
+            assert_eq!(snap.confidence, ProbeConfidence::High);
+            assert!(snap.budget_bytes > 0);
         }
     }
 }

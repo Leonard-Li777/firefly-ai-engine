@@ -30,7 +30,7 @@ new file mode 100644
 index 0000000..98d1c20
 --- /dev/null
 +++ b/native/src/wemm_video_server.cpp
-@@ -0,0 +1,698 @@
+@@ -0,0 +1,764 @@
 +#ifdef _WIN32
 +#ifndef WIN32_LEAN_AND_MEAN
 +#define WIN32_LEAN_AND_MEAN
@@ -91,6 +91,7 @@ index 0000000..98d1c20
 +    uint32_t parent_pid = 0;
 +    int ubatch_size = 512;
 +    int ctx_size = 8192;
++    int max_new_tokens = 1024;
 +    int threads = 4;
 +    int gpu_layers = -1;
 +    int reasoning_budget = 0;
@@ -104,7 +105,7 @@ index 0000000..98d1c20
 +        << "                    [--audio-proj AUDIO.gguf] [--reasoning-budget 0]\n"
 +        << "                    [--instance-id UUID] [--parent-pid PID]\n"
 +        << "                    [--backend cuda|vulkan|cpu] [--ubatch-size 512]\n"
-+        << "                    [--ctx-size 8192] [--threads 4] [--gpu-layers, --n-gpu-layers <n>]\n"
++        << "                    [--ctx-size 8192] [--max-new-tokens 1024] [--threads 4] [--gpu-layers, --n-gpu-layers <n>]\n"
 +        << "                    [--help]\n";
 +}
 +
@@ -130,6 +131,7 @@ index 0000000..98d1c20
 +        else if (key == "--backend") cfg.backend = val;
 +        else if (key == "--ubatch-size" || key == "--batch") cfg.ubatch_size = std::stoi(val);
 +        else if (key == "--ctx-size" || key == "--context") cfg.ctx_size = std::stoi(val);
++        else if (key == "--max-new-tokens") cfg.max_new_tokens = std::stoi(val);
 +        else if (key == "--threads") cfg.threads = std::stoi(val);
 +        else if (key == "--gpu-layers" || key == "--n-gpu-layers") cfg.gpu_layers = std::stoi(val);
 +        else if (key == "--reasoning-budget") cfg.reasoning_budget = std::stoi(val);
@@ -281,6 +283,33 @@ index 0000000..98d1c20
 +    return out;
 +}
 +
++std::string extract_json_string_lenient(const std::string & raw, const char * key) {
++    const std::string needle = std::string("\"") + key + "\"";
++    size_t pos = raw.find(needle);
++    if (pos == std::string::npos) return "";
++    pos = raw.find(':', pos + needle.size());
++    if (pos == std::string::npos) return "";
++    pos = raw.find('"', pos + 1);
++    if (pos == std::string::npos) return "";
++    ++pos;
++    std::string out;
++    while (pos < raw.size()) {
++        const char ch = raw[pos++];
++        if (ch == '"') break;
++        if (ch == '\\') {
++            if (pos >= raw.size()) break;
++            const char next = raw[pos++];
++            if (next == 'n') out.push_back('\n');
++            else if (next == 'r') out.push_back('\r');
++            else if (next == 't') out.push_back('\t');
++            else out.push_back(next);
++            continue;
++        }
++        out.push_back(ch);
++    }
++    return trim_copy(out);
++}
++
 +json build_stage3_summary(const std::string & raw_text,
 +                          double start_sec,
 +                          double end_sec,
@@ -302,7 +331,23 @@ index 0000000..98d1c20
 +        }
 +    }
 +
-+    const std::string summary_text = ok_json ? read_string(parsed, "summary", cleaned) : cleaned;
++    std::string summary_text;
++    std::string bgm_text;
++    std::string speech_text;
++    if (ok_json) {
++        summary_text = read_string(parsed, "summary", cleaned);
++        bgm_text = read_string(parsed, "bgm_description");
++        speech_text = read_string(parsed, "speech_text");
++    } else if (brace_start != std::string::npos) {
++        // 截断 JSON 容错提取：避免 max_new_tokens 截断导致裸 JSON 落库
++        const std::string candidate = cleaned.substr(brace_start);
++        const std::string recovered_summary = extract_json_string_lenient(candidate, "summary");
++        summary_text = recovered_summary.empty() ? cleaned : recovered_summary;
++        bgm_text = extract_json_string_lenient(candidate, "bgm_description");
++        speech_text = extract_json_string_lenient(candidate, "speech_text");
++    } else {
++        summary_text = cleaned;
++    }
 +    if (trim_copy(summary_text).empty()) {
 +        throw std::runtime_error("empty Stage3 summary from model");
 +    }
@@ -315,8 +360,8 @@ index 0000000..98d1c20
 +            {"summary", summary_text},
 +            {"cameraMovement", read_string_array(parsed, "camera_movement")},
 +            {"moodTags", read_string_array(parsed, "mood_tags")},
-+            {"bgmDescription", read_string(parsed, "bgm_description")},
-+            {"speechText", read_string(parsed, "speech_text")},
++            {"bgmDescription", bgm_text},
++            {"speechText", speech_text},
 +            {"spokenKeywords", read_string_array(parsed, "spoken_keywords")},
 +            {"anchorTimeSec", start_sec},
 +        };
@@ -327,8 +372,8 @@ index 0000000..98d1c20
 +            {"summary", summary_text},
 +            {"cameraMovement", json::array()},
 +            {"moodTags", json::array()},
-+            {"bgmDescription", ""},
-+            {"speechText", ""},
++            {"bgmDescription", bgm_text},
++            {"speechText", speech_text},
 +            {"spokenKeywords", json::array()},
 +            {"anchorTimeSec", start_sec},
 +        };
@@ -496,7 +541,11 @@ index 0000000..98d1c20
 +                       double fps,
 +                       int max_frames,
 +                       int total_pixels,
-+                       bool thinking) {
++                       bool thinking,
++                       bool visual_only = false,
++                       const std::string & asr_transcript = "",
++                       int max_new_tokens = 0,
++                       const std::string & user_prompt_override = "") {
 +        std::lock_guard<std::mutex> lock(infer_mu);
 +        require(fs::is_regular_file(media_path), "media_path does not exist");
 +        const uint64_t seq = ++req_seq;
@@ -513,11 +562,21 @@ index 0000000..98d1c20
 +        }
 +
 +        std::string canonical_clip = fs::canonical(clip_path).string();
-+        const std::string user_instruction =
-+            "请用简体中文客观分析这段视频的画面与音频，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
-+            "{\"summary\":\"1-2句画面与声音摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
-+            "\"bgm_description\":\"背景音乐或环境音描述\",\"speech_text\":\"清晰人声对白转写（无则空串）\","
-+            "\"spoken_keywords\":[\"口语关键词\"]}";
++        std::string user_instruction = !trim_copy(user_prompt_override).empty()
++            ? trim_copy(user_prompt_override)
++            : (visual_only
++                ? std::string(
++                    "请用简体中文客观分析这段视频的画面内容，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
++                    "{\"summary\":\"1-2句画面内容摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
++                    "\"bgm_description\":\"\",\"speech_text\":\"\",\"spoken_keywords\":[\"关键词\"]}")
++                : std::string(
++                    "请用简体中文客观分析这段视频的画面与音频，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
++                    "{\"summary\":\"1-2句画面与声音摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
++                    "\"bgm_description\":\"背景音乐或环境音描述\",\"speech_text\":\"清晰人声对白摘要（无则空串，不超过150字）\","
++                    "\"spoken_keywords\":[\"口语关键词\"]}"));
++        if (!asr_transcript.empty()) {
++            user_instruction += "\n参考语音转写文本（由本地 ASR 提取，请结合画面提炼 summary 与 spoken_keywords，speech_text 保持空串即可）：\n" + asr_transcript;
++        }
 +        const std::string assistant_prefix =
 +            (!thinking || cfg.reasoning_budget == 0) ? "<think>\n\n</think>\n\n" : "";
 +        const std::string prompt =
@@ -525,7 +584,10 @@ index 0000000..98d1c20
 +            "<|im_start|>user\n<__media__>\n" + user_instruction + "<|im_end|>\n"
 +            "<|im_start|>assistant\n" + assistant_prefix;
 +
-+        const int max_new = 512;
++        const int default_max_new = std::max(512, std::min(cfg.max_new_tokens, std::max(512, ctx_size / 4)));
++        const int max_new = std::max(
++            128,
++            std::min(max_new_tokens > 0 ? max_new_tokens : default_max_new, std::max(512, ctx_size / 2)));
 +        bool has_effective_audio = false;
 +        std::string generated_text;
 +
@@ -562,7 +624,7 @@ index 0000000..98d1c20
 +            }
 +        };
 +
-+        if (!cfg.audio_proj_path.empty() && fs::is_regular_file(cfg.audio_proj_path)) {
++        if (!visual_only && !cfg.audio_proj_path.empty() && fs::is_regular_file(cfg.audio_proj_path)) {
 +            has_effective_audio = try_av_infer(canonical_clip, work.dir / "av");
 +            if (!has_effective_audio && !used_reencode) {
 +                const fs::path reencode_clip = work.dir / "segment_reencode.mp4";
@@ -662,8 +724,12 @@ index 0000000..98d1c20
 +            const int max_frames = body.value("max_frames", 16);
 +            const int total_pixels = body.value("total_pixels", 262144);
 +            const bool thinking = body.value("thinking", false);
++            const bool visual_only = body.value("visual_only", false);
++            const std::string asr_transcript = body.value("asr_transcript", std::string());
++            const int max_new_tokens = body.value("max_new_tokens", 0);
++            const std::string user_prompt = body.value("user_prompt", std::string());
 +            const auto summary = engine.analyze_video(
-+                media_path, start_sec, end_sec, ctx_size, fps, max_frames, total_pixels, thinking);
++                media_path, start_sec, end_sec, ctx_size, fps, max_frames, total_pixels, thinking, visual_only, asr_transcript, max_new_tokens, user_prompt);
 +            res.status = 200;
 +            res.set_content(summary.dump(-1, ' ', false, json::error_handler_t::replace),
 +                            "application/json");
