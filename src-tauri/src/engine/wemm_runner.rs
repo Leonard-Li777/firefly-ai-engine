@@ -89,7 +89,7 @@ impl Default for WeMMVramProfile {
         Self {
             profile_ver: "v1.10.0-initial".to_string(),
             stage2_min_net_mb: 3072,
-            stage3_standard_min_net_mb: 7372,
+            stage3_standard_min_net_mb: 5120,
             stage3_high_min_net_mb: 10752,
             cpu_stage2_min_free_ram_mb: 9728,
             swap_barrier_ms: SWAP_BARRIER_MS,
