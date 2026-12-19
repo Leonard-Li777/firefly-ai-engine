@@ -362,13 +362,13 @@ async fn handle_embed_query_text(runner: Arc<WeMMRunner>, req: WemmEmbedRequest)
         Err(err) => return error_response(&req.request_id, err),
     };
 
-    // 2. 仅当 VramArbiter 持有 IdleLease(wemm-embed-server) 时原子升级为 GpuQuery
-    let grant = match runner
+    // 2. 允许 IdleLease(wemm-embed-server) 原子升级为 GpuQuery，或在前台搜索抢占 Stage 2 (wave_idx=0) 时热借用
+    let (grant, borrowed_from_wave) = match runner
         .controller()
-        .acquire_gpu_query(WEMM_EMBED_SERVER_NAME, WEMM_JOB_KIND)
+        .acquire_gpu_query_or_borrow_embed_wave(WEMM_EMBED_SERVER_NAME, WEMM_JOB_KIND)
         .await
     {
-        Ok(g) => g,
+        Ok(res) => res,
         Err(lease_err) => {
             runner.finish_active_request(&req.request_id).await;
             return error_response(&req.request_id, WeMMRunner::map_lease_error(lease_err));
@@ -378,11 +378,13 @@ async fn handle_embed_query_text(runner: Arc<WeMMRunner>, req: WemmEmbedRequest)
     let started = Instant::now();
     let vector = compute_or_forward_text_embedding(&runner, &text, &active_entry.cancel_token).await;
 
-    // 3. GpuQuery 结束回退 IdleLease
-    let _ = runner
-        .controller()
-        .release_gpu_query(&grant.lease_id, WEMM_EMBED_SERVER_NAME.to_string())
-        .await;
+    // 3. 非借用态（IdleLease 升级）结束时回退 IdleLease；借用 Stage 2 Wave 租约时保持原 Held(wave_idx=0) 不变
+    if !borrowed_from_wave {
+        let _ = runner
+            .controller()
+            .release_gpu_query(&grant.lease_id, WEMM_EMBED_SERVER_NAME.to_string())
+            .await;
+    }
     runner.finish_active_request(&req.request_id).await;
 
     match vector {
@@ -1847,6 +1849,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp_idle.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn query_text_borrows_active_stage2_embed_wave_and_rejects_stage3_video_wave() {
+        let (app, runner) = build_test_app();
+        let (mock_port, _mock_task) = spawn_mock_wemm_http_server().await;
+        runner
+            .attach_mock_resident_server_for_test(WeMMServerSlot::Embed, mock_port)
+            .await;
+
+        // 1. Stage 2 (wave_idx = 0) Held 状态：query_text 可高优热借用且保持 Held(wave_idx=0) 租约不变
+        let grant_w0 = runner
+            .controller()
+            .start_wave(WEMM_JOB_KIND, 0, Some("ws_1".to_string()))
+            .await
+            .unwrap();
+
+        let body_s2 = json!({
+            "request_id": "req_q_borrow_s2",
+            "workspace_id": "ws_1",
+            "mode": "query_text",
+            "text": "海浪与钢琴",
+            "output_dim": 512
+        })
+        .to_string();
+
+        let resp_s2 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body_s2))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_s2.status(), StatusCode::OK);
+
+        // 校验租约仍保持原 Held(wave_idx=0, lease_id=grant_w0.lease_id)
+        match runner.arbiter().focus_state().await {
+            FocusLeaseState::Held {
+                kind: crate::hardware::FocusLeaseKind::GpuWave { wave_idx, .. },
+                lease_id,
+                ..
+            } => {
+                assert_eq!(wave_idx, 0);
+                assert_eq!(lease_id, grant_w0.lease_id);
+            }
+            other => panic!("期望保持 Held(wave_idx=0)，实际为 {:?}", other),
+        }
+
+        // 2. 切入 Stage 3 (wave_idx = 1) 后，query_text 仍必须返回 409 CONFLICT（不抢占 Stage 3）
+        let _grant_w1 = runner
+            .controller()
+            .swap_wave(WEMM_JOB_KIND, 1, Some("ws_1".to_string()), vec![])
+            .await
+            .unwrap();
+        let body_s3 = json!({
+            "request_id": "req_q_reject_s3",
+            "workspace_id": "ws_1",
+            "mode": "query_text",
+            "text": "海浪与钢琴",
+            "output_dim": 512
+        })
+        .to_string();
+        let resp_s3 = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/embed")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body_s3))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_s3.status(), StatusCode::CONFLICT);
     }
 
     #[tokio::test]

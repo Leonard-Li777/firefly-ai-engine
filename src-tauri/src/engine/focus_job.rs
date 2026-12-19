@@ -329,6 +329,18 @@ impl FocusJobController {
             .await
     }
 
+    /// 前台搜索高优获取 `GpuQuery`：支持 `IdleLease(expected_server)` 升级，
+    /// 以及在 Stage 2 (`wave_idx == 0`) 后台波次期间热借用已驻留的 `wemm-embed-server`
+    pub async fn acquire_gpu_query_or_borrow_embed_wave(
+        &self,
+        expected_server: &str,
+        kind: &str,
+    ) -> Result<(FocusLeaseGrant, bool), FocusLeaseError> {
+        self.arbiter
+            .try_acquire_gpu_query_or_borrow_embed_wave(expected_server, kind)
+            .await
+    }
+
     /// `GpuQuery` 结束回退 `IdleLease`
     pub async fn release_gpu_query(
         &self,

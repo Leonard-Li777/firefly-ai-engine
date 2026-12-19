@@ -653,6 +653,92 @@ impl VramArbiter {
         }
     }
 
+    /// 允许前台检索 `query_text` 在以下两种安全状态复用已热驻留的 `wemm-embed-server`：
+    /// 1. `IdleLease(expected_server)`：原子升级为 `GpuQuery`，结束后需回退 `IdleLease` (`borrowed_from_wave = false`)；
+    /// 2. `Held { kind: GpuWave { wave_idx: 0, .. } }`（Stage 2 音画联合检索后台波次）：
+    ///    前台检索优先级高于后台分析，直接借用已加载的 `wemm-embed-server` 并刷新心跳，
+    ///    不破坏原有 Wave 租约 (`borrowed_from_wave = true`)；
+    /// 当处于 `Held { wave_idx: 1 }`（Stage 3 长视频深度理解）或 `Free`/`Revoking`/`Quarantined` 时仍然拒绝。
+    pub async fn try_acquire_gpu_query_or_borrow_embed_wave(
+        &self,
+        expected_server: &str,
+        job_kind: &str,
+    ) -> Result<(FocusLeaseGrant, bool), FocusLeaseError> {
+        let mut state = self.focus_state.write().await;
+        match &mut *state {
+            FocusLeaseState::IdleLease {
+                server,
+                lease_id,
+                workspace_id,
+                ..
+            } if server == expected_server => {
+                let lid = lease_id.clone();
+                let ws = workspace_id.clone();
+                let seq = self.next_lease_seq().await;
+                let kind = FocusLeaseKind::GpuQuery {
+                    job_kind: job_kind.to_string(),
+                };
+                *state = FocusLeaseState::Held {
+                    kind: kind.clone(),
+                    lease_id: lid.clone(),
+                    lease_seq: seq.clone(),
+                    workspace_id: ws.clone(),
+                    last_heartbeat_ms: now_unix_ms(),
+                };
+                Ok((
+                    FocusLeaseGrant {
+                        lease_id: lid,
+                        lease_seq: seq,
+                        job_kind: job_kind.to_string(),
+                        kind,
+                        workspace_id: ws,
+                    },
+                    false,
+                ))
+            }
+            FocusLeaseState::Held {
+                kind:
+                    FocusLeaseKind::GpuWave {
+                        job_kind: cur_kind,
+                        wave_idx: 0,
+                    },
+                lease_id,
+                lease_seq,
+                workspace_id,
+                last_heartbeat_ms,
+            } if cur_kind == job_kind => {
+                *last_heartbeat_ms = now_unix_ms();
+                Ok((
+                    FocusLeaseGrant {
+                        lease_id: lease_id.clone(),
+                        lease_seq: lease_seq.clone(),
+                        job_kind: job_kind.to_string(),
+                        kind: FocusLeaseKind::GpuQuery {
+                            job_kind: job_kind.to_string(),
+                        },
+                        workspace_id: workspace_id.clone(),
+                    },
+                    true,
+                ))
+            }
+            FocusLeaseState::Free => Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::WemmSlotHeld,
+                holding_workspace_id: None,
+                message: "当前无热驻留 IdleLease，GpuQuery 需 0ms 回退主检索路".to_string(),
+            }),
+            FocusLeaseState::Quarantined { .. } => Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::Quarantined,
+                holding_workspace_id: None,
+                message: "GPU 槽位处于 Quarantined 态，拒绝 GpuQuery".to_string(),
+            }),
+            _ => Err(FocusLeaseError::EngineBusy {
+                reason: EngineBusyReason::WemmSlotHeld,
+                holding_workspace_id: None,
+                message: "GPU 槽位非 IdleLease 或 Stage 2 Embed Wave 态，拒绝 GpuQuery".to_string(),
+            }),
+        }
+    }
+
     /// `GpuQuery` 结束后原子回退为 `IdleLease`（重置 30s 闲置计时）
     pub async fn downgrade_gpu_query_to_idle(
         &self,
