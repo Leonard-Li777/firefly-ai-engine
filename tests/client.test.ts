@@ -218,6 +218,18 @@ describe('FallbackEngineApiClient 写操作禁止回退 mock 回归测试', () =
     stub.on('/api/engine/logs/clear', () => ({ status: 500, body: { error: '清空日志失败' } }))
     stub.on('/api/models/switch', () => ({ status: 404, body: { error: '模型不存在' } }))
     stub.on('/api/models/params', () => ({ status: 500, body: { error: '参数保存失败' } }))
+    stub.on('/api/engine/models-dir', () => ({
+      status: 409,
+      body: {
+        success: false,
+        code: 'WEMM_MODELS_LOCKED',
+        error: 'Models directory is currently in use by another task: download'
+      }
+    }))
+    stub.on('/api/engine/params', () => ({ status: 500, body: { error: '运行时参数保存失败' } }))
+
+    const mockUpdateDirSpy = vi.spyOn(mockApiClient, 'updateModelStoragePath')
+    const mockUpdateParamsSpy = vi.spyOn(mockApiClient, 'updateRuntimeParams')
 
     await expect(client.stopEngine()).rejects.toThrow('停止失败')
     await expect(client.switchEngine('vulkan')).rejects.toThrow('引擎未安装')
@@ -228,5 +240,13 @@ describe('FallbackEngineApiClient 写操作禁止回退 mock 回归测试', () =
     await expect(client.clearEngineLogs()).rejects.toThrow('清空日志失败')
     await expect(client.switchModel('missing-model')).rejects.toThrow('模型不存在')
     await expect(client.saveModelParams('m1', { ctx_size: 4096 })).rejects.toThrow('参数保存失败')
+    await expect(client.updateModelStoragePath('D:\\NewModels')).rejects.toMatchObject({
+      status: 409,
+      code: 'WEMM_MODELS_LOCKED',
+      path: '/api/engine/models-dir'
+    })
+    await expect(client.updateRuntimeParams({ ctx_size: 8192 })).rejects.toThrow('运行时参数保存失败')
+    expect(mockUpdateDirSpy).not.toHaveBeenCalled()
+    expect(mockUpdateParamsSpy).not.toHaveBeenCalled()
   })
 })

@@ -46,4 +46,22 @@ describe('backend-i18n cuda134 展示文案格式化', () => {
     expect(msg).toContain('cuda13.4')
     expect(msg).not.toContain('cuda134')
   })
+
+  it('formatBackendMessage 将模型目录迁移受控错误码转译为大白话中文提示', () => {
+    expect(formatBackendMessage('Models directory is currently in use', 'WEMM_MODELS_LOCKED')).toBe(
+      '当前有模型下载或增强任务正在使用模型目录，请等待完成后再修改'
+    )
+    expect(formatBackendMessage('FocusJob is currently active', 'WEMM_MIGRATION_CONFLICT')).toBe(
+      '当前有推理或增强任务正在运行，暂无法迁移模型目录，请稍后重试'
+    )
+    expect(
+      formatBackendMessage('parent or child', 'INVALID_MODELS_DIR_MIGRATION')
+    ).toBe('新的模型目录不能是原目录的上级或子目录，请选择其他位置')
+    expect(formatBackendMessage('copy failed', 'WEMM_MIGRATION_FAILED')).toBe(
+      '模型文件迁移失败，请检查目标磁盘空间与写入权限后重试'
+    )
+    expect(formatBackendMessage('[I18N:CREATE_DIR_FAILED|detail=Access denied]')).toBe(
+      '创建目录失败: Access denied'
+    )
+  })
 })

@@ -162,6 +162,70 @@ describe('Tier 2 管理视窗核心组件交互测试', () => {
     }
   })
 
+  it('ModelStorageConfig 目录被下载任务占用返回 409 WEMM_MODELS_LOCKED 时显式提示并回退输入框', async () => {
+    const originalPrompt = window.prompt
+    const originalDir = useEngineStore.getState().modelsDir
+    window.prompt = () => 'E:\\Blocked_AI_Models'
+    const updateSpy = vi.spyOn(mockApiClient, 'updateModelStoragePath').mockRejectedValueOnce(
+      Object.assign(new Error('Models directory is currently in use by another task: download'), {
+        status: 409,
+        code: 'WEMM_MODELS_LOCKED'
+      })
+    )
+
+    try {
+      render(<ModelStorageConfig />)
+
+      const input = screen.getByRole('textbox') as HTMLInputElement
+      const browseBtn = screen.getByRole('button', { name: /浏览/ })
+      fireEvent.click(browseBtn)
+
+      await waitFor(() => {
+        expect(
+          screen.getByText('当前有模型下载或增强任务正在使用模型目录，请等待完成后再修改')
+        ).toBeInTheDocument()
+      })
+
+      expect(screen.queryByText(/模型存储目录已成功更改/)).toBeNull()
+      expect(useEngineStore.getState().modelsDir).toBe(originalDir)
+      expect(input.value).toBe(originalDir)
+    } finally {
+      updateSpy.mockRestore()
+      window.prompt = originalPrompt
+    }
+  })
+
+  it('ModelStorageConfig 收到 HTTP 200 但 success=false 含受控码时同样透出错误原因并回退输入框', async () => {
+    const originalPrompt = window.prompt
+    const originalDir = useEngineStore.getState().modelsDir
+    window.prompt = () => 'E:\\Conflict_AI_Models'
+    const updateSpy = vi.spyOn(mockApiClient, 'updateModelStoragePath').mockResolvedValueOnce({
+      success: false,
+      code: 'WEMM_MIGRATION_CONFLICT',
+      error: 'FocusJob is currently active'
+    })
+
+    try {
+      render(<ModelStorageConfig />)
+
+      const input = screen.getByRole('textbox') as HTMLInputElement
+      const browseBtn = screen.getByRole('button', { name: /浏览/ })
+      fireEvent.click(browseBtn)
+
+      await waitFor(() => {
+        expect(
+          screen.getByText('当前有推理或增强任务正在运行，暂无法迁移模型目录，请稍后重试')
+        ).toBeInTheDocument()
+      })
+
+      expect(useEngineStore.getState().modelsDir).toBe(originalDir)
+      expect(input.value).toBe(originalDir)
+    } finally {
+      updateSpy.mockRestore()
+      window.prompt = originalPrompt
+    }
+  })
+
   it('ThinkingModeCard 能够正确渲染思考模式配置项、文案与开关切换', async () => {
     render(<ThinkingModeCard />)
 

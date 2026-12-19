@@ -165,7 +165,7 @@ interface EngineStoreState {
     modelName?: string,
     isEmbedding?: boolean
   ) => Promise<boolean>
-  updateStoragePath: (newPath: string) => Promise<boolean>
+  updateStoragePath: (newPath: string) => Promise<{ ok: boolean; error?: string }>
   rescanModels: () => Promise<void>
   updateRuntimeParams: (params: Partial<RuntimeParams>) => Promise<boolean>
   saveModelParams: (modelId: string, params: RuntimeParams) => Promise<boolean>
@@ -748,12 +748,14 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         captureEvent('更新模型存储路径')
         set({ modelsDir: resolvedPath })
         await get().fetchModels()
-        return true
+        return { ok: true }
       }
-      return false
+      const formatted = formatBackendMessage(res?.error, res?.code)
+      return { ok: false, error: formatted || undefined }
     } catch (e: any) {
       console.error('更新存储路径失败:', e)
-      return false
+      const formatted = formatBackendMessage(e?.message, e?.code)
+      return { ok: false, error: formatted || undefined }
     }
   },
 

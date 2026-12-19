@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { FolderOpen, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react'
 import { Card } from '../ui/card'
 import { Input } from '../ui/input'
@@ -15,29 +15,54 @@ export const ModelStorageConfig: React.FC = () => {
   const [inputPath, setInputPath] = useState(modelsDir)
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
     setInputPath(modelsDir)
   }, [modelsDir])
 
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current)
+      }
+    }
+  }, [])
+
   const handleSave = async (pathOverride?: string) => {
     const targetPath = (pathOverride || inputPath).trim()
     const validation = validateModelPath(targetPath)
     if (!validation.isValid) {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current)
+        feedbackTimerRef.current = null
+      }
       setFeedback({ type: 'error', message: validation.error || t('路径格式不合法') })
       return
     }
 
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current)
+      feedbackTimerRef.current = null
+    }
     setIsSaving(true)
     setFeedback(null)
-    const success = await updateStoragePath(targetPath)
+    const result = await updateStoragePath(targetPath)
     setIsSaving(false)
 
-    if (success) {
+    if (result.ok) {
       setFeedback({ type: 'success', message: t('模型存储目录已成功更改并已刷新扫描模型！') })
-      setTimeout(() => setFeedback(null), 4000)
+      feedbackTimerRef.current = setTimeout(() => {
+        feedbackTimerRef.current = null
+        setFeedback(null)
+      }, 4000)
     } else {
-      setFeedback({ type: 'error', message: t('更改存储目录失败，请检查目录权限。') })
+      // 保存或迁移失败时从 store 读取最新真实目录恢复输入框，避免异步期间闭包旧值覆盖
+      setInputPath(useEngineStore.getState().modelsDir)
+      setFeedback({
+        type: 'error',
+        message: result.error || t('更改存储目录失败，请检查目录权限。')
+      })
     }
   }
 

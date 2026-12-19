@@ -292,6 +292,14 @@ export function formatBackendMessage(
       return t('任务不存在')
     case 'CREATE_DIR_FAILED':
       return t('创建目录失败: {detail}', { detail: params.detail || '' })
+    case 'WEMM_MODELS_LOCKED':
+      return t('当前有模型下载或增强任务正在使用模型目录，请等待完成后再修改')
+    case 'WEMM_MIGRATION_CONFLICT':
+      return t('当前有推理或增强任务正在运行，暂无法迁移模型目录，请稍后重试')
+    case 'INVALID_MODELS_DIR_MIGRATION':
+      return t('新的模型目录不能是原目录的上级或子目录，请选择其他位置')
+    case 'WEMM_MIGRATION_FAILED':
+      return t('模型文件迁移失败，请检查目标磁盘空间与写入权限后重试')
     case 'HARDWARE_DETECT_FAILED':
       return t('硬件探测失败: {detail}', { detail: params.detail || '' })
     case 'HTTP_CLIENT_CREATE_FAILED':

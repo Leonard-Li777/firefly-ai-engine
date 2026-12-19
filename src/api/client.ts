@@ -92,7 +92,9 @@ export interface IEngineApiClient {
   /**
    * 更新模型存储目录并重新扫描
    */
-  updateModelStoragePath(newPath: string): Promise<{ success: boolean; scannedModelsCount: number }>
+  updateModelStoragePath(
+    newPath: string
+  ): Promise<{ success: boolean; scannedModelsCount?: number; error?: string; code?: string }>
 
   /**
    * 重新扫描当前模型目录下的 GGUF 模型
@@ -239,9 +241,13 @@ export class HttpEngineApiClient implements IEngineApiClient {
     if (!res.ok) {
       const rawText = await res.text().catch(() => '')
       let detail: string | null = null
+      let errorCode: string | undefined
       if (rawText.trim()) {
         try {
           const errBody = JSON.parse(rawText)
+          if (typeof errBody?.code === 'string' && errBody.code.trim()) {
+            errorCode = errBody.code.trim()
+          }
           const candidate =
             typeof errBody?.error === 'string'
               ? errBody.error
@@ -266,9 +272,13 @@ export class HttpEngineApiClient implements IEngineApiClient {
       const err = new Error(detail || `HTTP ${res.status} ${path}`) as Error & {
         status?: number
         path?: string
+        code?: string
       }
       err.status = res.status
       err.path = path
+      if (errorCode) {
+        err.code = errorCode
+      }
       throw err
     }
     return await res.json()
@@ -437,7 +447,9 @@ export class HttpEngineApiClient implements IEngineApiClient {
     }))
   }
 
-  async updateModelStoragePath(newPath: string): Promise<{ success: boolean; scannedModelsCount: number }> {
+  async updateModelStoragePath(
+    newPath: string
+  ): Promise<{ success: boolean; scannedModelsCount?: number; error?: string; code?: string }> {
     await this.ensureReady()
     return this.requestJson('/api/engine/models-dir', {
       method: 'POST',

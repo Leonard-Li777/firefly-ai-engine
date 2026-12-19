@@ -105,11 +105,9 @@ export class FallbackEngineApiClient implements IEngineApiClient {
   }
 
   updateModelStoragePath(newPath: string) {
-    return this.withFallback(
-      'updateModelStoragePath',
-      () => this.inner.updateModelStoragePath(newPath),
-      () => mockApiClient.updateModelStoragePath(newPath)
-    )
+    // 写操作严禁走 mock 回退：目录迁移失败（如 409 模型目录被下载/增强任务占用）必须直透真实错误，
+    // 否则回退 mock 会返回 { success: true } 伪装成功，随后被状态轮询刷回原目录
+    return this.inner.updateModelStoragePath(newPath)
   }
 
   rescanModels() {
@@ -121,11 +119,8 @@ export class FallbackEngineApiClient implements IEngineApiClient {
   }
 
   updateRuntimeParams(params: any) {
-    return this.withFallback(
-      'updateRuntimeParams',
-      () => this.inner.updateRuntimeParams(params),
-      () => mockApiClient.updateRuntimeParams(params)
-    )
+    // 写操作不走 mock 回退：运行时参数持久化失败必须显式透出，避免前后端配置漂移
+    return this.inner.updateRuntimeParams(params)
   }
 
   getThinkingMode() {

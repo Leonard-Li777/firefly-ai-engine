@@ -391,7 +391,7 @@ export class MockApiClient implements IEngineApiClient {
 
   async updateModelStoragePath(
     newPath: string
-  ): Promise<{ success: boolean; scannedModelsCount: number }> {
+  ): Promise<{ success: boolean; scannedModelsCount?: number; error?: string; code?: string }> {
     this.modelsDir = resolveToAbsolutePath(newPath)
     return {
       success: true,
