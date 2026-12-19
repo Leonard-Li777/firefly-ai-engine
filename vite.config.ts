@@ -29,6 +29,13 @@ export default defineConfig(({ mode }) => {
       ),
       VITE_POSTHOG_HOST: JSON.stringify(
         process.env.VITE_POSTHOG_HOST || env.VITE_POSTHOG_HOST || 'https://aifolder-analysis.iocn.cn'
+      ),
+      VITE_ENABLE_POSTHOG: JSON.stringify(
+        process.env.VITE_ENABLE_POSTHOG ||
+          process.env.ENABLE_POSTHOG ||
+          env.VITE_ENABLE_POSTHOG ||
+          env.ENABLE_POSTHOG ||
+          'false'
       )
     },
     resolve: {

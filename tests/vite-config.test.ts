@@ -28,12 +28,16 @@ vi.mock('fs', () => ({
 describe('vite.config.ts 双场景 .env 回退逻辑测试', () => {
   const originalKey = process.env.VITE_POSTHOG_KEY
   const originalHost = process.env.VITE_POSTHOG_HOST
+  const originalEnable = process.env.VITE_ENABLE_POSTHOG
+  const originalEnableFallback = process.env.ENABLE_POSTHOG
 
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()
     delete process.env.VITE_POSTHOG_KEY
     delete process.env.VITE_POSTHOG_HOST
+    delete process.env.VITE_ENABLE_POSTHOG
+    delete process.env.ENABLE_POSTHOG
   })
 
   afterEach(() => {
@@ -41,6 +45,10 @@ describe('vite.config.ts 双场景 .env 回退逻辑测试', () => {
     else process.env.VITE_POSTHOG_KEY = originalKey
     if (originalHost === undefined) delete process.env.VITE_POSTHOG_HOST
     else process.env.VITE_POSTHOG_HOST = originalHost
+    if (originalEnable === undefined) delete process.env.VITE_ENABLE_POSTHOG
+    else process.env.VITE_ENABLE_POSTHOG = originalEnable
+    if (originalEnableFallback === undefined) delete process.env.ENABLE_POSTHOG
+    else process.env.ENABLE_POSTHOG = originalEnableFallback
   })
 
   it('当前目录存在 .env 时优先使用当前目录，不回退 monorepo 根', async () => {
@@ -101,5 +109,18 @@ describe('vite.config.ts 双场景 .env 回退逻辑测试', () => {
     const config = (configFn as any)({ mode: 'production', command: 'build' })
 
     expect(config.define.VITE_POSTHOG_KEY).toBe(JSON.stringify('ci_override_key'))
+  })
+
+  it('VITE_ENABLE_POSTHOG 默认为 false，支持通过 process.env 或 .env 显式开启', async () => {
+    mockExistsSync.mockReturnValue(false)
+    mockLoadEnv.mockReturnValue({})
+
+    const { default: configFn } = await import('../vite.config')
+    const defaultConfig = (configFn as any)({ mode: 'development', command: 'serve' })
+    expect(defaultConfig.define.VITE_ENABLE_POSTHOG).toBe(JSON.stringify('false'))
+
+    process.env.ENABLE_POSTHOG = 'true'
+    const enabledConfig = (configFn as any)({ mode: 'development', command: 'serve' })
+    expect(enabledConfig.define.VITE_ENABLE_POSTHOG).toBe(JSON.stringify('true'))
   })
 })

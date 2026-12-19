@@ -10,18 +10,22 @@ import 'posthog-js/dist/posthog-recorder'
  * 对齐 desktop 端 apps/desktop/src/renderer/lib/posthog.ts 的行为：
  * autocapture、异常捕获、离线自动暂停捕获、身份识别与全局属性注入。
  * 差异点：
- * 1. Engine 无打包环境标志与 tier 遥测门控，改为「配置了 KEY 即初始化」；
+ * 1. Engine 无 Electron isPackaged 标志与 tier 遥测门控，改用 import.meta.env.PROD 判定生产构建；
+ *    非生产（开发）环境默认禁止初始化与上报，仅在显式设置 VITE_ENABLE_POSTHOG=true 或 ENABLE_POSTHOG=true 时放行；
  * 2. Engine 无机器 ID 后端命令，使用 localStorage 持久化的设备 UUID 作为 distinctId；
- * 3. 会话录屏在本地与生产环境均全量开启（disable_session_recording: false, sampleRate: 1），行为与 desktop 端对齐；
+ * 3. 会话录屏在允许上报的环境下全量开启（disable_session_recording: false, sampleRate: 1），行为与 desktop 端对齐；
  * 4. 全局属性注入 来源应用='ai-engine'，与 desktop 同项目数据区分来源。
  */
 
 const POSTHOG_KEY = typeof VITE_POSTHOG_KEY !== 'undefined' ? VITE_POSTHOG_KEY : ''
 const POSTHOG_HOST =
   typeof VITE_POSTHOG_HOST !== 'undefined' ? VITE_POSTHOG_HOST : 'https://aifolder-analysis.iocn.cn'
+const ENABLE_POSTHOG =
+  typeof VITE_ENABLE_POSTHOG !== 'undefined' ? VITE_ENABLE_POSTHOG === 'true' : false
+const IS_PROD = Boolean(import.meta.env?.PROD)
 
 /** 运行环境标识，与 desktop 事件属性口径一致 */
-const RUNTIME_ENV = import.meta.env?.PROD ? '生产环境' : '开发环境'
+const RUNTIME_ENV = IS_PROD ? '生产环境' : '开发环境'
 
 /** 设备唯一标识存储 key（localStorage 由 WebView2 数据目录持久化，卸载重装后重置） */
 const DEVICE_ID_KEY = 'firefly_engine_device_id'
@@ -76,6 +80,7 @@ const savePausedState = (paused: boolean) => {
 }
 
 let isCapturingPaused = loadPausedState()
+let isPostHogInitialized = false
 let checkInterval: ReturnType<typeof setInterval> | null = null
 
 const checkServerReachability = async (): Promise<boolean> => {
@@ -102,18 +107,24 @@ const checkServerReachability = async (): Promise<boolean> => {
 /**
  * 初始化 PostHog
  *
- * 未配置 KEY 时直接跳过（开源构建 / 未配置 .env 场景静默降级）。
+ * 未配置 KEY 或非生产环境且未显式开启 ENABLE_POSTHOG 时直接跳过，避免本地开发污染生产分析数据。
  */
 export const initPostHog = async () => {
-  if (!POSTHOG_KEY) {
-    console.warn('PostHog API Key 未配置（.env VITE_POSTHOG_KEY），行为分析已跳过')
+  if (!POSTHOG_KEY || (!IS_PROD && !ENABLE_POSTHOG)) {
+    if (!POSTHOG_KEY) {
+      console.warn('PostHog API Key 未配置（.env VITE_POSTHOG_KEY），行为分析已跳过')
+    } else {
+      console.log(
+        'PostHog 已配置但未开启（开发环境默认关闭），设置 ENABLE_POSTHOG=true 或 VITE_ENABLE_POSTHOG=true 可手动开启'
+      )
+    }
     return
   }
 
   posthog.init(POSTHOG_KEY, {
     api_host: POSTHOG_HOST,
     // 开发环境下开启调试模式，可以在控制台看到事件发送情况
-    debug: !import.meta.env?.PROD,
+    debug: !IS_PROD,
     // 捕获所有点击、表单提交等行为
     autocapture: true,
     // 显式开启会话录屏（本地与生产统一全量录制，行为与 desktop 端对齐）
@@ -151,6 +162,8 @@ export const initPostHog = async () => {
     // 持久化标识
     persistence: 'localStorage+cookie'
   })
+
+  isPostHogInitialized = true
 
   // 注册全局属性，确保每个事件都带上环境与来源标识
   posthog.register({
@@ -217,13 +230,13 @@ export const captureEvent = (eventName: string, properties?: Record<string, unkn
   }
 
   try {
-    if (posthog && typeof posthog.capture === 'function') {
+    if (isPostHogInitialized && posthog && typeof posthog.capture === 'function') {
       posthog.capture(eventName, finalProps)
-    } else if (!import.meta.env?.PROD) {
+    } else if (!IS_PROD) {
       console.log(`[PostHog Skip] 事件: ${eventName}`, finalProps)
     }
   } catch (e) {
-    if (!import.meta.env?.PROD) console.warn(`PostHog 事件捕获失败 [${eventName}]:`, e)
+    if (!IS_PROD) console.warn(`PostHog 事件捕获失败 [${eventName}]:`, e)
   }
 }
 
@@ -239,13 +252,13 @@ export const captureException = (error: Error, properties?: Record<string, unkno
   }
 
   try {
-    if (posthog && typeof posthog.captureException === 'function') {
+    if (isPostHogInitialized && posthog && typeof posthog.captureException === 'function') {
       posthog.captureException(error, finalProps)
-    } else if (!import.meta.env?.PROD) {
+    } else if (!IS_PROD) {
       console.log(`[PostHog Skip] 异常:`, error, finalProps)
     }
   } catch (e) {
-    if (!import.meta.env?.PROD) console.warn('PostHog 异常捕获失败:', e)
+    if (!IS_PROD) console.warn('PostHog 异常捕获失败:', e)
   }
 }
 
