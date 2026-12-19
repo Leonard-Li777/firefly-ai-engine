@@ -19345,14 +19345,25 @@
     "en-US": "There is currently a model download or enhancement task that is using the model directory. Please wait until it is completed before modifying it.",
     "es-ES": "Actualmente hay una tarea de mejora o descarga de modelos que utiliza el directorio de modelos. Espere hasta que esté completo antes de modificarlo.",
     "ar-EG": "توجد حاليًا مهمة تنزيل نموذج أو تحسين تستخدم دليل النموذج. يرجى الانتظار حتى اكتماله قبل تعديله.",
-    "pt-PT": "Atualmente há uma tarefa de download ou aprimoramento de modelo que está usando o diretório de modelo. Aguarde até que seja concluído antes de modificá-lo.",
+    "pt-PT": "Existe atualmente uma tarefa de transferência ou melhoria de modelo a utilizar o diretório de modelos. Aguarde a conclusão antes de o modificar.",
     "ru-RU": "В настоящее время существует задача загрузки или улучшения модели, использующая каталог модели. Пожалуйста, подождите, пока он будет завершен, прежде чем вносить в него изменения.",
     "ja-JP": "現在、モデル ディレクトリを使用するモデルのダウンロードまたは拡張タスクがあります。完了するまで待ってから変更してください。",
     "de-DE": "Derzeit gibt es eine Modell-Download- oder Erweiterungsaufgabe, die das Modellverzeichnis verwendet. Bitte warten Sie, bis der Vorgang abgeschlossen ist, bevor Sie ihn ändern.",
     "fr-FR": "Il existe actuellement une tâche de téléchargement ou d'amélioration de modèle qui utilise le répertoire de modèles. Veuillez attendre qu'il soit terminé avant de le modifier.",
     "ko-KR": "현재 모델 디렉터리를 사용하는 모델 다운로드 또는 개선 작업이 있습니다. 수정하기 전에 완료될 때까지 기다리십시오.",
     "$files": ["src/lib/backend-i18n.ts(8757-8791)"],
-    "$id": 1754
+    "$id": 1754,
+    "$reviewed": {
+      "ar-EG": "f899ca51",
+      "de-DE": "3e548d34",
+      "en-US": "f011d0e7",
+      "es-ES": "78da7de2",
+      "fr-FR": "865854ab",
+      "ja-JP": "370daa3f",
+      "ko-KR": "7be8cc2d",
+      "pt-PT": "ade21ed5",
+      "ru-RU": "67f4bb23"
+    }
   },
   "当前有推理或增强任务正在运行，暂无法迁移模型目录，请稍后重试": {
     "en-US": "There are currently inference or enhancement tasks running, and the model directory cannot be migrated. Please try again later.",
@@ -19365,32 +19376,65 @@
     "fr-FR": "Des tâches d'inférence ou d'amélioration sont actuellement en cours d'exécution et le répertoire modèle ne peut pas être migré. Veuillez réessayer plus tard.",
     "ko-KR": "현재 추론 또는 개선 작업이 실행 중이므로 모델 디렉터리를 마이그레이션할 수 없습니다. 나중에 다시 시도해 주세요.",
     "$files": ["src/lib/backend-i18n.ts(8842-8876)"],
-    "$id": 1755
+    "$id": 1755,
+    "$reviewed": {
+      "ar-EG": "3ba88af4",
+      "de-DE": "948fb334",
+      "en-US": "8a304e8c",
+      "es-ES": "5f5f03ef",
+      "fr-FR": "c6b4243c",
+      "ja-JP": "f29c5e01",
+      "ko-KR": "a8a6304a",
+      "pt-PT": "0258b6cf",
+      "ru-RU": "0016ac88"
+    }
   },
   "新的模型目录不能是原目录的上级或子目录，请选择其他位置": {
-    "en-US": "The new model directory cannot be the superior or subdirectory of the original directory. Please choose another location.",
-    "es-ES": "El nuevo directorio del modelo no puede ser el superior o el subdirectorio del directorio original. Elija otra ubicación.",
+    "en-US": "The new model directory cannot be a parent or subdirectory of the original directory. Please choose another location.",
+    "es-ES": "El nuevo directorio del modelo no puede ser un directorio padre ni un subdirectorio del directorio original. Elige otra ubicación.",
     "ar-EG": "لا يمكن أن يكون دليل النموذج الجديد هو الدليل الرئيسي أو الفرعي للدليل الأصلي. الرجاء اختيار موقع آخر.",
-    "pt-PT": "O novo diretório do modelo não pode ser superior ou subdiretório do diretório original. Escolha outro local.",
+    "pt-PT": "O novo diretório do modelo não pode ser um diretório pai nem subdiretório do diretório original. Escolha outra localização.",
     "ru-RU": "Каталог новой модели не может быть вышестоящим или подкаталогом исходного каталога. Пожалуйста, выберите другое место.",
     "ja-JP": "新しいモデル ディレクトリを元のディレクトリの上位ディレクトリまたはサブディレクトリにすることはできません。別の場所を選択してください。",
     "de-DE": "Das neue Modellverzeichnis darf nicht das Ober- oder Unterverzeichnis des ursprünglichen Verzeichnisses sein. Bitte wählen Sie einen anderen Standort.",
-    "fr-FR": "Le nouveau répertoire modèle ne peut pas être le répertoire supérieur ou sous-répertoire du répertoire d'origine. Veuillez choisir un autre emplacement.",
+    "fr-FR": "Le nouveau répertoire modèle ne peut pas être un répertoire parent ou un sous-répertoire du répertoire d'origine. Veuillez choisir un autre emplacement.",
     "ko-KR": "새 모델 디렉터리는 원래 디렉터리의 상위 디렉터리나 하위 디렉터리가 될 수 없습니다. 다른 위치를 선택하세요.",
     "$files": ["src/lib/backend-i18n.ts(8932-8963)"],
-    "$id": 1756
+    "$id": 1756,
+    "$reviewed": {
+      "ar-EG": "24935b39",
+      "de-DE": "31d0b0e9",
+      "en-US": "33ff61d0",
+      "es-ES": "cfb8abe6",
+      "fr-FR": "2d2cb430",
+      "ja-JP": "06340dfd",
+      "ko-KR": "cdae32de",
+      "pt-PT": "ae01b768",
+      "ru-RU": "f14c47e9"
+    }
   },
   "模型文件迁移失败，请检查目标磁盘空间与写入权限后重试": {
     "en-US": "Model file migration failed. Please check the target disk space and write permissions and try again.",
     "es-ES": "Error en la migración del archivo de modelo. Verifique el espacio en el disco de destino y los permisos de escritura e inténtelo nuevamente.",
     "ar-EG": "فشل ترحيل ملف النموذج. يرجى التحقق من مساحة القرص المستهدفة وأذونات الكتابة والمحاولة مرة أخرى.",
-    "pt-PT": "Falha na migração do arquivo de modelo. Verifique o espaço em disco de destino e as permissões de gravação e tente novamente.",
+    "pt-PT": "Falha na migração dos ficheiros do modelo. Verifique o espaço no disco de destino e as permissões de escrita e tente novamente.",
     "ru-RU": "Не удалось перенести файл модели. Пожалуйста, проверьте место на целевом диске и разрешения на запись и повторите попытку.",
     "ja-JP": "モデル ファイルの移行に失敗しました。ターゲットのディスク容量と書き込み権限を確認して、再試行してください。",
     "de-DE": "Die Migration der Modelldatei ist fehlgeschlagen. Bitte überprüfen Sie den Speicherplatz und die Schreibberechtigungen auf der Zielfestplatte und versuchen Sie es erneut.",
     "fr-FR": "La migration du fichier modèle a échoué. Veuillez vérifier l'espace disque cible et les autorisations d'écriture, puis réessayer.",
     "ko-KR": "모델 파일 마이그레이션에 실패했습니다. 대상 디스크 공간과 쓰기 권한을 확인한 후 다시 시도하십시오.",
     "$files": ["src/lib/backend-i18n.ts(9012-9042)"],
-    "$id": 1757
+    "$id": 1757,
+    "$reviewed": {
+      "ar-EG": "569960ee",
+      "de-DE": "48cbb914",
+      "en-US": "5a9c5e4c",
+      "es-ES": "b27f8fc4",
+      "fr-FR": "9b42858c",
+      "ja-JP": "977d9d68",
+      "ko-KR": "309f5b13",
+      "pt-PT": "3f30fcf6",
+      "ru-RU": "a84b1f24"
+    }
   }
 }

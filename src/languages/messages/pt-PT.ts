@@ -576,8 +576,8 @@ export default  {
     "1722": "q8_0 (poupa 50% de VRAM · recomendado)",
     "1723": "q4_0 (ultraleve)",
     "1749": "O processo de inferência terminou inesperadamente ({detail}) durante a execução e está a tentar recuperar automaticamente.",
-    "1754": "Atualmente há uma tarefa de download ou aprimoramento de modelo que está usando o diretório de modelo. Aguarde até que seja concluído antes de modificá-lo.",
+    "1754": "Existe atualmente uma tarefa de transferência ou melhoria de modelo a utilizar o diretório de modelos. Aguarde a conclusão antes de o modificar.",
     "1755": "Atualmente há tarefas de inferência ou aprimoramento em execução e o diretório do modelo não pode ser migrado. Por favor, tente novamente mais tarde.",
-    "1756": "O novo diretório do modelo não pode ser superior ou subdiretório do diretório original. Escolha outro local.",
-    "1757": "Falha na migração do arquivo de modelo. Verifique o espaço em disco de destino e as permissões de gravação e tente novamente."
+    "1756": "O novo diretório do modelo não pode ser um diretório pai nem subdiretório do diretório original. Escolha outra localização.",
+    "1757": "Falha na migração dos ficheiros do modelo. Verifique o espaço no disco de destino e as permissões de escrita e tente novamente."
 }
