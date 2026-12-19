@@ -575,5 +575,9 @@ export default  {
     "1721": "f16 (lossless / high VRAM)",
     "1722": "q8_0 (saves 50% VRAM · recommended)",
     "1723": "q4_0 (ultra-lightweight)",
-    "1749": "The inference process unexpectedly exited ({detail}) while it was running and is trying to recover automatically."
+    "1749": "The inference process unexpectedly exited ({detail}) while it was running and is trying to recover automatically.",
+    "1754": "There is currently a model download or enhancement task that is using the model directory. Please wait until it is completed before modifying it.",
+    "1755": "There are currently inference or enhancement tasks running, and the model directory cannot be migrated. Please try again later.",
+    "1756": "The new model directory cannot be the superior or subdirectory of the original directory. Please choose another location.",
+    "1757": "Model file migration failed. Please check the target disk space and write permissions and try again."
 }

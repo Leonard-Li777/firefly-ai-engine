@@ -575,5 +575,9 @@ export default  {
     "1721": "f16 (sans perte / VRAM élevée)",
     "1722": "q8_0 (économise 50 % de VRAM · recommandé)",
     "1723": "q4_0 (ultraléger)",
-    "1749": "Le processus d'inférence s'est arrêté de manière inattendue ({detail}) alors qu'il était en cours d'exécution et tente de se rétablir automatiquement."
+    "1749": "Le processus d'inférence s'est arrêté de manière inattendue ({detail}) alors qu'il était en cours d'exécution et tente de se rétablir automatiquement.",
+    "1754": "Il existe actuellement une tâche de téléchargement ou d'amélioration de modèle qui utilise le répertoire de modèles. Veuillez attendre qu'il soit terminé avant de le modifier.",
+    "1755": "Des tâches d'inférence ou d'amélioration sont actuellement en cours d'exécution et le répertoire modèle ne peut pas être migré. Veuillez réessayer plus tard.",
+    "1756": "Le nouveau répertoire modèle ne peut pas être le répertoire supérieur ou sous-répertoire du répertoire d'origine. Veuillez choisir un autre emplacement.",
+    "1757": "La migration du fichier modèle a échoué. Veuillez vérifier l'espace disque cible et les autorisations d'écriture, puis réessayer."
 }

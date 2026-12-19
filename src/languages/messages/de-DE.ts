@@ -575,5 +575,9 @@ export default  {
     "1721": "f16 (verlustfrei / hoher VRAM)",
     "1722": "q8_0 (spart 50 % VRAM · empfohlen)",
     "1723": "q4_0 (ultraleicht)",
-    "1749": "Der Rückschlussprozess wurde während der Ausführung unerwartet beendet ({detail}) und versucht, sich automatisch wiederherzustellen."
+    "1749": "Der Rückschlussprozess wurde während der Ausführung unerwartet beendet ({detail}) und versucht, sich automatisch wiederherzustellen.",
+    "1754": "Derzeit gibt es eine Modell-Download- oder Erweiterungsaufgabe, die das Modellverzeichnis verwendet. Bitte warten Sie, bis der Vorgang abgeschlossen ist, bevor Sie ihn ändern.",
+    "1755": "Derzeit werden Inferenz- oder Erweiterungsaufgaben ausgeführt und das Modellverzeichnis kann nicht migriert werden. Bitte versuchen Sie es später noch einmal.",
+    "1756": "Das neue Modellverzeichnis darf nicht das Ober- oder Unterverzeichnis des ursprünglichen Verzeichnisses sein. Bitte wählen Sie einen anderen Standort.",
+    "1757": "Die Migration der Modelldatei ist fehlgeschlagen. Bitte überprüfen Sie den Speicherplatz und die Schreibberechtigungen auf der Zielfestplatte und versuchen Sie es erneut."
 }

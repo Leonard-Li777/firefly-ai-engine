@@ -575,5 +575,9 @@ export default  {
     "1721": "f16 (sin pérdidas / alta VRAM)",
     "1722": "q8_0 (ahorra 50% de VRAM · recomendado)",
     "1723": "q4_0 (ultraligero)",
-    "1749": "El proceso de inferencia salió inesperadamente ({detail}) mientras se estaba ejecutando y está intentando recuperarse automáticamente."
+    "1749": "El proceso de inferencia salió inesperadamente ({detail}) mientras se estaba ejecutando y está intentando recuperarse automáticamente.",
+    "1754": "Actualmente hay una tarea de mejora o descarga de modelos que utiliza el directorio de modelos. Espere hasta que esté completo antes de modificarlo.",
+    "1755": "Actualmente hay tareas de inferencia o mejora en ejecución y el directorio del modelo no se puede migrar. Inténtelo de nuevo más tarde.",
+    "1756": "El nuevo directorio del modelo no puede ser el superior o el subdirectorio del directorio original. Elija otra ubicación.",
+    "1757": "Error en la migración del archivo de modelo. Verifique el espacio en el disco de destino y los permisos de escritura e inténtelo nuevamente."
 }
