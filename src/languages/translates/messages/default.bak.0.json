@@ -11,8 +11,10 @@
     "ko-KR": "Firefly AI 엔진",
     "$files": [
       "src/App.tsx(10981-10991)",
+      "src/App.tsx(11137-11147)",
       "src/App.tsx(11189-11199)",
       "src/App.tsx(11374-11384)",
+      "src/App.tsx(11530-11540)",
       "src/App.tsx(11582-11592)",
       "src/App.tsx(7592-7602)",
       "src/App.tsx(7807-7817)",
@@ -60,8 +62,10 @@
     "ko-KR": "독립형 고가용성 온디바이스 AI 추론 엔진 및 모델 관리 플랫폼",
     "$files": [
       "src/App.tsx(11487-11513)",
+      "src/App.tsx(11643-11669)",
       "src/App.tsx(11695-11721)",
       "src/App.tsx(11739-11765)",
+      "src/App.tsx(11895-11921)",
       "src/App.tsx(11947-11973)",
       "src/App.tsx(8131-8157)",
       "src/App.tsx(8346-8372)",
@@ -101,6 +105,7 @@
     "ko-KR": "샌드박스 모의",
     "$files": [
       "src/App.tsx(12053-12064)",
+      "src/App.tsx(12209-12220)",
       "src/App.tsx(12261-12272)",
       "src/App.tsx(8389-8400)",
       "src/App.tsx(8604-8615)",
@@ -147,6 +152,7 @@
       "src/App.tsx(11173-11179)",
       "src/App.tsx(11434-11440)",
       "src/App.tsx(13610-13616)",
+      "src/App.tsx(13766-13772)",
       "src/App.tsx(13818-13824)",
       "src/App.tsx(9664-9670)",
       "src/App.tsx(9879-9885)",
@@ -154,6 +160,7 @@
       "src/components/dashboard/dashboard-view.tsx(18034-18040)",
       "src/components/dashboard/dashboard-view.tsx(25630-25636)",
       "src/components/dashboard/dashboard-view.tsx(25644-25650)",
+      "src/components/dashboard/dashboard-view.tsx(26087-26093)",
       "src/components/dashboard/dashboard-view.tsx(26201-26207)",
       "src/components/dashboard/dashboard-view.tsx(26281-26287)",
       "src/components/dashboard/dashboard-view.tsx(26955-26961)",
@@ -194,6 +201,7 @@
       "src/App.tsx(11258-11268)",
       "src/App.tsx(11519-11529)",
       "src/App.tsx(13695-13705)",
+      "src/App.tsx(13851-13861)",
       "src/App.tsx(13903-13913)",
       "src/components/chat/local-chat-view.tsx(2387-2397)",
       "src/components/chat/local-chat-view.tsx(2445-2455)",
@@ -238,6 +246,7 @@
       "src/App.tsx(11343-11351)",
       "src/App.tsx(11604-11612)",
       "src/App.tsx(13780-13788)",
+      "src/App.tsx(13936-13944)",
       "src/App.tsx(13988-13996)",
       "src/App.tsx(9751-9759)",
       "src/App.tsx(9966-9974)",
@@ -283,6 +292,7 @@
       "src/App.tsx(11405-11412)",
       "src/App.tsx(11666-11673)",
       "src/App.tsx(13842-13849)",
+      "src/App.tsx(13998-14005)",
       "src/App.tsx(14050-14057)",
       "src/App.tsx(9811-9818)"
     ],
@@ -321,12 +331,14 @@
       "src/App.tsx(11436-11446)",
       "src/App.tsx(11697-11707)",
       "src/App.tsx(13873-13883)",
+      "src/App.tsx(14029-14039)",
       "src/App.tsx(14081-14091)",
       "src/App.tsx(9841-9851)",
       "src/components/chat/local-chat-view.tsx(4899-4909)",
       "src/components/chat/local-chat-view.tsx(5048-5058)",
       "src/components/chat/local-chat-view.tsx(5169-5179)",
       "src/components/dashboard/dashboard-view.tsx(11538-11548)",
+      "src/components/dashboard/dashboard-view.tsx(11995-12005)",
       "src/components/dashboard/dashboard-view.tsx(12127-12137)",
       "src/components/dashboard/dashboard-view.tsx(12207-12217)",
       "src/components/dashboard/dashboard-view.tsx(12881-12891)",
@@ -417,6 +429,7 @@
       "src/App.tsx(12996-13007)",
       "src/App.tsx(13257-13268)",
       "src/App.tsx(15433-15444)",
+      "src/App.tsx(15589-15600)",
       "src/App.tsx(15641-15652)"
     ],
     "$id": 447,
@@ -455,6 +468,7 @@
       "src/App.tsx(13011-13022)",
       "src/App.tsx(13272-13283)",
       "src/App.tsx(15448-15459)",
+      "src/App.tsx(15604-15615)",
       "src/App.tsx(15656-15667)"
     ],
     "$id": 448,
@@ -493,6 +507,7 @@
       "src/App.tsx(13357-13363)",
       "src/App.tsx(13618-13624)",
       "src/App.tsx(15794-15800)",
+      "src/App.tsx(15950-15956)",
       "src/App.tsx(16002-16008)"
     ],
     "$id": 449,
@@ -531,6 +546,7 @@
       "src/App.tsx(13367-13373)",
       "src/App.tsx(13628-13634)",
       "src/App.tsx(15804-15810)",
+      "src/App.tsx(15960-15966)",
       "src/App.tsx(16012-16018)"
     ],
     "$id": 450,
@@ -569,6 +585,7 @@
       "src/App.tsx(13527-13537)",
       "src/App.tsx(13788-13798)",
       "src/App.tsx(15964-15974)",
+      "src/App.tsx(16120-16130)",
       "src/App.tsx(16172-16182)"
     ],
     "$id": 451,
@@ -609,8 +626,10 @@
       "src/App.tsx(14850-14857)",
       "src/App.tsx(15111-15118)",
       "src/App.tsx(16730-16737)",
+      "src/App.tsx(16886-16893)",
       "src/App.tsx(16938-16945)",
       "src/App.tsx(17287-17294)",
+      "src/App.tsx(17443-17450)",
       "src/App.tsx(17495-17502)"
     ],
     "$id": 452,
@@ -651,8 +670,10 @@
       "src/App.tsx(15563-15571)",
       "src/App.tsx(15824-15832)",
       "src/App.tsx(17452-17460)",
+      "src/App.tsx(17608-17616)",
       "src/App.tsx(17660-17668)",
       "src/App.tsx(18000-18008)",
+      "src/App.tsx(18156-18164)",
       "src/App.tsx(18208-18216)"
     ],
     "$id": 453,
@@ -690,6 +711,7 @@
       "src/App.tsx(15857-15864)",
       "src/App.tsx(16118-16125)",
       "src/App.tsx(18294-18301)",
+      "src/App.tsx(18450-18457)",
       "src/App.tsx(18502-18509)"
     ],
     "$id": 1210,
@@ -730,8 +752,10 @@
       "src/App.tsx(16635-16644)",
       "src/App.tsx(16896-16905)",
       "src/App.tsx(18521-18530)",
+      "src/App.tsx(18677-18686)",
       "src/App.tsx(18729-18738)",
       "src/App.tsx(19072-19081)",
+      "src/App.tsx(19228-19237)",
       "src/App.tsx(19280-19289)"
     ],
     "$id": 454,
@@ -772,8 +796,10 @@
       "src/App.tsx(17403-17416)",
       "src/App.tsx(17664-17677)",
       "src/App.tsx(19239-19252)",
+      "src/App.tsx(19395-19408)",
       "src/App.tsx(19447-19460)",
       "src/App.tsx(19840-19853)",
+      "src/App.tsx(19996-20009)",
       "src/App.tsx(20048-20061)",
       "src/components/chat/local-chat-view.tsx(1783-1796)",
       "src/components/chat/local-chat-view.tsx(1841-1854)",
@@ -817,11 +843,14 @@
       "src/App.tsx(18120-18128)",
       "src/App.tsx(18381-18389)",
       "src/App.tsx(20006-20014)",
+      "src/App.tsx(20162-20170)",
       "src/App.tsx(20214-20222)",
       "src/App.tsx(20557-20565)",
+      "src/App.tsx(20713-20721)",
       "src/App.tsx(20765-20773)",
       "src/components/logs/engine-logs-view.tsx(10151-10159)",
       "src/components/logs/engine-logs-view.tsx(10317-10325)",
+      "src/components/logs/engine-logs-view.tsx(10515-10523)",
       "src/components/logs/engine-logs-view.tsx(9854-9862)"
     ],
     "$id": 456,
@@ -862,8 +891,10 @@
       "src/App.tsx(18851-18860)",
       "src/App.tsx(19112-19121)",
       "src/App.tsx(20732-20741)",
+      "src/App.tsx(20888-20897)",
       "src/App.tsx(20940-20949)",
       "src/App.tsx(21288-21297)",
+      "src/App.tsx(21444-21453)",
       "src/App.tsx(21496-21505)"
     ],
     "$id": 457,
@@ -902,7 +933,8 @@
       "src/App.tsx(19468-19509)",
       "src/App.tsx(19729-19770)",
       "src/App.tsx(22048-22089)",
-      "src/App.tsx(22113-22154)"
+      "src/App.tsx(22113-22154)",
+      "src/App.tsx(22204-22245)"
     ],
     "$id": 458,
     "$reviewed": {
@@ -941,7 +973,9 @@
       "src/App.tsx(20308-20318)",
       "src/App.tsx(22634-22644)",
       "src/App.tsx(22692-22702)",
+      "src/App.tsx(22790-22800)",
       "src/components/dashboard/dashboard-view.tsx(16933-16943)",
+      "src/components/dashboard/dashboard-view.tsx(17390-17400)",
       "src/components/dashboard/dashboard-view.tsx(17488-17498)",
       "src/components/dashboard/dashboard-view.tsx(17568-17578)",
       "src/components/dashboard/dashboard-view.tsx(18242-18252)",
@@ -4282,6 +4316,7 @@
       "src/components/dashboard/dashboard-view.tsx(14762-14769)",
       "src/components/dashboard/dashboard-view.tsx(22408-22415)",
       "src/components/dashboard/dashboard-view.tsx(22422-22429)",
+      "src/components/dashboard/dashboard-view.tsx(22865-22872)",
       "src/components/dashboard/dashboard-view.tsx(22979-22986)",
       "src/components/dashboard/dashboard-view.tsx(23059-23066)",
       "src/components/dashboard/dashboard-view.tsx(23733-23740)",
@@ -4290,9 +4325,11 @@
       "src/components/logs/engine-logs-view.tsx(15259-15266)",
       "src/components/logs/engine-logs-view.tsx(15683-15690)",
       "src/components/logs/engine-logs-view.tsx(15722-15729)",
+      "src/components/logs/engine-logs-view.tsx(15920-15927)",
       "src/components/logs/engine-logs-view.tsx(21098-21105)",
       "src/components/logs/engine-logs-view.tsx(21561-21568)",
-      "src/components/logs/engine-logs-view.tsx(21640-21647)"
+      "src/components/logs/engine-logs-view.tsx(21640-21647)",
+      "src/components/logs/engine-logs-view.tsx(21759-21766)"
     ],
     "$id": 542,
     "$reviewed": {
@@ -4328,6 +4365,7 @@
       "src/components/dashboard/dashboard-view.tsx(14955-14961)",
       "src/components/dashboard/dashboard-view.tsx(22596-22602)",
       "src/components/dashboard/dashboard-view.tsx(22610-22616)",
+      "src/components/dashboard/dashboard-view.tsx(23053-23059)",
       "src/components/dashboard/dashboard-view.tsx(23167-23173)",
       "src/components/dashboard/dashboard-view.tsx(23247-23253)",
       "src/components/dashboard/dashboard-view.tsx(23921-23927)",
@@ -4498,7 +4536,8 @@
       "src/components/common/Footer.tsx(3801-3823)",
       "src/components/common/Footer.tsx(3870-3892)",
       "src/components/common/Footer.tsx(3873-3895)",
-      "src/components/common/Footer.tsx(3922-3944)"
+      "src/components/common/Footer.tsx(3922-3944)",
+      "src/components/common/Footer.tsx(4082-4104)"
     ],
     "$id": 600,
     "$reviewed": {
@@ -4529,7 +4568,8 @@
       "src/components/common/Footer.tsx(4064-4086)",
       "src/components/common/Footer.tsx(4133-4155)",
       "src/components/common/Footer.tsx(4136-4158)",
-      "src/components/common/Footer.tsx(4194-4216)"
+      "src/components/common/Footer.tsx(4194-4216)",
+      "src/components/common/Footer.tsx(4345-4367)"
     ],
     "$id": 601,
     "$reviewed": {
@@ -4560,7 +4600,8 @@
       "src/components/common/Footer.tsx(4272-4291)",
       "src/components/common/Footer.tsx(4341-4360)",
       "src/components/common/Footer.tsx(4344-4363)",
-      "src/components/common/Footer.tsx(4409-4428)"
+      "src/components/common/Footer.tsx(4409-4428)",
+      "src/components/common/Footer.tsx(4553-4572)"
     ],
     "$id": 602,
     "$reviewed": {
@@ -4591,7 +4632,8 @@
       "src/components/common/Footer.tsx(4515-4533)",
       "src/components/common/Footer.tsx(4584-4602)",
       "src/components/common/Footer.tsx(4587-4605)",
-      "src/components/common/Footer.tsx(4660-4678)"
+      "src/components/common/Footer.tsx(4660-4678)",
+      "src/components/common/Footer.tsx(4796-4814)"
     ],
     "$id": 603,
     "$reviewed": {
@@ -4622,7 +4664,8 @@
       "src/components/common/Footer.tsx(4708-4727)",
       "src/components/common/Footer.tsx(4777-4796)",
       "src/components/common/Footer.tsx(4780-4799)",
-      "src/components/common/Footer.tsx(4860-4879)"
+      "src/components/common/Footer.tsx(4860-4879)",
+      "src/components/common/Footer.tsx(4989-5008)"
     ],
     "$id": 604,
     "$reviewed": {
@@ -4653,7 +4696,8 @@
       "src/components/common/Footer.tsx(4904-4924)",
       "src/components/common/Footer.tsx(4973-4993)",
       "src/components/common/Footer.tsx(4976-4996)",
-      "src/components/common/Footer.tsx(5063-5083)"
+      "src/components/common/Footer.tsx(5063-5083)",
+      "src/components/common/Footer.tsx(5185-5205)"
     ],
     "$id": 605,
     "$reviewed": {
@@ -4685,7 +4729,8 @@
       "src/components/common/Footer.tsx(7842-7859)",
       "src/components/common/Footer.tsx(7845-7862)",
       "src/components/common/Footer.tsx(7973-7990)",
-      "src/components/common/Footer.tsx(8316-8333)"
+      "src/components/common/Footer.tsx(8316-8333)",
+      "src/components/common/Footer.tsx(8528-8545)"
     ],
     "$id": 606,
     "$reviewed": {
@@ -4717,7 +4762,8 @@
       "src/components/common/Footer.tsx(8050-8058)",
       "src/components/common/Footer.tsx(8053-8061)",
       "src/components/common/Footer.tsx(8185-8193)",
-      "src/components/common/Footer.tsx(8524-8532)"
+      "src/components/common/Footer.tsx(8524-8532)",
+      "src/components/common/Footer.tsx(8736-8744)"
     ],
     "$id": 607,
     "$reviewed": {
@@ -4749,7 +4795,8 @@
       "src/components/common/Footer.tsx(8062-8075)",
       "src/components/common/Footer.tsx(8065-8078)",
       "src/components/common/Footer.tsx(8197-8210)",
-      "src/components/common/Footer.tsx(8536-8549)"
+      "src/components/common/Footer.tsx(8536-8549)",
+      "src/components/common/Footer.tsx(8748-8761)"
     ],
     "$id": 608,
     "$reviewed": {
@@ -4788,7 +4835,9 @@
       "src/components/common/Footer.tsx(8850-8886)",
       "src/components/common/Footer.tsx(9000-9036)",
       "src/components/common/Footer.tsx(9027-9063)",
-      "src/components/common/Footer.tsx(9321-9357)"
+      "src/components/common/Footer.tsx(9239-9275)",
+      "src/components/common/Footer.tsx(9321-9357)",
+      "src/components/common/Footer.tsx(9533-9569)"
     ],
     "$id": 609,
     "$reviewed": {
@@ -4815,6 +4864,7 @@
     "ko-KR": "고성능 개별 그래픽 카드가 있는 것으로 감지되었습니다. 지금 더 스마트한 AI 모델로 전환하여 설정하세요.",
     "$files": [
       "src/components/common/Footer.tsx(10027-10060)",
+      "src/components/common/Footer.tsx(10239-10272)",
       "src/components/common/Footer.tsx(8653-8686)",
       "src/components/common/Footer.tsx(9456-9489)",
       "src/components/common/Footer.tsx(9459-9492)",
@@ -4847,6 +4897,7 @@
     "ko-KR": "고성능 그래픽 카드가 있는 것으로 감지되었습니다. 지금 더 스마트한 AI 모델로 전환하여 설정하세요.",
     "$files": [
       "src/components/common/Footer.tsx(10224-10255)",
+      "src/components/common/Footer.tsx(10436-10467)",
       "src/components/common/Footer.tsx(8854-8885)",
       "src/components/common/Footer.tsx(9653-9684)",
       "src/components/common/Footer.tsx(9656-9687)",
@@ -4884,6 +4935,7 @@
       "src/components/common/Footer.tsx(10340-10362)",
       "src/components/common/Footer.tsx(10524-10546)",
       "src/components/common/Footer.tsx(10811-10833)",
+      "src/components/common/Footer.tsx(11023-11045)",
       "src/components/common/Footer.tsx(9457-9479)"
     ],
     "$id": 612,
@@ -4916,6 +4968,7 @@
       "src/components/common/Footer.tsx(10515-10521)",
       "src/components/common/Footer.tsx(10702-10708)",
       "src/components/common/Footer.tsx(10986-10992)",
+      "src/components/common/Footer.tsx(11198-11204)",
       "src/components/common/Footer.tsx(9635-9641)"
     ],
     "$id": 613,
@@ -5902,7 +5955,8 @@
       "src/components/dashboard/dashboard-view.tsx(2745-2752)",
       "src/components/dashboard/dashboard-view.tsx(2804-2811)",
       "src/components/dashboard/dashboard-view.tsx(2830-2837)",
-      "src/components/dashboard/dashboard-view.tsx(2837-2844)"
+      "src/components/dashboard/dashboard-view.tsx(2837-2844)",
+      "src/components/dashboard/dashboard-view.tsx(2902-2909)"
     ],
     "$id": 557,
     "$reviewed": {
@@ -5986,7 +6040,8 @@
       "src/components/dashboard/dashboard-view.tsx(5449-5474)",
       "src/components/dashboard/dashboard-view.tsx(5900-5925)",
       "src/components/dashboard/dashboard-view.tsx(6123-6148)",
-      "src/components/dashboard/dashboard-view.tsx(6311-6336)"
+      "src/components/dashboard/dashboard-view.tsx(6311-6336)",
+      "src/components/dashboard/dashboard-view.tsx(6357-6382)"
     ],
     "$id": 1451,
     "$reviewed": {
@@ -6016,7 +6071,8 @@
       "src/components/dashboard/dashboard-view.tsx(5488-5519)",
       "src/components/dashboard/dashboard-view.tsx(5939-5970)",
       "src/components/dashboard/dashboard-view.tsx(6162-6193)",
-      "src/components/dashboard/dashboard-view.tsx(6351-6382)"
+      "src/components/dashboard/dashboard-view.tsx(6351-6382)",
+      "src/components/dashboard/dashboard-view.tsx(6396-6427)"
     ],
     "$id": 1452,
     "$reviewed": {
@@ -6048,7 +6104,8 @@
       "src/components/dashboard/dashboard-view.tsx(5680-5697)",
       "src/components/dashboard/dashboard-view.tsx(6131-6148)",
       "src/components/dashboard/dashboard-view.tsx(6354-6371)",
-      "src/components/dashboard/dashboard-view.tsx(6551-6568)"
+      "src/components/dashboard/dashboard-view.tsx(6551-6568)",
+      "src/components/dashboard/dashboard-view.tsx(6588-6605)"
     ],
     "$id": 558,
     "$reviewed": {
@@ -6081,7 +6138,8 @@
       "src/components/dashboard/dashboard-view.tsx(6282-6303)",
       "src/components/dashboard/dashboard-view.tsx(6505-6526)",
       "src/components/dashboard/dashboard-view.tsx(6674-6695)",
-      "src/components/dashboard/dashboard-view.tsx(6707-6728)"
+      "src/components/dashboard/dashboard-view.tsx(6707-6728)",
+      "src/components/dashboard/dashboard-view.tsx(6739-6760)"
     ],
     "$id": 559,
     "$reviewed": {
@@ -6115,6 +6173,7 @@
       "src/components/dashboard/dashboard-view.tsx(6587-6597)",
       "src/components/dashboard/dashboard-view.tsx(6758-6768)",
       "src/components/dashboard/dashboard-view.tsx(6791-6801)",
+      "src/components/dashboard/dashboard-view.tsx(6821-6831)",
       "src/stores/engine-store.ts(32613-32623)",
       "src/stores/engine-store.ts(32852-32862)",
       "src/stores/engine-store.ts(33471-33481)",
@@ -6159,7 +6218,9 @@
       "src/components/dashboard/dashboard-view.tsx(6857-6865)",
       "src/components/dashboard/dashboard-view.tsx(6890-6898)",
       "src/components/dashboard/dashboard-view.tsx(6924-6932)",
-      "src/components/dashboard/dashboard-view.tsx(6957-6965)"
+      "src/components/dashboard/dashboard-view.tsx(6939-6947)",
+      "src/components/dashboard/dashboard-view.tsx(6957-6965)",
+      "src/components/dashboard/dashboard-view.tsx(7004-7012)"
     ],
     "$id": 561,
     "$reviewed": {
@@ -6192,7 +6253,8 @@
       "src/components/dashboard/dashboard-view.tsx(6795-6809)",
       "src/components/dashboard/dashboard-view.tsx(6974-6988)",
       "src/components/dashboard/dashboard-view.tsx(7161-7175)",
-      "src/components/dashboard/dashboard-view.tsx(7194-7208)"
+      "src/components/dashboard/dashboard-view.tsx(7194-7208)",
+      "src/components/dashboard/dashboard-view.tsx(7252-7266)"
     ],
     "$id": 562,
     "$reviewed": {
@@ -6222,6 +6284,7 @@
       "src/components/dashboard/dashboard-view.tsx(5853-5865)",
       "src/components/dashboard/dashboard-view.tsx(6342-6354)",
       "src/components/dashboard/dashboard-view.tsx(8377-8389)",
+      "src/components/dashboard/dashboard-view.tsx(8834-8846)",
       "src/components/dashboard/dashboard-view.tsx(8966-8978)",
       "src/components/dashboard/dashboard-view.tsx(9046-9058)",
       "src/components/dashboard/dashboard-view.tsx(9720-9732)",
@@ -6251,6 +6314,7 @@
     "fr-FR": "En cours d'exécution (prêt)",
     "ko-KR": "실행중(준비)",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(10222-10234)",
       "src/components/dashboard/dashboard-view.tsx(10354-10366)",
       "src/components/dashboard/dashboard-view.tsx(10434-10446)",
       "src/components/dashboard/dashboard-view.tsx(11108-11120)",
@@ -6284,6 +6348,7 @@
     "fr-FR": "Départ...",
     "ko-KR": "시작 중...",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(10297-10308)",
       "src/components/dashboard/dashboard-view.tsx(10429-10440)",
       "src/components/dashboard/dashboard-view.tsx(10509-10520)",
       "src/components/dashboard/dashboard-view.tsx(11183-11194)",
@@ -6317,6 +6382,7 @@
     "fr-FR": "Anormale",
     "ko-KR": "비정상",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(10386-10392)",
       "src/components/dashboard/dashboard-view.tsx(10518-10524)",
       "src/components/dashboard/dashboard-view.tsx(10598-10604)",
       "src/components/dashboard/dashboard-view.tsx(11272-11278)",
@@ -6350,6 +6416,7 @@
     "fr-FR": "Arrêté",
     "ko-KR": "중지됨",
     "$files": [
+      "src/components/dashboard/dashboard-view.tsx(10422-10429)",
       "src/components/dashboard/dashboard-view.tsx(10554-10561)",
       "src/components/dashboard/dashboard-view.tsx(10634-10641)",
       "src/components/dashboard/dashboard-view.tsx(11308-11315)",
@@ -6384,6 +6451,7 @@
     "ko-KR": "핵심 llama.cpp 추론 프로세스는 OpenAI 호환 HTTP 인터페이스 응답을 제공합니다.",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(10129-10174)",
+      "src/components/dashboard/dashboard-view.tsx(10586-10631)",
       "src/components/dashboard/dashboard-view.tsx(10718-10763)",
       "src/components/dashboard/dashboard-view.tsx(10798-10843)",
       "src/components/dashboard/dashboard-view.tsx(11472-11517)",
@@ -6417,6 +6485,7 @@
     "ko-KR": "서비스 중지",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(10921-10929)",
+      "src/components/dashboard/dashboard-view.tsx(11378-11386)",
       "src/components/dashboard/dashboard-view.tsx(11510-11518)",
       "src/components/dashboard/dashboard-view.tsx(11590-11598)",
       "src/components/dashboard/dashboard-view.tsx(12264-12272)",
@@ -6450,6 +6519,7 @@
     "ko-KR": "서비스 시작",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(11552-11560)",
+      "src/components/dashboard/dashboard-view.tsx(12009-12017)",
       "src/components/dashboard/dashboard-view.tsx(12141-12149)",
       "src/components/dashboard/dashboard-view.tsx(12221-12229)",
       "src/components/dashboard/dashboard-view.tsx(12895-12903)",
@@ -6483,6 +6553,7 @@
     "ko-KR": "인공 지능 추론 엔진이 다운로드 중입니다",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(12276-12292)",
+      "src/components/dashboard/dashboard-view.tsx(12733-12749)",
       "src/components/dashboard/dashboard-view.tsx(12858-12874)",
       "src/components/dashboard/dashboard-view.tsx(12938-12954)",
       "src/components/dashboard/dashboard-view.tsx(13612-13628)",
@@ -6514,6 +6585,7 @@
     "ko-KR": "모델은 준비되었지만 하드웨어에 맞는 llama.cpp 엔진을 다운로드 및 배포 중입니다(현재 진행률 {progress}%). 완료된 후 서비스를 시작해 주세요.",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(12440-12532)",
+      "src/components/dashboard/dashboard-view.tsx(12897-12989)",
       "src/components/dashboard/dashboard-view.tsx(13022-13114)",
       "src/components/dashboard/dashboard-view.tsx(13102-13194)",
       "src/components/dashboard/dashboard-view.tsx(13776-13868)",
@@ -6545,6 +6617,7 @@
     "ko-KR": "엔진 다운로드 진행률 확인으로 이동",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(13078-13092)",
+      "src/components/dashboard/dashboard-view.tsx(13535-13549)",
       "src/components/dashboard/dashboard-view.tsx(13660-13674)",
       "src/components/dashboard/dashboard-view.tsx(13740-13754)",
       "src/components/dashboard/dashboard-view.tsx(14414-14428)",
@@ -6576,6 +6649,7 @@
     "ko-KR": "설치된 인공지능 추론 엔진이 감지되지 않았습니다",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(13688-13708)",
+      "src/components/dashboard/dashboard-view.tsx(14145-14165)",
       "src/components/dashboard/dashboard-view.tsx(14261-14281)",
       "src/components/dashboard/dashboard-view.tsx(14341-14361)",
       "src/components/dashboard/dashboard-view.tsx(15015-15035)",
@@ -6607,6 +6681,7 @@
     "ko-KR": "사용 가능한 모델이 감지되었지만 추론 엔진이 아직 설치되지 않았습니다. 로컬에서 AI 모델을 실행하려면 먼저 현재 하드웨어에 맞는 llama.cpp 엔진을 설치해야 합니다.",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(13856-13941)",
+      "src/components/dashboard/dashboard-view.tsx(14313-14398)",
       "src/components/dashboard/dashboard-view.tsx(14429-14514)",
       "src/components/dashboard/dashboard-view.tsx(14509-14594)",
       "src/components/dashboard/dashboard-view.tsx(15183-15268)",
@@ -6638,6 +6713,7 @@
     "ko-KR": "다운로드 엔진으로 이동",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(14425-14435)",
+      "src/components/dashboard/dashboard-view.tsx(14882-14892)",
       "src/components/dashboard/dashboard-view.tsx(14998-15008)",
       "src/components/dashboard/dashboard-view.tsx(15078-15088)",
       "src/components/dashboard/dashboard-view.tsx(15752-15762)",
@@ -6669,6 +6745,7 @@
     "ko-KR": "인공지능 모델 다운로드 중",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(14992-15006)",
+      "src/components/dashboard/dashboard-view.tsx(15449-15463)",
       "src/components/dashboard/dashboard-view.tsx(15556-15570)",
       "src/components/dashboard/dashboard-view.tsx(15636-15650)",
       "src/components/dashboard/dashboard-view.tsx(16310-16324)",
@@ -6700,6 +6777,7 @@
     "ko-KR": "현재 준비된 로컬 모델이 없으며 모델이 백그라운드에서 다운로드되고 있습니다. 이 서비스를 시작하기 전에 완료 될 때까지 기다려주십시오.",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(15154-15193)",
+      "src/components/dashboard/dashboard-view.tsx(15611-15650)",
       "src/components/dashboard/dashboard-view.tsx(15718-15757)",
       "src/components/dashboard/dashboard-view.tsx(15798-15837)",
       "src/components/dashboard/dashboard-view.tsx(16472-16511)",
@@ -6731,6 +6809,7 @@
     "ko-KR": "모델 진행률 보기로 이동",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(15659-15671)",
+      "src/components/dashboard/dashboard-view.tsx(16116-16128)",
       "src/components/dashboard/dashboard-view.tsx(16223-16235)",
       "src/components/dashboard/dashboard-view.tsx(16303-16315)",
       "src/components/dashboard/dashboard-view.tsx(16977-16989)",
@@ -6762,6 +6841,7 @@
     "ko-KR": "다운로드한 인공지능 모델이 감지되지 않았습니다",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(16266-16284)",
+      "src/components/dashboard/dashboard-view.tsx(16723-16741)",
       "src/components/dashboard/dashboard-view.tsx(16821-16839)",
       "src/components/dashboard/dashboard-view.tsx(16901-16919)",
       "src/components/dashboard/dashboard-view.tsx(17575-17593)",
@@ -6793,6 +6873,7 @@
     "ko-KR": "로컬 인공지능 추론 서비스를 시작하기 전에\"모델 관리\"페이지로 이동하여 모델을 다운로드하십시오.",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(16432-16467)",
+      "src/components/dashboard/dashboard-view.tsx(16889-16924)",
       "src/components/dashboard/dashboard-view.tsx(16987-17022)",
       "src/components/dashboard/dashboard-view.tsx(17067-17102)",
       "src/components/dashboard/dashboard-view.tsx(17741-17776)",
@@ -6825,6 +6906,7 @@
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(10196-10206)",
       "src/components/dashboard/dashboard-view.tsx(17473-17483)",
+      "src/components/dashboard/dashboard-view.tsx(17930-17940)",
       "src/components/dashboard/dashboard-view.tsx(18028-18038)",
       "src/components/dashboard/dashboard-view.tsx(18108-18118)",
       "src/components/dashboard/dashboard-view.tsx(18782-18792)",
@@ -6857,6 +6939,7 @@
     "ko-KR": "실행 로그 보기",
     "$files": [
       "src/components/dashboard/dashboard-view.tsx(18099-18109)",
+      "src/components/dashboard/dashboard-view.tsx(18556-18566)",
       "src/components/dashboard/dashboard-view.tsx(18656-18666)",
       "src/components/dashboard/dashboard-view.tsx(18736-18746)",
       "src/components/dashboard/dashboard-view.tsx(19410-19420)",
@@ -6893,6 +6976,7 @@
       "src/components/dashboard/dashboard-view.tsx(10155-10167)",
       "src/components/dashboard/dashboard-view.tsx(11044-11056)",
       "src/components/dashboard/dashboard-view.tsx(18751-18763)",
+      "src/components/dashboard/dashboard-view.tsx(19208-19220)",
       "src/components/dashboard/dashboard-view.tsx(19308-19320)",
       "src/components/dashboard/dashboard-view.tsx(19388-19400)",
       "src/components/dashboard/dashboard-view.tsx(20062-20074)",
@@ -6926,6 +7010,7 @@
       "src/components/dashboard/dashboard-view.tsx(10785-10802)",
       "src/components/dashboard/dashboard-view.tsx(11674-11691)",
       "src/components/dashboard/dashboard-view.tsx(19397-19414)",
+      "src/components/dashboard/dashboard-view.tsx(19854-19871)",
       "src/components/dashboard/dashboard-view.tsx(19954-19971)",
       "src/components/dashboard/dashboard-view.tsx(20034-20051)",
       "src/components/dashboard/dashboard-view.tsx(20708-20725)",
@@ -6959,6 +7044,7 @@
       "src/components/dashboard/dashboard-view.tsx(11245-11259)",
       "src/components/dashboard/dashboard-view.tsx(12134-12148)",
       "src/components/dashboard/dashboard-view.tsx(19848-19862)",
+      "src/components/dashboard/dashboard-view.tsx(20305-20319)",
       "src/components/dashboard/dashboard-view.tsx(20405-20419)",
       "src/components/dashboard/dashboard-view.tsx(20485-20499)",
       "src/components/dashboard/dashboard-view.tsx(21159-21173)",
@@ -6992,6 +7078,7 @@
       "src/components/dashboard/dashboard-view.tsx(11698-11710)",
       "src/components/dashboard/dashboard-view.tsx(12587-12599)",
       "src/components/dashboard/dashboard-view.tsx(20292-20304)",
+      "src/components/dashboard/dashboard-view.tsx(20749-20761)",
       "src/components/dashboard/dashboard-view.tsx(20849-20861)",
       "src/components/dashboard/dashboard-view.tsx(20929-20941)",
       "src/components/dashboard/dashboard-view.tsx(21603-21615)",
@@ -7092,6 +7179,7 @@
       "src/components/dashboard/dashboard-view.tsx(14246-14256)",
       "src/components/dashboard/dashboard-view.tsx(21905-21915)",
       "src/components/dashboard/dashboard-view.tsx(21919-21929)",
+      "src/components/dashboard/dashboard-view.tsx(22362-22372)",
       "src/components/dashboard/dashboard-view.tsx(22476-22486)",
       "src/components/dashboard/dashboard-view.tsx(22556-22566)",
       "src/components/dashboard/dashboard-view.tsx(23230-23240)",
@@ -7126,6 +7214,7 @@
       "src/components/dashboard/dashboard-view.tsx(15485-15509)",
       "src/components/dashboard/dashboard-view.tsx(23114-23138)",
       "src/components/dashboard/dashboard-view.tsx(23128-23152)",
+      "src/components/dashboard/dashboard-view.tsx(23571-23595)",
       "src/components/dashboard/dashboard-view.tsx(23685-23709)",
       "src/components/dashboard/dashboard-view.tsx(23765-23789)",
       "src/components/dashboard/dashboard-view.tsx(24439-24463)",
@@ -7160,6 +7249,7 @@
       "src/components/dashboard/dashboard-view.tsx(16304-16313)",
       "src/components/dashboard/dashboard-view.tsx(23916-23925)",
       "src/components/dashboard/dashboard-view.tsx(23930-23939)",
+      "src/components/dashboard/dashboard-view.tsx(24373-24382)",
       "src/components/dashboard/dashboard-view.tsx(24487-24496)",
       "src/components/dashboard/dashboard-view.tsx(24567-24576)",
       "src/components/dashboard/dashboard-view.tsx(25241-25250)",
@@ -7194,6 +7284,7 @@
       "src/components/dashboard/dashboard-view.tsx(16649-16656)",
       "src/components/dashboard/dashboard-view.tsx(24222-24229)",
       "src/components/dashboard/dashboard-view.tsx(24236-24243)",
+      "src/components/dashboard/dashboard-view.tsx(24679-24686)",
       "src/components/dashboard/dashboard-view.tsx(24793-24800)",
       "src/components/dashboard/dashboard-view.tsx(24873-24880)",
       "src/components/dashboard/dashboard-view.tsx(25547-25554)",
@@ -7228,6 +7319,7 @@
       "src/components/dashboard/dashboard-view.tsx(16887-16901)",
       "src/components/dashboard/dashboard-view.tsx(24455-24469)",
       "src/components/dashboard/dashboard-view.tsx(24469-24483)",
+      "src/components/dashboard/dashboard-view.tsx(24912-24926)",
       "src/components/dashboard/dashboard-view.tsx(25026-25040)",
       "src/components/dashboard/dashboard-view.tsx(25106-25120)",
       "src/components/dashboard/dashboard-view.tsx(25780-25794)",
@@ -7262,6 +7354,7 @@
       "src/components/dashboard/dashboard-view.tsx(17563-17573)",
       "src/components/dashboard/dashboard-view.tsx(25119-25129)",
       "src/components/dashboard/dashboard-view.tsx(25133-25143)",
+      "src/components/dashboard/dashboard-view.tsx(25576-25586)",
       "src/components/dashboard/dashboard-view.tsx(25690-25700)",
       "src/components/dashboard/dashboard-view.tsx(25770-25780)",
       "src/components/dashboard/dashboard-view.tsx(26444-26454)",
@@ -7296,6 +7389,7 @@
       "src/components/dashboard/dashboard-view.tsx(18044-18051)",
       "src/components/dashboard/dashboard-view.tsx(25640-25647)",
       "src/components/dashboard/dashboard-view.tsx(25654-25661)",
+      "src/components/dashboard/dashboard-view.tsx(26097-26104)",
       "src/components/dashboard/dashboard-view.tsx(26211-26218)",
       "src/components/dashboard/dashboard-view.tsx(26291-26298)",
       "src/components/dashboard/dashboard-view.tsx(26965-26972)",
@@ -7330,6 +7424,7 @@
       "src/components/dashboard/dashboard-view.tsx(18237-18247)",
       "src/components/dashboard/dashboard-view.tsx(25870-25880)",
       "src/components/dashboard/dashboard-view.tsx(25884-25894)",
+      "src/components/dashboard/dashboard-view.tsx(26327-26337)",
       "src/components/dashboard/dashboard-view.tsx(26441-26451)",
       "src/components/dashboard/dashboard-view.tsx(26521-26531)",
       "src/components/dashboard/dashboard-view.tsx(27195-27205)",
@@ -7364,6 +7459,7 @@
       "src/components/dashboard/dashboard-view.tsx(18897-18909)",
       "src/components/dashboard/dashboard-view.tsx(26518-26530)",
       "src/components/dashboard/dashboard-view.tsx(26532-26544)",
+      "src/components/dashboard/dashboard-view.tsx(26975-26987)",
       "src/components/dashboard/dashboard-view.tsx(27089-27101)",
       "src/components/dashboard/dashboard-view.tsx(27169-27181)",
       "src/components/dashboard/dashboard-view.tsx(27843-27855)",
@@ -7398,6 +7494,7 @@
       "src/components/dashboard/dashboard-view.tsx(19282-19297)",
       "src/components/dashboard/dashboard-view.tsx(26896-26911)",
       "src/components/dashboard/dashboard-view.tsx(26910-26925)",
+      "src/components/dashboard/dashboard-view.tsx(27353-27368)",
       "src/components/dashboard/dashboard-view.tsx(27467-27482)",
       "src/components/dashboard/dashboard-view.tsx(27547-27562)",
       "src/components/dashboard/dashboard-view.tsx(28221-28236)",
@@ -7432,6 +7529,7 @@
       "src/components/dashboard/dashboard-view.tsx(20110-20129)",
       "src/components/dashboard/dashboard-view.tsx(27707-27726)",
       "src/components/dashboard/dashboard-view.tsx(27721-27740)",
+      "src/components/dashboard/dashboard-view.tsx(28164-28183)",
       "src/components/dashboard/dashboard-view.tsx(28278-28297)",
       "src/components/dashboard/dashboard-view.tsx(28358-28377)",
       "src/components/dashboard/dashboard-view.tsx(29032-29051)",
@@ -7466,6 +7564,7 @@
       "src/components/dashboard/dashboard-view.tsx(20291-20302)",
       "src/components/dashboard/dashboard-view.tsx(27885-27896)",
       "src/components/dashboard/dashboard-view.tsx(27899-27910)",
+      "src/components/dashboard/dashboard-view.tsx(28342-28353)",
       "src/components/dashboard/dashboard-view.tsx(28456-28467)",
       "src/components/dashboard/dashboard-view.tsx(28536-28547)",
       "src/components/dashboard/dashboard-view.tsx(29210-29221)",
@@ -7500,6 +7599,7 @@
       "src/components/dashboard/dashboard-view.tsx(20705-20714)",
       "src/components/dashboard/dashboard-view.tsx(28288-28297)",
       "src/components/dashboard/dashboard-view.tsx(28302-28311)",
+      "src/components/dashboard/dashboard-view.tsx(28745-28754)",
       "src/components/dashboard/dashboard-view.tsx(28859-28868)",
       "src/components/dashboard/dashboard-view.tsx(28939-28948)",
       "src/components/dashboard/dashboard-view.tsx(29613-29622)",
@@ -7536,6 +7636,7 @@
       "src/components/dashboard/dashboard-view.tsx(23306-23314)",
       "src/components/dashboard/dashboard-view.tsx(28805-28813)",
       "src/components/dashboard/dashboard-view.tsx(28819-28827)",
+      "src/components/dashboard/dashboard-view.tsx(29262-29270)",
       "src/components/dashboard/dashboard-view.tsx(29376-29384)",
       "src/components/dashboard/dashboard-view.tsx(29456-29464)",
       "src/components/dashboard/dashboard-view.tsx(30130-30138)",
@@ -7543,6 +7644,7 @@
       "src/components/dashboard/dashboard-view.tsx(30850-30858)",
       "src/components/dashboard/dashboard-view.tsx(30982-30990)",
       "src/components/dashboard/dashboard-view.tsx(30996-31004)",
+      "src/components/dashboard/dashboard-view.tsx(31439-31447)",
       "src/components/dashboard/dashboard-view.tsx(31553-31561)",
       "src/components/dashboard/dashboard-view.tsx(31633-31641)",
       "src/components/dashboard/dashboard-view.tsx(32307-32315)",
@@ -7577,6 +7679,7 @@
       "src/components/dashboard/dashboard-view.tsx(21450-21460)",
       "src/components/dashboard/dashboard-view.tsx(29109-29119)",
       "src/components/dashboard/dashboard-view.tsx(29123-29133)",
+      "src/components/dashboard/dashboard-view.tsx(29566-29576)",
       "src/components/dashboard/dashboard-view.tsx(29680-29690)",
       "src/components/dashboard/dashboard-view.tsx(29760-29770)",
       "src/components/dashboard/dashboard-view.tsx(30434-30444)",
@@ -7611,6 +7714,7 @@
       "src/components/dashboard/dashboard-view.tsx(21464-21472)",
       "src/components/dashboard/dashboard-view.tsx(29123-29131)",
       "src/components/dashboard/dashboard-view.tsx(29137-29145)",
+      "src/components/dashboard/dashboard-view.tsx(29580-29588)",
       "src/components/dashboard/dashboard-view.tsx(29694-29702)",
       "src/components/dashboard/dashboard-view.tsx(29774-29782)",
       "src/components/dashboard/dashboard-view.tsx(30448-30456)",
@@ -7645,6 +7749,7 @@
       "src/components/dashboard/dashboard-view.tsx(22175-22191)",
       "src/components/dashboard/dashboard-view.tsx(29819-29835)",
       "src/components/dashboard/dashboard-view.tsx(29833-29849)",
+      "src/components/dashboard/dashboard-view.tsx(30276-30292)",
       "src/components/dashboard/dashboard-view.tsx(30390-30406)",
       "src/components/dashboard/dashboard-view.tsx(30470-30486)",
       "src/components/dashboard/dashboard-view.tsx(31144-31160)",
@@ -7679,6 +7784,7 @@
       "src/components/dashboard/dashboard-view.tsx(22351-22357)",
       "src/components/dashboard/dashboard-view.tsx(30012-30018)",
       "src/components/dashboard/dashboard-view.tsx(30026-30032)",
+      "src/components/dashboard/dashboard-view.tsx(30469-30475)",
       "src/components/dashboard/dashboard-view.tsx(30583-30589)",
       "src/components/dashboard/dashboard-view.tsx(30663-30669)",
       "src/components/dashboard/dashboard-view.tsx(31337-31343)",
@@ -7713,6 +7819,7 @@
       "src/components/dashboard/dashboard-view.tsx(22402-22408)",
       "src/components/dashboard/dashboard-view.tsx(30063-30069)",
       "src/components/dashboard/dashboard-view.tsx(30077-30083)",
+      "src/components/dashboard/dashboard-view.tsx(30520-30526)",
       "src/components/dashboard/dashboard-view.tsx(30634-30640)",
       "src/components/dashboard/dashboard-view.tsx(30714-30720)",
       "src/components/dashboard/dashboard-view.tsx(31388-31394)",
@@ -7747,6 +7854,7 @@
       "src/components/dashboard/dashboard-view.tsx(22414-22423)",
       "src/components/dashboard/dashboard-view.tsx(30095-30104)",
       "src/components/dashboard/dashboard-view.tsx(30109-30118)",
+      "src/components/dashboard/dashboard-view.tsx(30552-30561)",
       "src/components/dashboard/dashboard-view.tsx(30666-30675)",
       "src/components/dashboard/dashboard-view.tsx(30746-30755)",
       "src/components/dashboard/dashboard-view.tsx(31420-31429)",
@@ -7781,6 +7889,7 @@
       "src/components/dashboard/dashboard-view.tsx(22825-22834)",
       "src/components/dashboard/dashboard-view.tsx(30495-30504)",
       "src/components/dashboard/dashboard-view.tsx(30509-30518)",
+      "src/components/dashboard/dashboard-view.tsx(30952-30961)",
       "src/components/dashboard/dashboard-view.tsx(31066-31075)",
       "src/components/dashboard/dashboard-view.tsx(31146-31155)",
       "src/components/dashboard/dashboard-view.tsx(31820-31829)",
@@ -7815,6 +7924,7 @@
       "src/components/dashboard/dashboard-view.tsx(23517-23527)",
       "src/components/dashboard/dashboard-view.tsx(31246-31256)",
       "src/components/dashboard/dashboard-view.tsx(31260-31270)",
+      "src/components/dashboard/dashboard-view.tsx(31703-31713)",
       "src/components/dashboard/dashboard-view.tsx(31817-31827)",
       "src/components/dashboard/dashboard-view.tsx(31897-31907)",
       "src/components/dashboard/dashboard-view.tsx(32571-32581)",
@@ -14846,9 +14956,11 @@
       "src/components/logs/engine-logs-view.tsx(10197-10202)",
       "src/components/logs/engine-logs-view.tsx(10501-10506)",
       "src/components/logs/engine-logs-view.tsx(10660-10665)",
+      "src/components/logs/engine-logs-view.tsx(10858-10863)",
       "src/components/logs/engine-logs-view.tsx(25472-25477)",
       "src/components/logs/engine-logs-view.tsx(25935-25940)",
-      "src/components/logs/engine-logs-view.tsx(26107-26112)"
+      "src/components/logs/engine-logs-view.tsx(26107-26112)",
+      "src/components/logs/engine-logs-view.tsx(26133-26138)"
     ],
     "$id": 659,
     "$reviewed": {
@@ -14876,7 +14988,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(10956-10962)",
       "src/components/logs/engine-logs-view.tsx(11278-11284)",
-      "src/components/logs/engine-logs-view.tsx(11419-11425)"
+      "src/components/logs/engine-logs-view.tsx(11419-11425)",
+      "src/components/logs/engine-logs-view.tsx(11617-11623)"
     ],
     "$id": 660,
     "$reviewed": {
@@ -14904,7 +15017,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(11498-11504)",
       "src/components/logs/engine-logs-view.tsx(11830-11836)",
-      "src/components/logs/engine-logs-view.tsx(11961-11967)"
+      "src/components/logs/engine-logs-view.tsx(11961-11967)",
+      "src/components/logs/engine-logs-view.tsx(12159-12165)"
     ],
     "$id": 661,
     "$reviewed": {
@@ -14932,7 +15046,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(12293-12299)",
       "src/components/logs/engine-logs-view.tsx(12640-12646)",
-      "src/components/logs/engine-logs-view.tsx(12756-12762)"
+      "src/components/logs/engine-logs-view.tsx(12756-12762)",
+      "src/components/logs/engine-logs-view.tsx(12954-12960)"
     ],
     "$id": 662,
     "$reviewed": {
@@ -14960,7 +15075,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(13039-13050)",
       "src/components/logs/engine-logs-view.tsx(13402-13413)",
-      "src/components/logs/engine-logs-view.tsx(13502-13513)"
+      "src/components/logs/engine-logs-view.tsx(13502-13513)",
+      "src/components/logs/engine-logs-view.tsx(13700-13711)"
     ],
     "$id": 663,
     "$reviewed": {
@@ -14988,7 +15104,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(13801-13807)",
       "src/components/logs/engine-logs-view.tsx(14184-14190)",
-      "src/components/logs/engine-logs-view.tsx(14264-14270)"
+      "src/components/logs/engine-logs-view.tsx(14264-14270)",
+      "src/components/logs/engine-logs-view.tsx(14462-14468)"
     ],
     "$id": 664,
     "$reviewed": {
@@ -15016,7 +15133,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14407-14422)",
       "src/components/logs/engine-logs-view.tsx(14808-14823)",
-      "src/components/logs/engine-logs-view.tsx(14870-14885)"
+      "src/components/logs/engine-logs-view.tsx(14870-14885)",
+      "src/components/logs/engine-logs-view.tsx(15068-15083)"
     ],
     "$id": 665,
     "$reviewed": {
@@ -15044,7 +15162,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14426-14439)",
       "src/components/logs/engine-logs-view.tsx(14827-14840)",
-      "src/components/logs/engine-logs-view.tsx(14889-14902)"
+      "src/components/logs/engine-logs-view.tsx(14889-14902)",
+      "src/components/logs/engine-logs-view.tsx(15087-15100)"
     ],
     "$id": 666,
     "$reviewed": {
@@ -15072,7 +15191,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14754-14762)",
       "src/components/logs/engine-logs-view.tsx(15163-15171)",
-      "src/components/logs/engine-logs-view.tsx(15217-15225)"
+      "src/components/logs/engine-logs-view.tsx(15217-15225)",
+      "src/components/logs/engine-logs-view.tsx(15415-15423)"
     ],
     "$id": 667,
     "$reviewed": {
@@ -15100,7 +15220,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(14766-14774)",
       "src/components/logs/engine-logs-view.tsx(15175-15183)",
-      "src/components/logs/engine-logs-view.tsx(15229-15237)"
+      "src/components/logs/engine-logs-view.tsx(15229-15237)",
+      "src/components/logs/engine-logs-view.tsx(15427-15435)"
     ],
     "$id": 668,
     "$reviewed": {
@@ -15128,7 +15249,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(15429-15437)",
       "src/components/logs/engine-logs-view.tsx(15858-15866)",
-      "src/components/logs/engine-logs-view.tsx(15892-15900)"
+      "src/components/logs/engine-logs-view.tsx(15892-15900)",
+      "src/components/logs/engine-logs-view.tsx(16090-16098)"
     ],
     "$id": 669,
     "$reviewed": {
@@ -15156,7 +15278,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(15915-15923)",
       "src/components/logs/engine-logs-view.tsx(16358-16366)",
-      "src/components/logs/engine-logs-view.tsx(16378-16386)"
+      "src/components/logs/engine-logs-view.tsx(16378-16386)",
+      "src/components/logs/engine-logs-view.tsx(16576-16584)"
     ],
     "$id": 670,
     "$reviewed": {
@@ -15184,7 +15307,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(16297-16307)",
       "src/components/logs/engine-logs-view.tsx(16752-16762)",
-      "src/components/logs/engine-logs-view.tsx(16760-16770)"
+      "src/components/logs/engine-logs-view.tsx(16760-16770)",
+      "src/components/logs/engine-logs-view.tsx(16958-16968)"
     ],
     "$id": 671,
     "$reviewed": {
@@ -15212,7 +15336,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(16957-16966)",
       "src/components/logs/engine-logs-view.tsx(17420-17429)",
-      "src/components/logs/engine-logs-view.tsx(17426-17435)"
+      "src/components/logs/engine-logs-view.tsx(17426-17435)",
+      "src/components/logs/engine-logs-view.tsx(17618-17627)"
     ],
     "$id": 672,
     "$reviewed": {
@@ -15240,7 +15365,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(16970-16988)",
       "src/components/logs/engine-logs-view.tsx(17433-17451)",
-      "src/components/logs/engine-logs-view.tsx(17439-17457)"
+      "src/components/logs/engine-logs-view.tsx(17439-17457)",
+      "src/components/logs/engine-logs-view.tsx(17631-17649)"
     ],
     "$id": 673,
     "$reviewed": {
@@ -15268,7 +15394,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18261-18286)",
       "src/components/logs/engine-logs-view.tsx(18724-18749)",
-      "src/components/logs/engine-logs-view.tsx(18752-18777)"
+      "src/components/logs/engine-logs-view.tsx(18752-18777)",
+      "src/components/logs/engine-logs-view.tsx(18922-18947)"
     ],
     "$id": 674,
     "$reviewed": {
@@ -15296,7 +15423,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18835-18847)",
       "src/components/logs/engine-logs-view.tsx(19298-19310)",
-      "src/components/logs/engine-logs-view.tsx(19333-19345)"
+      "src/components/logs/engine-logs-view.tsx(19333-19345)",
+      "src/components/logs/engine-logs-view.tsx(19496-19508)"
     ],
     "$id": 675,
     "$reviewed": {
@@ -15324,7 +15452,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18917-18925)",
       "src/components/logs/engine-logs-view.tsx(19380-19388)",
-      "src/components/logs/engine-logs-view.tsx(19417-19425)"
+      "src/components/logs/engine-logs-view.tsx(19417-19425)",
+      "src/components/logs/engine-logs-view.tsx(19578-19586)"
     ],
     "$id": 676,
     "$reviewed": {
@@ -15352,7 +15481,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(18929-18937)",
       "src/components/logs/engine-logs-view.tsx(19392-19400)",
-      "src/components/logs/engine-logs-view.tsx(19429-19437)"
+      "src/components/logs/engine-logs-view.tsx(19429-19437)",
+      "src/components/logs/engine-logs-view.tsx(19590-19598)"
     ],
     "$id": 677,
     "$reviewed": {
@@ -15380,7 +15510,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(19506-19519)",
       "src/components/logs/engine-logs-view.tsx(19969-19982)",
-      "src/components/logs/engine-logs-view.tsx(20017-20030)"
+      "src/components/logs/engine-logs-view.tsx(20017-20030)",
+      "src/components/logs/engine-logs-view.tsx(20167-20180)"
     ],
     "$id": 678,
     "$reviewed": {
@@ -15408,7 +15539,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(19523-19537)",
       "src/components/logs/engine-logs-view.tsx(19986-20000)",
-      "src/components/logs/engine-logs-view.tsx(20034-20048)"
+      "src/components/logs/engine-logs-view.tsx(20034-20048)",
+      "src/components/logs/engine-logs-view.tsx(20184-20198)"
     ],
     "$id": 679,
     "$reviewed": {
@@ -15436,7 +15568,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(19785-19791)",
       "src/components/logs/engine-logs-view.tsx(20248-20254)",
-      "src/components/logs/engine-logs-view.tsx(20301-20307)"
+      "src/components/logs/engine-logs-view.tsx(20301-20307)",
+      "src/components/logs/engine-logs-view.tsx(20446-20452)"
     ],
     "$id": 680,
     "$reviewed": {
@@ -15464,7 +15597,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(20040-20046)",
       "src/components/logs/engine-logs-view.tsx(20503-20509)",
-      "src/components/logs/engine-logs-view.tsx(20561-20567)"
+      "src/components/logs/engine-logs-view.tsx(20561-20567)",
+      "src/components/logs/engine-logs-view.tsx(20701-20707)"
     ],
     "$id": 681,
     "$reviewed": {
@@ -15492,7 +15626,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(21306-21314)",
       "src/components/logs/engine-logs-view.tsx(21769-21777)",
-      "src/components/logs/engine-logs-view.tsx(21853-21861)"
+      "src/components/logs/engine-logs-view.tsx(21853-21861)",
+      "src/components/logs/engine-logs-view.tsx(21967-21975)"
     ],
     "$id": 682,
     "$reviewed": {
@@ -15520,7 +15655,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(21901-21917)",
       "src/components/logs/engine-logs-view.tsx(22364-22380)",
-      "src/components/logs/engine-logs-view.tsx(22461-22477)"
+      "src/components/logs/engine-logs-view.tsx(22461-22477)",
+      "src/components/logs/engine-logs-view.tsx(22562-22578)"
     ],
     "$id": 683,
     "$reviewed": {
@@ -15548,7 +15684,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(21921-21932)",
       "src/components/logs/engine-logs-view.tsx(22384-22395)",
-      "src/components/logs/engine-logs-view.tsx(22481-22492)"
+      "src/components/logs/engine-logs-view.tsx(22481-22492)",
+      "src/components/logs/engine-logs-view.tsx(22582-22593)"
     ],
     "$id": 684,
     "$reviewed": {
@@ -15576,7 +15713,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(22531-22539)",
       "src/components/logs/engine-logs-view.tsx(22994-23002)",
-      "src/components/logs/engine-logs-view.tsx(23099-23107)"
+      "src/components/logs/engine-logs-view.tsx(23099-23107)",
+      "src/components/logs/engine-logs-view.tsx(23192-23200)"
     ],
     "$id": 685,
     "$reviewed": {
@@ -15604,7 +15742,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(23274-23284)",
       "src/components/logs/engine-logs-view.tsx(23737-23747)",
-      "src/components/logs/engine-logs-view.tsx(23853-23863)"
+      "src/components/logs/engine-logs-view.tsx(23853-23863)",
+      "src/components/logs/engine-logs-view.tsx(23935-23945)"
     ],
     "$id": 686,
     "$reviewed": {
@@ -15632,7 +15771,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(25197-25208)",
       "src/components/logs/engine-logs-view.tsx(25660-25671)",
-      "src/components/logs/engine-logs-view.tsx(25825-25836)"
+      "src/components/logs/engine-logs-view.tsx(25825-25836)",
+      "src/components/logs/engine-logs-view.tsx(25858-25869)"
     ],
     "$id": 687,
     "$reviewed": {
@@ -15660,7 +15800,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(25293-25313)",
       "src/components/logs/engine-logs-view.tsx(25756-25776)",
-      "src/components/logs/engine-logs-view.tsx(25924-25944)"
+      "src/components/logs/engine-logs-view.tsx(25924-25944)",
+      "src/components/logs/engine-logs-view.tsx(25954-25974)"
     ],
     "$id": 688,
     "$reviewed": {
@@ -15688,7 +15829,8 @@
     "$files": [
       "src/components/logs/engine-logs-view.tsx(25501-25508)",
       "src/components/logs/engine-logs-view.tsx(25964-25971)",
-      "src/components/logs/engine-logs-view.tsx(26136-26143)"
+      "src/components/logs/engine-logs-view.tsx(26136-26143)",
+      "src/components/logs/engine-logs-view.tsx(26162-26169)"
     ],
     "$id": 689,
     "$reviewed": {
@@ -18995,7 +19137,8 @@
     "$files": [
       "src/components/common/Footer.tsx(3152-3176)",
       "src/components/common/Footer.tsx(3209-3233)",
-      "src/components/common/Footer.tsx(3212-3236)"
+      "src/components/common/Footer.tsx(3212-3236)",
+      "src/components/common/Footer.tsx(3421-3445)"
     ],
     "$id": 1711,
     "$reviewed": {
