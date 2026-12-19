@@ -1309,6 +1309,22 @@ async fn post_wemm_focus_release(
 
 // ─────────────────────── 常驻 Server 转发与确定性失败分类 ───────────────────────
 
+/// 复用本地 Keep-Alive 连接池，避免每次 chunk / 查询 / 视频分析请求新建短连接并堆积大量 TIME_WAIT
+fn shared_wemm_http_client() -> Result<&'static reqwest::Client, WeMMErrorKind> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
+    let built = reqwest::Client::builder()
+        .no_proxy()
+        .pool_max_idle_per_host(4)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    Ok(CLIENT.get_or_init(|| built))
+}
+
 /// 调用常驻 `wemm-embed-server` 编码文本查询；常驻服务未运行时严格 Fail-Closed，严禁静默返回全零向量
 async fn compute_or_forward_text_embedding(
     runner: &WeMMRunner,
@@ -1326,16 +1342,16 @@ async fn compute_or_forward_text_embedding(
         });
     };
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    let client = shared_wemm_http_client()?;
 
     let url = format!("http://127.0.0.1:{}/embedding", port);
     let resp = tokio::select! {
         _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
-        r = client.post(&url).json(&json!({ "content": text, "dim": WEMM_EMBEDDING_DIM })).send() => r,
+        r = client
+            .post(&url)
+            .timeout(Duration::from_secs(15))
+            .json(&json!({ "content": text, "dim": WEMM_EMBEDDING_DIM }))
+            .send() => r,
     }
     .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
 
@@ -1388,11 +1404,7 @@ async fn compute_or_forward_chunk_embedding(
         });
     };
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    let client = shared_wemm_http_client()?;
 
     let url = format!("http://127.0.0.1:{}/embed-chunk", port);
     let payload = json!({
@@ -1404,7 +1416,11 @@ async fn compute_or_forward_chunk_embedding(
     });
     let resp = tokio::select! {
         _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
-        r = client.post(&url).json(&payload).send() => r,
+        r = client
+            .post(&url)
+            .timeout(Duration::from_secs(120))
+            .json(&payload)
+            .send() => r,
     }
     .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
 
@@ -1457,11 +1473,7 @@ async fn run_or_forward_video_analyze(
         });
     };
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(300))
-        .build()
-        .map_err(|e| classify_deterministic_failure(&e.to_string()))?;
+    let client = shared_wemm_http_client()?;
 
     let url = format!("http://127.0.0.1:{}/video-analyze", port);
     let payload = json!({
@@ -1476,7 +1488,11 @@ async fn run_or_forward_video_analyze(
     });
     let resp = tokio::select! {
         _ = cancel.cancelled() => return Err(WeMMErrorKind::Cancelled("请求已取消".to_string())),
-        r = client.post(&url).json(&payload).send() => r,
+        r = client
+            .post(&url)
+            .timeout(Duration::from_secs(300))
+            .json(&payload)
+            .send() => r,
     }
     .map_err(|e| classify_deterministic_failure(&format!("ProcessStatus::Failed: {}", e)))?;
 
