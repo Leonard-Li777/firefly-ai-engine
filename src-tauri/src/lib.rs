@@ -16,7 +16,7 @@ use hardware::{DriverComplianceService, HardwareDetector};
 use server::proxy::ProxyState;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, TrayIconEvent};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -81,11 +81,20 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 主窗口可见性变化事件名（payload: bool，`true` 表示显示，`false` 表示隐藏到托盘）
+const WINDOW_VISIBILITY_EVENT: &str = "engine:window-visibility";
+
 /// 获取当前 Axum HTTP 服务实际绑定的端口
 #[tauri::command]
 async fn get_server_port(coordinator: tauri::State<'_, Arc<EngineCoordinator>>) -> Result<u16, String> {
     let port = *coordinator.active_port.lock().await;
     port.ok_or_else(|| "服务启动中，暂未分配端口".to_string())
+}
+
+/// 查询主窗口当前是否可见（供前端在静默启动 `--silent` 或热重载后同步初始可见性）
+#[tauri::command]
+fn is_main_window_visible(window: tauri::WebviewWindow) -> bool {
+    window.is_visible().unwrap_or(false)
 }
 
 /// 切换当前 WebView 窗口 DevTools 开关（与 desktop 端对齐：生产包 Ctrl+Shift+F12、开发态 F12 触发）。
@@ -148,6 +157,8 @@ pub fn show_main_window(app: &tauri::AppHandle) {
 
             #[cfg(target_os = "windows")]
             bring_window_to_front_windows(&window);
+
+            let _ = window.emit(WINDOW_VISIBILITY_EVENT, true);
         } else {
             warn!("未找到主窗口，无法显示");
         }
@@ -690,7 +701,9 @@ pub fn run() {
                     // 显示主窗口
                     let _ = window.show();
                     let _ = window.set_focus();
+                    let _ = window.emit(WINDOW_VISIBILITY_EVENT, true);
                 } else {
+                    let _ = window.emit(WINDOW_VISIBILITY_EVENT, false);
                     debug!("以静默模式启动（--silent），主窗口保持隐藏");
                 }
             }
@@ -704,13 +717,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_server_port,
             select_directory,
-            toggle_devtools
+            toggle_devtools,
+            is_main_window_visible
         ])
         .on_window_event(|window, event| {
-            // 关闭窗口时最小化到托盘而不是退出
+            // 关闭窗口时最小化到托盘而不是退出，并通知前端暂停后台轮询与 CSS 动画
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                let _ = window.emit(WINDOW_VISIBILITY_EVENT, false);
             }
         })
         .build(tauri::generate_context!())

@@ -16,6 +16,7 @@ import {
 import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { useEngineStore } from '../../stores/engine-store'
+import { useWindowVisibility } from '../../hooks/use-window-visibility'
 import { t } from '../../languages'
 
 /**
@@ -235,15 +236,17 @@ export const EngineLogsView: React.FC = () => {
   /** 记录单条卡片用户显式点击展开/折叠状态 */
   const [expandedCmds, setExpandedCmds] = useState<Record<number, boolean>>({})
 
-  // 定时轮询日志（每 2s 刷新）
+  // 定时轮询日志（每 2s 刷新；窗口隐藏到托盘时暂停，重新显示时立即拉取最新日志并恢复轮询）
+  const isWindowVisible = useWindowVisibility()
   useEffect(() => {
+    if (!isWindowVisible) return
     fetchLogs()
     const interval = setInterval(() => {
       useEngineStore.getState().fetchLogs()
     }, 2000)
     return () => clearInterval(interval)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [isWindowVisible])
 
   // 自动吸底滚动
   useEffect(() => {

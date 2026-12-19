@@ -301,3 +301,14 @@ html:lang(ru) :where(button span, .badge, th) {
     transition: background-color 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
   }
 }
+
+/* ==========================================================================
+   托盘隐藏态节流：主窗口隐藏到托盘或最小化时暂停所有 CSS 动画与过渡，
+   避免 WebView2 后台空转合成线程消耗 GPU/CPU。
+   ========================================================================== */
+html.window-hidden *,
+html.window-hidden *::before,
+html.window-hidden *::after {
+  animation-play-state: paused !important;
+  transition-duration: 0s !important;
+}

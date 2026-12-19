@@ -15,6 +15,7 @@ import { useEngineStore, useEngineErrorView } from '../../stores/engine-store'
 import { t } from '../../languages'
 import { formatBackendLabel } from '../../lib/backend-i18n'
 import { resolveDisplayModel } from '../../lib/model-resolver'
+import { useWindowVisibility } from '../../hooks/use-window-visibility'
 import pkg from '../../../package.json'
 
 const THINKING_MODE_STORAGE_KEY = 'firefly_enable_thinking_mode'
@@ -58,15 +59,18 @@ export const Footer: React.FC<FooterProps> = ({ onNavigateTab, onOpenErrorPanel 
   }, [])
 
   // 即时状态：Footer 常驻所有页签，本地静默轮询引擎状态，
-  // 保证服务停止/启动/就绪/处理中变化时第一时间反映（不翻转全局 loading）
+  // 保证服务停止/启动/就绪/处理中变化时第一时间反映（不翻转全局 loading）；
+  // 主窗口隐藏到托盘时暂停轮询，重新显示时立即拉取一次最新状态并恢复轮询。
+  const isWindowVisible = useWindowVisibility()
   const fetchEngineStatus = useEngineStore(s => s.fetchEngineStatus)
   useEffect(() => {
+    if (!isWindowVisible) return
     fetchEngineStatus(true)
     const interval = setInterval(() => {
       fetchEngineStatus(true)
     }, 2500)
     return () => clearInterval(interval)
-  }, [fetchEngineStatus])
+  }, [fetchEngineStatus, isWindowVisible])
 
   // 监听 Tauri 后端推送的状态变更事件（毫秒级同步 API 工作中/完成切换）
   useEffect(() => {

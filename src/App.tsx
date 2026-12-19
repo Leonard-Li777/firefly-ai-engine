@@ -41,8 +41,12 @@ import { i18nScope, t } from './languages'
 import { normalizeSupportedLanguage } from './lib/language'
 import { bindEngineLanguageBridge, syncEngineLanguage } from './lib/language-sync'
 import { getEngineApiClient, isMockMode } from './api/provider'
+import { useWindowVisibility } from './hooks/use-window-visibility'
 
 export const App: React.FC = () => {
+  // 根级挂载窗口可见性桥接，确保托盘隐藏/静默启动时始终同步 html.window-hidden 暂停 CSS 动画
+  useWindowVisibility()
+
   // 追踪当前界面语言以驱动根组件（含 RTL/LTR 方向）在后端/宿主切换语言时立即重渲染
   const [activeLang, setActiveLang] = useState<string>(i18nScope.activeLanguage)
   // 单调递增语言切换序号：防止启动期与实时推送并发切换时旧 Promise 乱序覆盖新语种

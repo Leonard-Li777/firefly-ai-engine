@@ -30,6 +30,7 @@ import { t } from '../../languages'
 import { formatBackendLabel, formatBackendMessage } from '../../lib/backend-i18n'
 import { getModelCustomParams } from '../../lib/model-param-storage'
 import { resolveDisplayModel } from '../../lib/model-resolver'
+import { useWindowVisibility } from '../../hooks/use-window-visibility'
 
 export interface DashboardViewProps {
   onNavigateTab?: (tab: string) => void
@@ -124,9 +125,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
     null
   )
 
-  // 轮询服务运行状态，确保进程异常退出或就绪时能第一时间在 UI 上感知（静默轮询，不翻转全局 loading）
+  // 轮询服务运行状态，确保进程异常退出或就绪时能第一时间在 UI 上感知（静默轮询，不翻转全局 loading）；
+  // 主窗口隐藏到托盘时暂停轮询，从隐藏恢复显示时立即拉取一次最新状态并恢复轮询。
+  const isWindowVisible = useWindowVisibility()
+  const wasWindowHiddenRef = React.useRef(false)
   useEffect(() => {
+    if (!isWindowVisible) {
+      wasWindowHiddenRef.current = true
+      return
+    }
     let isMounted = true
+    if (wasWindowHiddenRef.current) {
+      wasWindowHiddenRef.current = false
+      useEngineStore.getState().fetchEngineStatus(true)
+    }
     const interval = setInterval(() => {
       if (isMounted) {
         useEngineStore.getState().fetchEngineStatus(true)
@@ -136,7 +148,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
       isMounted = false
       clearInterval(interval)
     }
-  }, [])
+  }, [isWindowVisible])
 
   // 服务进入启动中或就绪态时立即清空旧启动报错与前置拦截标记，避免恢复正常停止后旧错误卡片复活
   useEffect(() => {
