@@ -30,7 +30,7 @@ new file mode 100644
 index 0000000..98d1c20
 --- /dev/null
 +++ b/native/src/wemm_video_server.cpp
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,698 @@
 +#ifdef _WIN32
 +#ifndef WIN32_LEAN_AND_MEAN
 +#define WIN32_LEAN_AND_MEAN
@@ -211,18 +211,39 @@ index 0000000..98d1c20
 +    ss_dur << std::fixed << std::setprecision(3) << dur;
 +
 +    std::vector<std::string> args = {
-+        "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error",
-+        "-ss", ss_start.str(), "-t", ss_dur.str(), "-i", canonical_src,
-+        "-map", "0:v:0", "-map", "0:a?"
++        "ffmpeg", "-y", "-nostdin", "-hide_banner", "-loglevel", "error"
 +    };
 +    if (reencode) {
++        // Hybrid accurate seek: jump near start_sec before -i, then decode accurately after -i
++        // so tail chunks past the last keyframe never emit an empty visual stream, and CFR
++        // re-encoding eliminates VFR/PTS/incomplete-RGB-frame decoder failures.
++        const double pre_seek = std::max(0.0, start_sec - 5.0);
++        const double post_seek = start_sec - pre_seek;
++        std::ostringstream ss_pre, ss_post;
++        ss_pre.imbue(std::locale::classic());
++        ss_post.imbue(std::locale::classic());
++        ss_pre << std::fixed << std::setprecision(3) << pre_seek;
++        ss_post << std::fixed << std::setprecision(3) << post_seek;
++        if (pre_seek > 0.0) {
++            args.insert(args.end(), {"-ss", ss_pre.str()});
++        }
 +        args.insert(args.end(), {
++            "-i", canonical_src,
++            "-ss", ss_post.str(), "-t", ss_dur.str(),
++            "-map", "0:v:0", "-map", "0:a?",
 +            "-vf", "scale='if(gte(iw,ih),max(2,trunc(min(960,iw)/2)*2),-2)':'if(gte(iw,ih),-2,max(2,trunc(min(960,ih)/2)*2))'",
++            "-fps_mode", "cfr", "-r", "10",
 +            "-pix_fmt", "yuv420p",
-+            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-avoid_negative_ts", "make_zero"
++            "-c:v", "libx264", "-preset", "ultrafast",
++            "-c:a", "aac", "-movflags", "+faststart",
++            "-avoid_negative_ts", "make_zero"
 +        });
 +    } else {
-+        args.insert(args.end(), {"-c", "copy", "-avoid_negative_ts", "make_zero"});
++        args.insert(args.end(), {
++            "-ss", ss_start.str(), "-t", ss_dur.str(), "-i", canonical_src,
++            "-map", "0:v:0", "-map", "0:a?",
++            "-c", "copy", "-avoid_negative_ts", "make_zero"
++        });
 +    }
 +    args.push_back(dst);
 +
