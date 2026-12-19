@@ -61,7 +61,7 @@ new file mode 100644
 index 0000000..7af511c
 --- /dev/null
 +++ b/runtime/gguf/wemm_embed_server.cpp
-@@ -0,0 +1,672 @@
+@@ -0,0 +1,729 @@
 +#ifdef _WIN32
 +#ifndef WIN32_LEAN_AND_MEAN
 +#define WIN32_LEAN_AND_MEAN
@@ -346,9 +346,13 @@ index 0000000..7af511c
 +        "-map", "0:v:0", "-map", "0:a?"
 +    };
 +    if (reencode) {
-+        args.insert(args.end(), {"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"});
++        args.insert(args.end(), {
++            "-vf", "scale='if(gte(iw,ih),max(2,trunc(min(960,iw)/2)*2),-2)':'if(gte(iw,ih),-2,max(2,trunc(min(960,ih)/2)*2))'",
++            "-pix_fmt", "yuv420p",
++            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-avoid_negative_ts", "make_zero"
++        });
 +    } else {
-+        args.insert(args.end(), {"-c", "copy"});
++        args.insert(args.end(), {"-c", "copy", "-avoid_negative_ts", "make_zero"});
 +    }
 +    args.push_back(dst);
 +
@@ -491,62 +495,115 @@ index 0000000..7af511c
 +                           std::to_string(seq) + "-" + std::to_string(cfg.port)));
 +        const fs::path clip_path = work.dir / "chunk.mp4";
 +        const std::string slice_log = (work.dir / "slice.log").string();
++        bool used_reencode = false;
 +        if (!run_ffmpeg_slice(media_path, clip_path.string(), start_sec, end_sec, slice_log, false)) {
++            used_reencode = true;
 +            require(run_ffmpeg_slice(media_path, clip_path.string(), start_sec, end_sec, slice_log, true),
 +                    "codec_error: ffmpeg failed to slice media chunk");
 +        }
 +
-+        const std::string canonical_clip = fs::canonical(clip_path).string();
 +        bool joint = false;
 +        wemm_embedding::av_window window{};
 +        size_t samples = 0;
 +        std::vector<float> encoded_audio;
++        std::string prompt;
++        json video_request;
 +
-+        if (audio) {
-+            try {
-+                const fs::path audio_ev = work.dir / "audio";
-+                fs::create_directories(audio_ev);
-+                window = wemm_embedding::probe_av(canonical_clip, true, audio_ev.string());
-+                const auto sound = wemm_audio::preprocess(
-+                    canonical_clip, audio_ev.string(), false,
-+                    audio_protocol.windows, audio_protocol.mel_bins, false,
-+                    window.audio_start, window.audio_end, true);
-+                samples = sound.samples;
-+                for (const auto & mel : sound.segments) {
-+                    const auto values = audio->encode(mel);
-+                    encoded_audio.insert(encoded_audio.end(), values.begin(), values.end());
++        auto run_prepare = [&](const std::string & clip_file, const fs::path & stage_dir, bool allow_audio) {
++            joint = false;
++            window = wemm_embedding::av_window{};
++            samples = 0;
++            encoded_audio.clear();
++            fs::create_directories(stage_dir);
++
++            if (allow_audio && audio) {
++                try {
++                    const fs::path audio_ev = stage_dir / "audio";
++                    fs::create_directories(audio_ev);
++                    window = wemm_embedding::probe_av(clip_file, true, audio_ev.string());
++                    const auto sound = wemm_audio::preprocess(
++                        clip_file, audio_ev.string(), false,
++                        audio_protocol.windows, audio_protocol.mel_bins, false,
++                        window.audio_start, window.audio_end, true);
++                    samples = sound.samples;
++                    for (const auto & mel : sound.segments) {
++                        const auto values = audio->encode(mel);
++                        encoded_audio.insert(encoded_audio.end(), values.begin(), values.end());
++                    }
++                    joint = !encoded_audio.empty();
++                } catch (const std::exception & e) {
++                    std::cerr << "[wemm_embed_server] audio preprocess fallback to visual-only: " << e.what() << "\n";
++                    joint = false;
++                    encoded_audio.clear();
++                } catch (...) {
++                    std::cerr << "[wemm_embed_server] audio preprocess fallback to visual-only: unknown error\n";
++                    joint = false;
++                    encoded_audio.clear();
 +                }
-+                joint = !encoded_audio.empty();
-+            } catch (...) {
-+                // Silent video or unreadable audio track -> fall back to visual-only embedding
-+                joint = false;
-+                encoded_audio.clear();
++            }
++
++            prompt = joint
++                ? "<|im_start|>user\n<__media__>\nDescribe this video with audio.<|im_end|>\n<|im_start|>assistant\n<embedding>"
++                : "<|im_start|>user\n<__media__>\nDescribe this video.<|im_end|>\n<|im_start|>assistant\n<embedding>";
++
++            const fs::path video_ev = stage_dir / "video";
++            fs::create_directories(video_ev);
++            video_request = json{
++                {"raw_video", clip_file},
++                {"media", {clip_file}},
++                {"prompt", prompt},
++                {"sample_mode", "stage3_pyav"},
++                {"fps", 1.0},
++                {"max_frames", 16},
++                {"total_pixels", 4096 * 1024},
++                {"max_frame_pixels", 256 * 1024},
++            };
++            if (joint) {
++                wemm_embedding::prepare_av_frames(
++                    video_request, window, samples, encoded_audio.size() / hidden,
++                    audio_protocol.seconds_per_token, video_ev.string());
++            }
++            wemm_video::prepare(video_request, video_ev.string(), joint ? &window.video_stream : nullptr);
++            prompt = video_request.at("prompt");
++        };
++
++        std::string canonical_clip = fs::canonical(clip_path).string();
++        bool prepared = false;
++        std::string pass1_err;
++        try {
++            run_prepare(canonical_clip, work.dir / "pass1", true);
++            prepared = true;
++        } catch (const std::exception & e) {
++            pass1_err = e.what();
++        } catch (...) {
++            pass1_err = "unknown error";
++        }
++        if (!prepared) {
++            std::cerr << "[wemm_embed_server] pass1 prepare failed (" << pass1_err << "), attempting recovery\n";
++            // Stream-copy MP4 slices can have GOP/PTS misalignment ("Invalid AV video frame indices").
++            // Re-encode the slice to normalize keyframe & audio/video timestamps before falling back.
++            if (!used_reencode) {
++                const fs::path reencode_clip = work.dir / "chunk_reencode.mp4";
++                if (run_ffmpeg_slice(media_path, reencode_clip.string(), start_sec, end_sec, slice_log, true)) {
++                    used_reencode = true;
++                    canonical_clip = fs::canonical(reencode_clip).string();
++                    try {
++                        run_prepare(canonical_clip, work.dir / "pass2", true);
++                        prepared = true;
++                    } catch (const std::exception & e) {
++                        std::cerr << "[wemm_embed_server] pass2 reencode prepare failed (" << e.what() << "), falling back to visual-only\n";
++                        prepared = false;
++                    } catch (...) {
++                        std::cerr << "[wemm_embed_server] pass2 reencode prepare failed (unknown error), falling back to visual-only\n";
++                        prepared = false;
++                    }
++                }
 +            }
 +        }
-+
-+        std::string prompt = joint
-+            ? "<|im_start|>user\n<__media__>\nDescribe this video with audio.<|im_end|>\n<|im_start|>assistant\n<embedding>"
-+            : "<|im_start|>user\n<__media__>\nDescribe this video.<|im_end|>\n<|im_start|>assistant\n<embedding>";
-+
-+        const fs::path video_ev = work.dir / "video";
-+        fs::create_directories(video_ev);
-+        json video_request{
-+            {"raw_video", canonical_clip},
-+            {"media", {canonical_clip}},
-+            {"prompt", prompt},
-+            {"sample_mode", "stage3_pyav"},
-+            {"fps", 1.0},
-+            {"max_frames", 16},
-+            {"total_pixels", 4096 * 1024},
-+            {"max_frame_pixels", 256 * 1024},
-+        };
-+        if (joint) {
-+            wemm_embedding::prepare_av_frames(
-+                video_request, window, samples, encoded_audio.size() / hidden,
-+                audio_protocol.seconds_per_token, video_ev.string());
++        if (!prepared) {
++            // Last-resort graceful fallback: visual-only embedding when AV sync alignment still fails
++            run_prepare(canonical_clip, work.dir / "pass_visual", false);
 +        }
-+        wemm_video::prepare(video_request, video_ev.string(), joint ? &window.video_stream : nullptr);
-+        prompt = video_request.at("prompt");
 +
 +        mtmd::bitmaps bitmaps;
 +        const auto opts = mtmd_helper_init_opt_default();

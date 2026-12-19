@@ -30,7 +30,7 @@ new file mode 100644
 index 0000000..98d1c20
 --- /dev/null
 +++ b/native/src/wemm_video_server.cpp
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,677 @@
 +#ifdef _WIN32
 +#ifndef WIN32_LEAN_AND_MEAN
 +#define WIN32_LEAN_AND_MEAN
@@ -216,9 +216,13 @@ index 0000000..98d1c20
 +        "-map", "0:v:0", "-map", "0:a?"
 +    };
 +    if (reencode) {
-+        args.insert(args.end(), {"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"});
++        args.insert(args.end(), {
++            "-vf", "scale='if(gte(iw,ih),max(2,trunc(min(960,iw)/2)*2),-2)':'if(gte(iw,ih),-2,max(2,trunc(min(960,ih)/2)*2))'",
++            "-pix_fmt", "yuv420p",
++            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-avoid_negative_ts", "make_zero"
++        });
 +    } else {
-+        args.insert(args.end(), {"-c", "copy"});
++        args.insert(args.end(), {"-c", "copy", "-avoid_negative_ts", "make_zero"});
 +    }
 +    args.push_back(dst);
 +
@@ -480,12 +484,14 @@ index 0000000..98d1c20
 +                           std::to_string(seq) + "-" + std::to_string(cfg.port)));
 +        const fs::path clip_path = work.dir / "segment.mp4";
 +        const std::string slice_log = (work.dir / "slice.log").string();
++        bool used_reencode = false;
 +        if (!run_ffmpeg_slice(media_path, clip_path.string(), start_sec, end_sec, slice_log, false)) {
++            used_reencode = true;
 +            require(run_ffmpeg_slice(media_path, clip_path.string(), start_sec, end_sec, slice_log, true),
 +                    "codec_error: ffmpeg failed to slice video segment");
 +        }
 +
-+        const std::string canonical_clip = fs::canonical(clip_path).string();
++        std::string canonical_clip = fs::canonical(clip_path).string();
 +        const std::string user_instruction =
 +            "请用简体中文客观分析这段视频的画面与音频，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
 +            "{\"summary\":\"1-2句画面与声音摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
@@ -502,15 +508,14 @@ index 0000000..98d1c20
 +        bool has_effective_audio = false;
 +        std::string generated_text;
 +
-+        if (!cfg.audio_proj_path.empty() && fs::is_regular_file(cfg.audio_proj_path)) {
++        auto try_av_infer = [&](const std::string & clip_file, const fs::path & av_dir) -> bool {
 +            try {
-+                const fs::path av_dir = work.dir / "av";
 +                fs::create_directories(av_dir);
 +                json av_req = {
 +                    {"prompt", prompt},
-+                    {"media", json::array({canonical_clip})},
-+                    {"raw_video", canonical_clip},
-+                    {"raw_audio", json::array({canonical_clip})},
++                    {"media", json::array({clip_file})},
++                    {"raw_video", clip_file},
++                    {"raw_audio", json::array({clip_file})},
 +                    {"use_audio_in_video", true},
 +                    {"timestamp_interval_sec", 1.0},
 +                    {"audio_projector", fs::canonical(cfg.audio_proj_path).string()},
@@ -526,10 +531,25 @@ index 0000000..98d1c20
 +                    cfg.gpu_layers, cfg.threads, cfg.ubatch_size, false,
 +                    audio, loaded_audio_model);
 +                generated_text = av_res.value("text", std::string());
-+                has_effective_audio = true;
++                return true;
++            } catch (const std::exception & e) {
++                std::cerr << "[wemm_video_server] AV infer failed (" << av_dir.filename().string() << "): " << e.what() << "\n";
++                return false;
 +            } catch (...) {
-+                // Silent clip or audio stream unavailable -> fall back to visual-only analysis
-+                has_effective_audio = false;
++                std::cerr << "[wemm_video_server] AV infer failed (" << av_dir.filename().string() << "): unknown error\n";
++                return false;
++            }
++        };
++
++        if (!cfg.audio_proj_path.empty() && fs::is_regular_file(cfg.audio_proj_path)) {
++            has_effective_audio = try_av_infer(canonical_clip, work.dir / "av");
++            if (!has_effective_audio && !used_reencode) {
++                const fs::path reencode_clip = work.dir / "segment_reencode.mp4";
++                if (run_ffmpeg_slice(media_path, reencode_clip.string(), start_sec, end_sec, slice_log, true)) {
++                    used_reencode = true;
++                    canonical_clip = fs::canonical(reencode_clip).string();
++                    has_effective_audio = try_av_infer(canonical_clip, work.dir / "av_reencode");
++                }
 +            }
 +        }
 +
