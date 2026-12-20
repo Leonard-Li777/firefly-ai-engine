@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Moon,
   Sun,
@@ -14,20 +14,10 @@ import { Badge } from './components/ui/badge'
 import { Switch } from './components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs'
 import { DashboardView } from './components/dashboard/dashboard-view'
-import { HardwareCard } from './components/hardware/hardware-card'
-import { EngineTable } from './components/engine/engine-table'
-import { ThinkingModeCard } from './components/engine/thinking-mode-card'
-import { ModelStorageConfig } from './components/storage/model-storage-config'
-import { ModelListPanel } from './components/model/model-list-panel'
-import { CustomModelAddCard } from './components/model/custom-model-add-card'
 import { hasCompletedModelGuideDownload } from './components/model/model-bubble-guide'
-import { ThirdPartyApiView } from './components/api/third-party-api-view'
-import { EngineLogsView } from './components/logs/engine-logs-view'
-import { LocalChatView } from './components/chat/local-chat-view'
 import { LanguageSelector } from './components/common/language-selector'
 import { Footer } from './components/common/Footer'
 import { ToastContainer } from './components/common/Toast'
-import { ErrorAnalysisSidebar } from './components/errors/error-analysis-sidebar'
 import {
   bindEngineUiIntentBridge,
   ENGINE_UI_INTENT_EVENT,
@@ -42,6 +32,95 @@ import { normalizeSupportedLanguage } from './lib/language'
 import { bindEngineLanguageBridge, syncEngineLanguage } from './lib/language-sync'
 import { getEngineApiClient, isMockMode } from './api/provider'
 import { useWindowVisibility } from './hooks/use-window-visibility'
+
+// 非首屏 Tab 与子面板按需懒加载，削减主 chunk 体积并加快首帧解析
+const ModelListPanel = React.lazy(() =>
+  import('./components/model/model-list-panel').then(m => ({ default: m.ModelListPanel }))
+)
+const CustomModelAddCard = React.lazy(() =>
+  import('./components/model/custom-model-add-card').then(m => ({ default: m.CustomModelAddCard }))
+)
+const ModelStorageConfig = React.lazy(() =>
+  import('./components/storage/model-storage-config').then(m => ({ default: m.ModelStorageConfig }))
+)
+const HardwareCard = React.lazy(() =>
+  import('./components/hardware/hardware-card').then(m => ({ default: m.HardwareCard }))
+)
+const EngineTable = React.lazy(() =>
+  import('./components/engine/engine-table').then(m => ({ default: m.EngineTable }))
+)
+const ThinkingModeCard = React.lazy(() =>
+  import('./components/engine/thinking-mode-card').then(m => ({ default: m.ThinkingModeCard }))
+)
+const LocalChatView = React.lazy(() =>
+  import('./components/chat/local-chat-view').then(m => ({ default: m.LocalChatView }))
+)
+const EngineLogsView = React.lazy(() =>
+  import('./components/logs/engine-logs-view').then(m => ({ default: m.EngineLogsView }))
+)
+const ThirdPartyApiView = React.lazy(() =>
+  import('./components/api/third-party-api-view').then(m => ({ default: m.ThirdPartyApiView }))
+)
+const ErrorAnalysisSidebar = React.lazy(() =>
+  import('./components/errors/error-analysis-sidebar').then(m => ({ default: m.ErrorAnalysisSidebar }))
+)
+
+/** 非首屏 Tab 懒加载骨架占位（纯视觉骨架，无未翻译硬编码文案） */
+const TabLoadingFallback: React.FC = () => (
+  <div
+    data-testid="tab-suspense-fallback"
+    aria-busy="true"
+    className="max-w-6xl mx-auto py-12 flex flex-col items-center justify-center gap-3 text-muted-foreground"
+  >
+    <div className="h-5 w-5 rounded-full border-2 border-primary/40 border-t-primary animate-spin" />
+    <div className="h-2.5 w-32 rounded-full bg-muted/80 animate-pulse" />
+  </div>
+)
+
+interface TabErrorBoundaryState {
+  hasError: boolean
+}
+
+/** 非首屏 Tab 懒加载错误边界：捕获 chunk 加载异常并提供原地重试，不影响顶部栏与 Footer */
+class TabErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  TabErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props)
+    this.state = { hasError: false }
+  }
+
+  static getDerivedStateFromError(): TabErrorBoundaryState {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error): void {
+    console.warn('[App] 非首屏 Tab 加载失败:', error)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          data-testid="tab-error-boundary"
+          className="max-w-6xl mx-auto py-12 flex flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+        >
+          <p className="font-medium text-foreground">{t('错误')}</p>
+          <button
+            type="button"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors"
+            onClick={() => this.setState({ hasError: false })}
+          >
+            {t('重试')}
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 export const App: React.FC = () => {
   // 根级挂载窗口可见性桥接，确保托盘隐藏/静默启动时始终同步 html.window-hidden 暂停 CSS 动画
@@ -67,7 +146,6 @@ export const App: React.FC = () => {
   const fetchEngineStatus = useEngineStore(s => s.fetchEngineStatus)
   const fetchEngineList = useEngineStore(s => s.fetchEngineList)
   const fetchModels = useEngineStore(s => s.fetchModels)
-  const runRegionDetection = useEngineStore(s => s.runRegionDetection)
   const startEngine = useEngineStore(s => s.startEngine)
   const setTabNavigator = useEngineStore(s => s.setTabNavigator)
 
@@ -176,7 +254,6 @@ export const App: React.FC = () => {
       await Promise.allSettled([
         fetchEngineList(),
         fetchModels(),
-        runRegionDetection(),
         useModelDownloadStore.getState().syncActiveTasks()
       ])
 
@@ -292,7 +369,7 @@ export const App: React.FC = () => {
       className="h-screen max-h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col font-sans transition-colors duration-200"
     >
       {/* 顶部常驻导航与状态条：纯固定 Flex 项，绝不随任何内容滚动 */}
-      <header className="shrink-0 z-50 border-b border-border/80 bg-background/95 backdrop-blur-md px-5 py-3 flex flex-nowrap items-center justify-between gap-3 shadow-xs">
+      <header className="shrink-0 z-50 border-b border-border/80 bg-background/95 px-5 py-3 flex flex-nowrap items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-3 flex-1 min-w-0 overflow-hidden">
           <img
             src="/icon.ico"
@@ -415,7 +492,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* 吸顶 Tab 栏：自然作为第 2 行固定 Flex 项，纹丝不动绝无滚动位移 */}
-      <div className="shrink-0 z-40 bg-background/95 backdrop-blur-md border-b border-border/70 px-6 shadow-2xs">
+      <div className="shrink-0 z-40 bg-background/95 border-b border-border/80 px-6 shadow-2xs">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
           <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="w-full min-w-0">
             <TabsList className="flex flex-nowrap justify-start w-full min-w-0 h-12 bg-transparent p-0 rounded-none gap-1 shadow-none border-b-0 overflow-hidden">
@@ -537,88 +614,101 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Tab 2: 模型管理与存储 */}
-        {activeMainTab === 'models' && (
-          <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-200">
-            {/* 1. 双轨模型生态与高速下载、独立启动参数配置 */}
-            <section>
-              <ModelListPanel
-                focusModel={modelFocusRequest?.focusModel}
-                focusSource={modelFocusRequest?.source}
-                onNavigateTab={setActiveMainTab}
-              />
-            </section>
+        {/* 非首屏 Tab 统一由 ErrorBoundary + Suspense 包裹，严禁包裹顶部 header 与 Footer */}
+        {activeMainTab !== 'dashboard' && (
+          <TabErrorBoundary key={activeMainTab}>
+            <Suspense fallback={<TabLoadingFallback />}>
+              {/* Tab 2: 模型管理与存储 */}
+              {activeMainTab === 'models' && (
+                <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-200">
+                  {/* 1. 双轨模型生态与高速下载、独立启动参数配置 */}
+                  <section>
+                    <ModelListPanel
+                      focusModel={modelFocusRequest?.focusModel}
+                      focusSource={modelFocusRequest?.source}
+                      onNavigateTab={setActiveMainTab}
+                    />
+                  </section>
 
-            {/* 2. 自由添加任意托管模型（URL 嗅探后进入上方模型列表） */}
-            <section>
-              <CustomModelAddCard />
-            </section>
+                  {/* 2. 自由添加任意托管模型（URL 嗅探后进入上方模型列表） */}
+                  <section>
+                    <CustomModelAddCard />
+                  </section>
 
-            {/* 3. 模型存储路径自定义配置与扫描（置于最后） */}
-            <section>
-              <ModelStorageConfig />
-            </section>
-          </div>
-        )}
+                  {/* 3. 模型存储路径自定义配置与扫描（置于最后） */}
+                  <section>
+                    <ModelStorageConfig />
+                  </section>
+                </div>
+              )}
 
-        {/* Tab 3: 引擎与硬件环境 */}
-        {activeMainTab === 'engine' && (
-          <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-200">
-            {/* 1. 硬件检测与驱动降级诊断卡片 */}
-            <section>
-              <HardwareCard />
-            </section>
+              {/* Tab 3: 引擎与硬件环境 */}
+              {activeMainTab === 'engine' && (
+                <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-200">
+                  {/* 1. 硬件检测与驱动降级诊断卡片 */}
+                  <section>
+                    <HardwareCard />
+                  </section>
 
-            {/* 2. AI 计算引擎管理表格 (1:1 移植) */}
-            <section>
-              <EngineTable />
-            </section>
+                  {/* 2. AI 计算引擎管理表格 (1:1 移植) */}
+                  <section>
+                    <EngineTable />
+                  </section>
 
-            {/* 3. 模型思考模式配置卡片 */}
-            <section>
-              <ThinkingModeCard />
-            </section>
-          </div>
-        )}
+                  {/* 3. 模型思考模式配置卡片 */}
+                  <section>
+                    <ThinkingModeCard />
+                  </section>
+                </div>
+              )}
 
-        {/* Tab 4: 与本地AI私密聊天：撑满 flex-1 min-h-0，最大化用户聊天空间 */}
-        {activeMainTab === 'chat' && (
-          <div className="flex-1 min-h-0 w-full h-full flex flex-col animate-in fade-in duration-200 overflow-hidden">
-            <LocalChatView />
-          </div>
-        )}
+              {/* Tab 4: 与本地AI私密聊天：撑满 flex-1 min-h-0，最大化用户聊天空间 */}
+              {activeMainTab === 'chat' && (
+                <div className="flex-1 min-h-0 w-full h-full flex flex-col animate-in fade-in duration-200 overflow-hidden">
+                  <LocalChatView />
+                </div>
+              )}
 
-        {/* Tab 5: 运行日志：撑满 flex-1 min-h-0，仅日志窗口内部滚动 */}
-        {activeMainTab === 'logs' && (
-          <div className="flex-1 min-h-0 w-full h-full flex flex-col animate-in fade-in duration-200 overflow-hidden">
-            <EngineLogsView />
-          </div>
-        )}
+              {/* Tab 5: 运行日志：撑满 flex-1 min-h-0，仅日志窗口内部滚动 */}
+              {activeMainTab === 'logs' && (
+                <div className="flex-1 min-h-0 w-full h-full flex flex-col animate-in fade-in duration-200 overflow-hidden">
+                  <EngineLogsView />
+                </div>
+              )}
 
-        {/* Tab 6: 第三方应用对接与 API 地址（置于最后） */}
-        {activeMainTab === 'api' && (
-          <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-200">
-            <ThirdPartyApiView />
-          </div>
+              {/* Tab 6: 第三方应用对接与 API 地址（置于最后） */}
+              {activeMainTab === 'api' && (
+                <div className="max-w-6xl mx-auto space-y-6 animate-in fade-in duration-200">
+                  <ThirdPartyApiView />
+                </div>
+              )}
+            </Suspense>
+          </TabErrorBoundary>
         )}
       </main>
 
       {/* 底部信息栏：全局常驻展示模型状态、引擎警告与思考模式开关 */}
       <Footer onNavigateTab={setActiveMainTab} onOpenErrorPanel={() => setErrorPanelOpen(true)} />
 
-      {/* 错误分析侧边栏：llama.cpp/引擎错误解读与解决建议（移植 desktop 分析能力） */}
-      <ErrorAnalysisSidebar
-        isOpen={errorPanelOpen}
-        rawError={rawError}
-        onClose={() => setErrorPanelOpen(false)}
-        onViewLogs={() => {
-          setErrorPanelOpen(false)
-          setActiveMainTab('logs')
-        }}
-        onRetry={() => {
-          void startEngine()
-        }}
-      />
+      {/* 错误分析侧边栏：llama.cpp/引擎错误解读与解决建议（按需懒加载，外包错误边界防 chunk 异常击穿根树） */}
+      {errorPanelOpen && (
+        <TabErrorBoundary>
+          <Suspense fallback={null}>
+            <ErrorAnalysisSidebar
+              isOpen={errorPanelOpen}
+              rawError={rawError}
+              onClose={() => setErrorPanelOpen(false)}
+              onViewLogs={() => {
+                setErrorPanelOpen(false)
+                setActiveMainTab('logs')
+              }}
+              onRetry={() => {
+                void startEngine()
+              }}
+            />
+          </Suspense>
+        </TabErrorBoundary>
+      )}
 
       {/* 全局 Toast 通知容器 */}
       <ToastContainer />

@@ -30,26 +30,23 @@ import { t } from '../../languages'
 import { formatBackendLabel, formatBackendMessage } from '../../lib/backend-i18n'
 import { getModelCustomParams } from '../../lib/model-param-storage'
 import { resolveDisplayModel } from '../../lib/model-resolver'
-import { useWindowVisibility } from '../../hooks/use-window-visibility'
 
 export interface DashboardViewProps {
   onNavigateTab?: (tab: string) => void
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) => {
-  const {
-    engineStatus,
-    models,
-    runtimeParams,
-    activeModelKey,
-    activeLanguageModelKey,
-    activeEmbeddingModelKey,
-    startEngine,
-    stopEngine,
-    logs,
-    error: storeError,
-    loading: storeLoading
-  } = useEngineStore()
+  const engineStatus = useEngineStore(s => s.engineStatus)
+  const models = useEngineStore(s => s.models)
+  const runtimeParams = useEngineStore(s => s.runtimeParams)
+  const activeModelKey = useEngineStore(s => s.activeModelKey)
+  const activeLanguageModelKey = useEngineStore(s => s.activeLanguageModelKey)
+  const activeEmbeddingModelKey = useEngineStore(s => s.activeEmbeddingModelKey)
+  const startEngine = useEngineStore(s => s.startEngine)
+  const stopEngine = useEngineStore(s => s.stopEngine)
+  const logs = useEngineStore(s => s.logs)
+  const storeError = useEngineStore(s => s.error)
+  const storeLoading = useEngineStore(s => s.loading)
   const [actionLoading, setActionLoading] = useState(false)
   // 启动参数折叠面板：默认收起
   const [paramsExpanded, setParamsExpanded] = useState(false)
@@ -125,30 +122,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onNavigateTab }) =
     null
   )
 
-  // 轮询服务运行状态，确保进程异常退出或就绪时能第一时间在 UI 上感知（静默轮询，不翻转全局 loading）；
-  // 主窗口隐藏到托盘时暂停轮询，从隐藏恢复显示时立即拉取一次最新状态并恢复轮询。
-  const isWindowVisible = useWindowVisibility()
-  const wasWindowHiddenRef = React.useRef(false)
+  // 2.5s 状态轮询与 engine:status-changed 事件监听已由常驻组件 Footer.tsx 唯一承担；
+  // 此处仅保留首次挂载且 store 尚未有状态快照时的兜底拉取，消除双份轮询。
   useEffect(() => {
-    if (!isWindowVisible) {
-      wasWindowHiddenRef.current = true
-      return
+    if (useEngineStore.getState().engineStatus === null) {
+      void useEngineStore.getState().fetchEngineStatus(true)
     }
-    let isMounted = true
-    if (wasWindowHiddenRef.current) {
-      wasWindowHiddenRef.current = false
-      useEngineStore.getState().fetchEngineStatus(true)
-    }
-    const interval = setInterval(() => {
-      if (isMounted) {
-        useEngineStore.getState().fetchEngineStatus(true)
-      }
-    }, 2500)
-    return () => {
-      isMounted = false
-      clearInterval(interval)
-    }
-  }, [isWindowVisible])
+  }, [])
 
   // 服务进入启动中或就绪态时立即清空旧启动报错与前置拦截标记，避免恢复正常停止后旧错误卡片复活
   useEffect(() => {

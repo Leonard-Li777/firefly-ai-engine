@@ -11,7 +11,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { validateModelPath } from '../../lib/path-utils'
 
 export const ModelStorageConfig: React.FC = () => {
-  const { modelsDir, updateStoragePath, rescanModels, loading } = useEngineStore()
+  const modelsDir = useEngineStore(s => s.modelsDir)
+  const updateStoragePath = useEngineStore(s => s.updateStoragePath)
+  const rescanModels = useEngineStore(s => s.rescanModels)
+  const loading = useEngineStore(s => s.loading)
   const [inputPath, setInputPath] = useState(modelsDir)
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [isSaving, setIsSaving] = useState(false)

@@ -7,13 +7,15 @@ import { useEngineStore } from '../../stores/engine-store'
 import { t } from '../../languages'
 
 export const LocalChatView: React.FC = () => {
-    const { engineStatus, startEngine, loading: storeLoading } = useEngineStore()
+  const port = useEngineStore(s => s.engineStatus?.port || 38400)
+  const status = useEngineStore(s => s.engineStatus?.status)
+  const startEngine = useEngineStore(s => s.startEngine)
+  const storeLoading = useEngineStore(s => s.loading)
   const [iframeKey, setIframeKey] = useState<number>(0)
   const [starting, setStarting] = useState(false)
 
-  const port = engineStatus?.port || 38400
-  const isOnline = engineStatus?.status === 'ready' || engineStatus?.status === 'processing'
-  const isProcessing = engineStatus?.status === 'processing'
+  const isOnline = status === 'ready' || status === 'processing'
+  const isProcessing = status === 'processing'
   const chatUrl = `http://127.0.0.1:${port}`
 
   const handleReload = () => {

@@ -1,6 +1,27 @@
 import { HttpEngineApiClient, IEngineApiClient } from './client'
-import { StartModelDownloadOptions, ModelParamsResponse } from './types'
-import { mockApiClient } from './mock-client'
+import { StartModelDownloadOptions, ModelParamsResponse, EngineLogsQueryOptions } from './types'
+
+let mockClientPromise: Promise<IEngineApiClient> | null = null
+function loadMockClient(): Promise<IEngineApiClient> {
+  if (!mockClientPromise) {
+    mockClientPromise = import('./mock-client').then(m => m.mockApiClient)
+  }
+  return mockClientPromise
+}
+
+const lazyMockApiClient: IEngineApiClient = new Proxy({} as IEngineApiClient, {
+  get: (_target, prop: string | symbol) => {
+    // 排除 then 与 symbol 属性，避免 Proxy 被 Promise.resolve / await 误判为 thenable
+    if (prop === 'then' || typeof prop === 'symbol') {
+      return undefined
+    }
+    return async (...args: unknown[]) => {
+      const client = await loadMockClient()
+      const fn = (client as any)[prop]
+      return typeof fn === 'function' ? fn.apply(client, args) : fn
+    }
+  }
+})
 
 /**
  * 回退装饰器（FallbackDecorator）：
@@ -27,7 +48,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'getEngineStatus',
       () => this.inner.getEngineStatus(),
-      () => mockApiClient.getEngineStatus()
+      () => loadMockClient().then(c => c.getEngineStatus())
     )
   }
 
@@ -40,7 +61,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'getEngineList',
       () => this.inner.getEngineList(),
-      () => mockApiClient.getEngineList()
+      () => loadMockClient().then(c => c.getEngineList())
     )
   }
 
@@ -66,7 +87,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'listModels',
       () => this.inner.listModels(source),
-      () => mockApiClient.listModels(source)
+      () => loadMockClient().then(c => c.listModels(source))
     )
   }
 
@@ -100,7 +121,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'getDownloadTasks',
       () => this.inner.getDownloadTasks(),
-      () => mockApiClient.getDownloadTasks()
+      () => loadMockClient().then(c => c.getDownloadTasks())
     )
   }
 
@@ -114,7 +135,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'rescanModels',
       () => this.inner.rescanModels(),
-      () => mockApiClient.rescanModels()
+      () => loadMockClient().then(c => c.rescanModels())
     )
   }
 
@@ -127,7 +148,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'getThinkingMode',
       () => this.inner.getThinkingMode(),
-      () => mockApiClient.getThinkingMode()
+      () => loadMockClient().then(c => c.getThinkingMode())
     )
   }
 
@@ -150,7 +171,7 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'getModelParams',
       () => this.inner.getModelParams(modelId),
-      () => mockApiClient.getModelParams(modelId)
+      () => loadMockClient().then(c => c.getModelParams(modelId))
     )
   }
 
@@ -181,11 +202,11 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.inner.stopEngine()
   }
 
-  getEngineLogs() {
+  getEngineLogs(options?: EngineLogsQueryOptions) {
     return this.withFallback(
       'getEngineLogs',
-      () => this.inner.getEngineLogs(),
-      () => mockApiClient.getEngineLogs()
+      () => this.inner.getEngineLogs(options),
+      () => loadMockClient().then(c => c.getEngineLogs(options))
     )
   }
 
@@ -215,14 +236,14 @@ export class FallbackEngineApiClient implements IEngineApiClient {
     return this.withFallback(
       'consumeUiIntent',
       () => this.inner.consumeUiIntent(),
-      () => mockApiClient.consumeUiIntent()
+      () => loadMockClient().then(c => c.consumeUiIntent())
     )
   }
 }
 
 /**
  * 装配点（Provider）：整个应用中唯一允许创建客户端实例的地方。
- * - 浏览器/测试环境（无 Tauri）：直接使用 mock（演示数据模式）
+ * - 浏览器/测试环境（无 Tauri）：直接使用惰性 mock（演示数据模式）
  * - Tauri 环境：HTTP 客户端 + 失败回退装饰器（回退时记录告警日志）
  *
  * 测试通过 setEngineApiClient() 注入受控 fake，即可经由同一 seam
@@ -242,10 +263,8 @@ export function isTauriEnvironment(): boolean {
 
 function assemble(): IEngineApiClient {
   if (!isTauriEnvironment()) {
-    return mockApiClient
+    return lazyMockApiClient
   }
-  // HttpEngineApiClient 改为顶部静态导入：client.ts 无顶层副作用（仅类型与 DownloadTaskPoller），
-  // 且 mock-client 本就静态依赖 client.ts，此处不能使用 require（浏览器 ESM 无 require，会抛 ReferenceError）
   return new FallbackEngineApiClient(new HttpEngineApiClient())
 }
 
@@ -268,7 +287,8 @@ export function setEngineApiClient(client: IEngineApiClient | null): void {
  * 是否处于演示数据（mock）模式 —— 供 App 顶部沙盒徽标展示
  */
 export function isMockMode(): boolean {
-  return getEngineApiClient() === mockApiClient
+  const client = getEngineApiClient()
+  return client === lazyMockApiClient || (client as any)?.constructor?.name === 'MockApiClient'
 }
 
 /**

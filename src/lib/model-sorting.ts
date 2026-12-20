@@ -1,5 +1,5 @@
 import { HardwareSpec, ModelItem } from '../api/types'
-import { parseSizeToGB, estimateRequiredVRAM } from './model-metadata-service'
+import { parseSizeToGB, estimateRequiredVRAM } from './model-size-utils'
 
 /**
  * 判断模型是否超出当前用户的硬件显存限制

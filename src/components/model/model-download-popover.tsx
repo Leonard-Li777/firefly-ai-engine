@@ -6,7 +6,7 @@ import { Button } from '../ui/button'
 import { Checkbox } from '../ui/checkbox'
 import { HardwareSpec, ModelItem } from '../../api/types'
 import { t } from '../../languages'
-import { estimateRequiredVRAM } from '../../lib/model-metadata-service'
+import { estimateRequiredVRAM } from '../../lib/model-size-utils'
 import {
   recommendComponentsForModel,
   formatSizeFromGB,

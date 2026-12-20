@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState, useCallback } from 'react'
+import React, { useRef, useEffect, useState, useCallback, useMemo } from 'react'
 import {
   Terminal,
   Trash2,
@@ -16,8 +16,13 @@ import {
 import { Button } from '../ui/button'
 import { Badge } from '../ui/badge'
 import { useEngineStore } from '../../stores/engine-store'
+import { engineApiClient } from '../../api/provider'
+import type { LogEntry } from '../../api/types'
 import { useWindowVisibility } from '../../hooks/use-window-visibility'
 import { t } from '../../languages'
+
+/** 本地日志环形缓冲上限（与 Spec v1.7 §3.2 对齐） */
+export const LOG_BUFFER_CAPACITY = 2000
 
 /**
  * 将单行启动命令格式化为清晰的多行可读形式（按 flag 换行，对超长参数如 --chat-template 进行自然换行，支持 \ 续行符）
@@ -221,81 +226,296 @@ function colorize(line: string): LogLineInfo {
   return { level: 'default', prefix: '', prefixClass: '', rest: line, restClass: 'text-slate-400' }
 }
 
+/** 导出解析器容器，便于单测对单次预解析（0 重复调用）进行 spy 验证 */
+export const logLineParser = {
+  colorize
+}
+
+interface ParsedLogMeta {
+  info: LogLineInfo
+  lowerText: string
+}
+
+export interface ParsedLogEntry {
+  seq: number
+  line: string
+  info: LogLineInfo
+  lowerText: string
+}
+
+/** 纯函数筛选：基于已预解析的 lowerText 与 level 过滤日志（用于 useMemo 与性能单测） */
+export function filterParsedLogs(
+  entries: ParsedLogEntry[],
+  searchQuery: string,
+  levelFilter: 'all' | 'error' | 'warn'
+): ParsedLogEntry[] {
+  const trimmedQuery = searchQuery.trim().toLowerCase()
+  if (!trimmedQuery && levelFilter === 'all') {
+    return entries
+  }
+  return entries.filter(entry => {
+    if (trimmedQuery && !entry.lowerText.includes(trimmedQuery)) return false
+    if (levelFilter === 'error' && entry.info.level !== 'error') return false
+    if (levelFilter === 'warn' && entry.info.level !== 'warn' && entry.info.level !== 'error') {
+      return false
+    }
+    return true
+  })
+}
+
 export const EngineLogsView: React.FC = () => {
-    const { logs, logsLoading, fetchLogs, clearLogs } = useEngineStore()
+  const clearLogs = useEngineStore(s => s.clearLogs)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [autoScroll, setAutoScroll] = useState(true)
+  const bottomSentinelRef = useRef<HTMLDivElement>(null)
+  const followRafRef = useRef<number | null>(null)
+  const lastSeqRef = useRef<number>(0)
+  const lastRenderedSeqRef = useRef<number>(-1)
+  const logEntriesRef = useRef<ParsedLogEntry[]>([])
+  const epochRef = useRef<string | undefined>(undefined)
+  const parsedCacheRef = useRef<Map<number, ParsedLogMeta>>(new Map())
+  const inFlightRef = useRef<boolean>(false)
+  const clearingRef = useRef<boolean>(false)
+  const clearGenRef = useRef<number>(0)
+  const mountedRef = useRef<boolean>(true)
+  const hasInitialLoadedRef = useRef<boolean>(false)
+  const copyAllTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyCmdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const [logEntries, setLogEntries] = useState<ParsedLogEntry[]>([])
+  const [logsLoading, setLogsLoading] = useState(false)
+  const [follow, setFollow] = useState(true)
   const [copied, setCopied] = useState(false)
-  const [copiedCmdIdx, setCopiedCmdIdx] = useState<number | null>(null)
+  const [copiedCmdSeq, setCopiedCmdSeq] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showSearch, setShowSearch] = useState(false)
   /** 级别过滤：all = 全部，error = 仅错误，warn = 仅警告 */
   const [levelFilter, setLevelFilter] = useState<'all' | 'error' | 'warn'>('all')
   /** 启动命令换行展开模式：默认 false (单行紧凑 + 超长省略截断)；true = 展开完整排版多行 */
   const [cmdMultiLine, setCmdMultiLine] = useState<boolean>(false)
-  /** 记录单条卡片用户显式点击展开/折叠状态 */
+  /** 记录单条卡片用户显式点击展开/折叠状态（按 seq 索引，避免头部修剪导致索引错位） */
   const [expandedCmds, setExpandedCmds] = useState<Record<number, boolean>>({})
 
-  // 定时轮询日志（每 2s 刷新；窗口隐藏到托盘时暂停，重新显示时立即拉取最新日志并恢复轮询）
+  const parseEntry = useCallback((entry: LogEntry): ParsedLogEntry => {
+    const cached = parsedCacheRef.current.get(entry.seq)
+    if (cached) {
+      return {
+        seq: entry.seq,
+        line: entry.line,
+        info: cached.info,
+        lowerText: cached.lowerText
+      }
+    }
+    const info = logLineParser.colorize(entry.line)
+    const lowerText = entry.line.toLowerCase()
+    parsedCacheRef.current.set(entry.seq, { info, lowerText })
+    return {
+      seq: entry.seq,
+      line: entry.line,
+      info,
+      lowerText
+    }
+  }, [])
+
+  const pollLogs = useCallback(async () => {
+    if (inFlightRef.current || clearingRef.current) return
+    inFlightRef.current = true
+    const reqGen = clearGenRef.current
+    const isInitial = !hasInitialLoadedRef.current
+    if (isInitial) {
+      setLogsLoading(true)
+    }
+    try {
+      const options =
+        epochRef.current !== undefined
+          ? { sinceSeq: lastSeqRef.current, sinceEpoch: epochRef.current }
+          : { sinceSeq: lastSeqRef.current }
+      const res = await engineApiClient.getEngineLogs(options)
+      if (!mountedRef.current || clearGenRef.current !== reqGen || clearingRef.current) return
+
+      if (Array.isArray(res.entries)) {
+        // 每次响应均同步更新 lastSeqRef 与 epochRef（epoch 保持字符串，杜绝 53 位精度丢失）
+        if (typeof res.next_seq === 'number') {
+          lastSeqRef.current = res.next_seq
+        }
+        if (typeof res.epoch === 'string') {
+          epochRef.current = res.epoch
+        }
+
+        if (res.reset === true) {
+          parsedCacheRef.current.clear()
+          const trimmed =
+            res.entries.length > LOG_BUFFER_CAPACITY
+              ? res.entries.slice(-LOG_BUFFER_CAPACITY)
+              : res.entries
+          const next = trimmed.map(parseEntry)
+          lastRenderedSeqRef.current = next.length > 0 ? next[next.length - 1].seq : -1
+          logEntriesRef.current = next
+          setLogEntries(next)
+          setExpandedCmds({})
+        } else if (res.entries.length === 0) {
+          // 空增量响应：不触发任何 setState（零无效重渲染）
+        } else {
+          // 先按 lastRenderedSeqRef 过滤，避免重复/过期 seq 污染 parsedCacheRef
+          const freshRaw = res.entries.filter(item => item.seq > lastRenderedSeqRef.current)
+          if (freshRaw.length > 0) {
+            const fresh = freshRaw.map(parseEntry)
+            lastRenderedSeqRef.current = fresh[fresh.length - 1].seq
+            const prev = logEntriesRef.current
+            const combined = prev.length === 0 ? fresh : [...prev, ...fresh]
+            let nextEntries = combined
+            if (combined.length > LOG_BUFFER_CAPACITY) {
+              const overflowCount = combined.length - LOG_BUFFER_CAPACITY
+              for (let i = 0; i < overflowCount; i++) {
+                parsedCacheRef.current.delete(combined[i].seq)
+              }
+              nextEntries = combined.slice(overflowCount)
+            }
+            logEntriesRef.current = nextEntries
+            setLogEntries(nextEntries)
+          }
+        }
+      } else if (Array.isArray(res.logs)) {
+        // 兼容旧版未返回 entries 的后端：降级为全量快照
+        const trimmedLogs =
+          res.logs.length > LOG_BUFFER_CAPACITY
+            ? res.logs.slice(-LOG_BUFFER_CAPACITY)
+            : res.logs
+        parsedCacheRef.current.clear()
+        const next = trimmedLogs.map((line, index) => parseEntry({ seq: index + 1, line }))
+        lastSeqRef.current = next.length
+        lastRenderedSeqRef.current = next.length > 0 ? next[next.length - 1].seq : -1
+        logEntriesRef.current = next
+        setLogEntries(next)
+      }
+    } catch (e) {
+      console.error('获取日志失败:', e)
+    } finally {
+      inFlightRef.current = false
+      if (isInitial) {
+        hasInitialLoadedRef.current = true
+        if (mountedRef.current) {
+          setLogsLoading(false)
+        }
+      }
+    }
+  }, [parseEntry])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (followRafRef.current !== null) {
+        cancelAnimationFrame(followRafRef.current)
+        followRafRef.current = null
+      }
+      if (copyAllTimerRef.current !== null) {
+        clearTimeout(copyAllTimerRef.current)
+        copyAllTimerRef.current = null
+      }
+      if (copyCmdTimerRef.current !== null) {
+        clearTimeout(copyCmdTimerRef.current)
+        copyCmdTimerRef.current = null
+      }
+    }
+  }, [])
+
+  // 定时轮询日志（每 2s 刷新；窗口隐藏到托盘时暂停，重新显示时立即拉取增量并恢复轮询）
   const isWindowVisible = useWindowVisibility()
   useEffect(() => {
     if (!isWindowVisible) return
-    fetchLogs()
+    void pollLogs()
     const interval = setInterval(() => {
-      useEngineStore.getState().fetchLogs()
+      void pollLogs()
     }, 2000)
     return () => clearInterval(interval)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isWindowVisible])
+  }, [isWindowVisible, pollLogs])
 
-  // 自动吸底滚动
-  useEffect(() => {
-    if (autoScroll && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  const scrollToBottomRaf = useCallback(() => {
+    if (followRafRef.current !== null) {
+      cancelAnimationFrame(followRafRef.current)
     }
-  }, [logs, autoScroll])
+    followRafRef.current = requestAnimationFrame(() => {
+      followRafRef.current = null
+      if (bottomSentinelRef.current?.scrollIntoView) {
+        bottomSentinelRef.current.scrollIntoView({ block: 'end' })
+      }
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+      }
+    })
+  }, [])
 
-  // 监听用户手动滚动：若向上滚动则关闭自动滚动
+  // 统计错误与警告条数（复用单次预解析结果，严禁在渲染路径重复 colorize）
+  const { errorCount, warnCount } = useMemo(() => {
+    let errors = 0
+    let warns = 0
+    for (let i = 0; i < logEntries.length; i++) {
+      const level = logEntries[i].info.level
+      if (level === 'error') errors += 1
+      else if (level === 'warn') warns += 1
+    }
+    return { errorCount: errors, warnCount: warns }
+  }, [logEntries])
+
+  // 过滤日志：搜索关键词 + 级别过滤（全部基于预计算 lowerText 与 level，0 次新增 colorize）
+  const filteredLogs = useMemo(
+    () => filterParsedLogs(logEntries, searchQuery, levelFilter),
+    [logEntries, searchQuery, levelFilter]
+  )
+
+  // 自动吸底跟随：显式 follow 意图态 + requestAnimationFrame 滚至底部哨兵
+  useEffect(() => {
+    if (follow) {
+      scrollToBottomRaf()
+    }
+  }, [filteredLogs, follow, scrollToBottomRaf])
+
+  // 监听用户手动滚动：若向上滚动则关闭 follow 跟随
   const handleScroll = useCallback(() => {
     if (!scrollRef.current) return
     const { scrollTop, scrollHeight, clientHeight } = scrollRef.current
     const isAtBottom = scrollTop + clientHeight >= scrollHeight - 32
-    setAutoScroll(isAtBottom)
+    setFollow(isAtBottom)
   }, [])
 
   const handleCopyAll = () => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(logs.join('\n'))
+      navigator.clipboard.writeText(logEntries.map(e => e.line).join('\n'))
       setCopied(true)
-      setTimeout(() => setCopied(false), 2500)
+      if (copyAllTimerRef.current !== null) {
+        clearTimeout(copyAllTimerRef.current)
+      }
+      copyAllTimerRef.current = setTimeout(() => {
+        copyAllTimerRef.current = null
+        setCopied(false)
+      }, 2500)
     }
   }
 
   const handleClear = async () => {
-    await clearLogs()
+    clearingRef.current = true
+    clearGenRef.current += 1
+    try {
+      await clearLogs()
+    } finally {
+      clearGenRef.current += 1
+      lastSeqRef.current = 0
+      lastRenderedSeqRef.current = -1
+      logEntriesRef.current = []
+      epochRef.current = undefined
+      parsedCacheRef.current.clear()
+      clearingRef.current = false
+      if (mountedRef.current) {
+        setLogEntries([])
+        setExpandedCmds({})
+      }
+    }
   }
 
   const handleScrollToBottom = () => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-    }
-    setAutoScroll(true)
+    setFollow(true)
+    scrollToBottomRaf()
   }
-
-  // 过滤日志：搜索关键词 + 级别过滤（错误/警告）
-  const filteredLogs = logs.filter(line => {
-    if (searchQuery.trim() && !line.toLowerCase().includes(searchQuery.toLowerCase())) return false
-    if (levelFilter !== 'all') {
-      const { level } = colorize(line)
-      if (levelFilter === 'error' && level !== 'error') return false
-      if (levelFilter === 'warn' && level !== 'warn' && level !== 'error') return false
-    }
-    return true
-  })
-
-  // 统计错误与警告条数（供过滤徽章展示）
-  const errorCount = logs.reduce((acc, l) => acc + (colorize(l).level === 'error' ? 1 : 0), 0)
-  const warnCount = logs.reduce((acc, l) => acc + (colorize(l).level === 'warn' ? 1 : 0), 0)
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full h-full gap-3">
@@ -429,7 +649,7 @@ export const EngineLogsView: React.FC = () => {
             variant="outline"
             className="h-9 px-3 text-xs font-bold gap-1.5"
             onClick={handleCopyAll}
-            disabled={logs.length === 0}
+            disabled={logEntries.length === 0}
           >
             {copied ? (
               <>
@@ -450,7 +670,7 @@ export const EngineLogsView: React.FC = () => {
             variant="outline"
             className="h-9 px-3 text-xs font-bold border-destructive/40 bg-destructive/10 hover:bg-destructive/20 text-destructive gap-1.5"
             onClick={handleClear}
-            disabled={logs.length === 0}
+            disabled={logEntries.length === 0}
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span className="hidden sm:block">{t('清空日志')}</span>
@@ -459,7 +679,7 @@ export const EngineLogsView: React.FC = () => {
       </div>
 
       {/* 自动滚动开关提示 */}
-      {!autoScroll && (
+      {!follow && (
         <button
           className="flex items-center gap-2 text-xs text-sky-400 hover:text-sky-300 self-end transition-colors shrink-0"
           onClick={handleScrollToBottom}
@@ -469,10 +689,11 @@ export const EngineLogsView: React.FC = () => {
         </button>
       )}
 
-      {/* 终端日志面板：严格限制在容器内部垂直/水平滚动 */}
+      {/* 终端日志面板：严格限制在容器内部垂直/水平滚动，启用原生 overflow-anchor: auto */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
+        style={{ overflowAnchor: 'auto' }}
         className="flex-1 min-h-0 w-full rounded-2xl bg-[#0d1117] border border-slate-700/50 overflow-auto p-4 font-mono text-xs leading-relaxed shadow-inner select-text scrollbar-comfy"
       >
         {filteredLogs.length === 0 ? (
@@ -484,17 +705,24 @@ export const EngineLogsView: React.FC = () => {
           </div>
         ) : (
           <div className="w-full min-w-0 space-y-1 pb-2">
-            {filteredLogs.map((line, idx) => {
-              const isCmd = line.startsWith('[cmd]')
+            {filteredLogs.map((entry, idx) => {
+              const { seq, info } = entry
+              const isCmd = info.level === 'cmd'
               if (isCmd) {
-                const rawCmd = line.slice(5).trim()
+                const rawCmd = info.rest.trim()
                 // 判断当前卡片是否换行：若用户在该卡片上显式切换过则使用局部状态，否则遵循全局设置
-                const isLineMulti = expandedCmds[idx] !== undefined ? expandedCmds[idx] : cmdMultiLine
+                const isLineMulti = expandedCmds[seq] !== undefined ? expandedCmds[seq] : cmdMultiLine
                 const formattedCmd = isLineMulti ? formatLaunchCommandMultiLine(rawCmd) : rawCmd
 
                 return (
                   <div
-                    key={idx}
+                    key={seq}
+                    data-log-row="cmd"
+                    style={
+                      isLineMulti
+                        ? { contentVisibility: 'visible' }
+                        : { contentVisibility: 'auto', containIntrinsicSize: 'auto 120px' }
+                    }
                     className="my-2.5 p-3 rounded-xl bg-slate-900/95 border border-amber-500/35 shadow-md flex flex-col gap-2 transition-all max-w-full"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 pb-2">
@@ -507,7 +735,7 @@ export const EngineLogsView: React.FC = () => {
                         <Badge
                           variant="outline"
                           className="text-[9px] font-mono border-slate-700 text-slate-400 px-1.5 h-4.5 cursor-pointer hover:border-amber-500/50 hover:text-amber-300 transition-colors"
-                          onClick={() => setExpandedCmds(prev => ({ ...prev, [idx]: !isLineMulti }))}
+                          onClick={() => setExpandedCmds(prev => ({ ...prev, [seq]: !isLineMulti }))}
                           title={t('点击切换换行状态')}
                         >
                           {isLineMulti ? t('分行排版') : t('单行紧凑')}
@@ -520,7 +748,7 @@ export const EngineLogsView: React.FC = () => {
                           size="sm"
                           variant="ghost"
                           className="h-6 px-2 text-[10px] text-slate-400 hover:text-slate-200 hover:bg-slate-800 font-mono gap-1"
-                          onClick={() => setExpandedCmds(prev => ({ ...prev, [idx]: !isLineMulti }))}
+                          onClick={() => setExpandedCmds(prev => ({ ...prev, [seq]: !isLineMulti }))}
                           title={isLineMulti ? t('切换为单行紧凑格式') : t('切换为多行按参数格式')}
                         >
                           {isLineMulti ? (
@@ -544,12 +772,18 @@ export const EngineLogsView: React.FC = () => {
                           onClick={() => {
                             if (typeof navigator !== 'undefined' && navigator.clipboard) {
                               navigator.clipboard.writeText(formattedCmd)
-                              setCopiedCmdIdx(idx)
-                              setTimeout(() => setCopiedCmdIdx(null), 2000)
+                              setCopiedCmdSeq(seq)
+                              if (copyCmdTimerRef.current !== null) {
+                                clearTimeout(copyCmdTimerRef.current)
+                              }
+                              copyCmdTimerRef.current = setTimeout(() => {
+                                copyCmdTimerRef.current = null
+                                setCopiedCmdSeq(null)
+                              }, 2000)
                             }
                           }}
                         >
-                          {copiedCmdIdx === idx ? (
+                          {copiedCmdSeq === seq ? (
                             <>
                               <Check className="h-3 w-3 text-emerald-400" />
                               <span className="text-emerald-400">{t('已复制')}</span>
@@ -569,7 +803,7 @@ export const EngineLogsView: React.FC = () => {
                       className={`relative rounded-lg p-1.5 transition-colors cursor-pointer select-all ${
                         !isLineMulti ? 'hover:bg-slate-800/50' : ''
                       }`}
-                      onClick={() => setExpandedCmds(prev => ({ ...prev, [idx]: !isLineMulti }))}
+                      onClick={() => setExpandedCmds(prev => ({ ...prev, [seq]: !isLineMulti }))}
                       title={!isLineMulti ? t('点击自动展开完整启动命令') : t('点击折叠为单行')}
                     >
                       {!isLineMulti ? (
@@ -600,10 +834,12 @@ export const EngineLogsView: React.FC = () => {
                 )
               }
 
-              const { level, prefix, prefixClass, rest, restClass } = colorize(line)
+              const { level, prefix, prefixClass, rest, restClass } = info
               return (
                 <div
-                  key={idx}
+                  key={seq}
+                  data-log-row="normal"
+                  style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 44px' }}
                   className={`flex items-start gap-2 group px-1 py-0.5 rounded transition-colors whitespace-pre ${
                     level === 'error'
                       ? 'bg-red-950/40 border-l-2 border-red-500/80 hover:bg-red-950/60'
@@ -628,6 +864,7 @@ export const EngineLogsView: React.FC = () => {
                 </div>
               )
             })}
+            <div ref={bottomSentinelRef} className="h-px w-full shrink-0" aria-hidden="true" />
           </div>
         )}
       </div>
@@ -635,7 +872,7 @@ export const EngineLogsView: React.FC = () => {
       {/* 底部状态栏 */}
       <div className="flex items-center justify-between text-[11px] text-muted-foreground px-1 shrink-0">
         <span className="font-mono">
-          {autoScroll ? (
+          {follow ? (
             <span className="flex items-center gap-1.5 text-emerald-500">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               {t('自动滚动已开启')}
@@ -645,7 +882,7 @@ export const EngineLogsView: React.FC = () => {
           )}
         </span>
         <span className="font-mono text-slate-600">
-          {searchQuery ? `${filteredLogs.length} / ${logs.length} ${t('条')}` : `${logs.length} ${t('条日志')}`}
+          {searchQuery ? `${filteredLogs.length} / ${logEntries.length} ${t('条')}` : `${logEntries.length} ${t('条日志')}`}
         </span>
       </div>
     </div>

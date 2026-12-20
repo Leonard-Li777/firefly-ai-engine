@@ -9,7 +9,6 @@ import {
 } from '../api/types'
 import { engineApiClient } from '../api/provider'
 import { RegionDetectionResult, regionDetector } from '../lib/region-detector'
-import { modelMetadataService } from '../lib/model-metadata-service'
 import { i18nScope, t } from '../languages'
 import type { SupportedLanguage } from '../lib/language'
 import { resolveToAbsolutePath } from '../lib/path-utils'
@@ -17,6 +16,54 @@ import { matchEngineModel, mergeScannedWithRecommended } from '../lib/model-reso
 import { captureEvent } from '../lib/posthog'
 import { toast } from '../components/common/Toast'
 import { formatBackendMessage, parseBackendI18nCode } from '../lib/backend-i18n'
+
+/** 区域探测本地缓存键（24h TTL，仅存非敏感区域与镜像源信息） */
+export const REGION_CACHE_STORAGE_KEY = 'firefly_region_detection_cache_v1'
+export const REGION_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+export const REGION_DETECT_TIMEOUT_MS = 3000
+
+let inFlightRegionDetection: Promise<RegionDetectionResult | null> | null = null
+
+function isValidRegionResult(val: unknown): val is RegionDetectionResult {
+  if (!val || typeof val !== 'object') return false
+  const candidate = val as Partial<RegionDetectionResult>
+  return (
+    (candidate.region === 'cn' || candidate.region === 'global') &&
+    typeof candidate.timestamp === 'number' &&
+    Boolean(candidate.activeMirror) &&
+    typeof candidate.activeMirror?.modelscope === 'string' &&
+    typeof candidate.activeMirror?.huggingface === 'string' &&
+    typeof candidate.activeMirror?.githubRelease === 'string'
+  )
+}
+
+function readPersistedRegionCache(): RegionDetectionResult | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null
+  try {
+    const raw = window.localStorage.getItem(REGION_CACHE_STORAGE_KEY)
+    if (!raw) return null
+    const parsed: unknown = JSON.parse(raw)
+    if (!isValidRegionResult(parsed)) return null
+    if (Date.now() - parsed.timestamp >= REGION_CACHE_TTL_MS) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function writePersistedRegionCache(info: RegionDetectionResult): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.setItem(REGION_CACHE_STORAGE_KEY, JSON.stringify(info))
+  } catch {
+    // 忽略私密模式/配额满导致的本地存储异常
+  }
+}
+
+/** 仅用于单元测试重置区域探测 singleflight 状态 */
+export function __resetRegionDetectionForTest(): void {
+  inFlightRegionDetection = null
+}
 
 /**
  * 统一从 Tauri 字符串拒绝、Error 实例或带 message 字段的对象中提取原始非空错误串（不做翻译）。
@@ -106,6 +153,9 @@ function mapEngineDownloadProgress(
   }
 }
 
+/** 冷启动首帧与多处并发拉取引擎状态时的飞行中请求复用 */
+let inFlightStatusPromise: Promise<void> | null = null
+
 export interface EngineDownloadState {
   isDownloading: boolean
   progress: number
@@ -181,6 +231,7 @@ interface EngineStoreState {
     isEmbedding?: boolean
   ) => Promise<boolean>
   runRegionDetection: (force?: boolean) => Promise<void>
+  ensureRegionDetected: () => Promise<RegionDetectionResult | null>
   resetDowngrade: () => Promise<boolean>
   startEngine: (options?: { mode?: 'language' | 'embedding'; modelId?: string }) => Promise<boolean>
   stopEngine: () => Promise<boolean>
@@ -277,6 +328,11 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
   },
 
   fetchEngineStatus: async (silent?: boolean) => {
+    if (inFlightStatusPromise) {
+      return inFlightStatusPromise
+    }
+    let run: Promise<void> | null = null
+    run = (async () => {
     try {
       // silent 模式（后台轮询）不翻转 loading，避免按钮等 UI 因轮询而闪动
       if (!silent) set({ loading: true, error: null })
@@ -354,7 +410,14 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         error: extractRawError(e) || t('获取引擎状态失败'),
         ...(silent ? {} : { loading: false })
       })
+    } finally {
+      if (inFlightStatusPromise === run) {
+        inFlightStatusPromise = null
+      }
     }
+    })()
+    inFlightStatusPromise = run
+    return run
   },
 
   fetchEngineList: async () => {
@@ -371,6 +434,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     if (get().engineDownloadState.isDownloading) {
       return false
     }
+
+    // 区域探测单点闸口：下载引擎前确保镜像源探测就绪（24h 缓存 + 3s fail-open）
+    await get().ensureRegionDetected()
 
     set({
       engineDownloadState: {
@@ -559,7 +625,10 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   fetchModels: async (source?: string) => {
     try {
-      const rawModels = await engineApiClient.listModels(source)
+      const [rawModels, { modelMetadataService }] = await Promise.all([
+        engineApiClient.listModels(source),
+        import('../lib/model-metadata-service')
+      ])
       const recommendedList = modelMetadataService.getModelsForLanguage(
         (i18nScope.activeLanguage as SupportedLanguage) || 'zh-CN'
       )
@@ -761,7 +830,10 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   rescanModels: async () => {
     try {
-      const scanned = await engineApiClient.rescanModels()
+      const [scanned, { modelMetadataService }] = await Promise.all([
+        engineApiClient.rescanModels(),
+        import('../lib/model-metadata-service')
+      ])
       // 与 fetchModels 一致：以当前语言推荐底表合并扫描结果，列签名 (recommendedList, scanned)
       const recommendedList = modelMetadataService.getModelsForLanguage(
         (i18nScope.activeLanguage as SupportedLanguage) || 'zh-CN'
@@ -822,6 +894,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   addCustomModel: async (url: string) => {
     try {
+      // 区域探测单点闸口：添加自定义模型嗅探前确保区域探测就绪
+      await get().ensureRegionDetected()
       const model = await engineApiClient.addCustomModel(url)
       // 同 ID 覆盖（后端持久化同为覆盖语义），否则追加进列表
       set(state => {
@@ -945,11 +1019,64 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
     })
   },
 
+  ensureRegionDetected: async () => {
+    const now = Date.now()
+    const mem = get().regionInfo
+    if (mem && now - mem.timestamp < REGION_CACHE_TTL_MS) {
+      return mem
+    }
+
+    const persisted = readPersistedRegionCache()
+    if (persisted) {
+      set({ regionInfo: persisted })
+      return persisted
+    }
+
+    if (inFlightRegionDetection) {
+      return inFlightRegionDetection
+    }
+
+    let promise: Promise<RegionDetectionResult | null> | null = null
+    promise = (async (): Promise<RegionDetectionResult | null> => {
+      let timeoutId: ReturnType<typeof setTimeout> | null = null
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => {
+            reject(new Error('REGION_DETECT_TIMEOUT'))
+          }, REGION_DETECT_TIMEOUT_MS)
+        })
+        const info = await Promise.race([regionDetector.detect(300, false), timeoutPromise])
+        writePersistedRegionCache(info)
+        set({ regionInfo: info })
+        return info
+      } catch (e: unknown) {
+        // 失败或超时立即逐出飞行中 Promise（不缓存失败态），fail-open 放行并告警
+        console.warn('[engine-store] 区域探测失败或超时，按 fail-open 继续执行:', e)
+        return get().regionInfo ?? regionDetector.getLastResult()
+      } finally {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId)
+        }
+        if (inFlightRegionDetection === promise) {
+          inFlightRegionDetection = null
+        }
+      }
+    })()
+
+    inFlightRegionDetection = promise
+    return promise
+  },
+
   runRegionDetection: async (force?: boolean) => {
+    if (!force) {
+      await get().ensureRegionDetected()
+      return
+    }
     try {
-      const info = await regionDetector.detect(300, force)
+      const info = await regionDetector.detect(300, true)
+      writePersistedRegionCache(info)
       set({ regionInfo: info })
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error('地区网络环境检测失败:', e)
     }
   },
@@ -970,6 +1097,9 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
 
   startEngine: async (options?: { mode?: 'language' | 'embedding'; modelId?: string }) => {
     try {
+      // 区域探测单点闸口：启动引擎前确保镜像源探测就绪（24h 缓存 + 3s fail-open）
+      await get().ensureRegionDetected()
+
       // 统一前置守卫：所有启动入口（仪表盘 / 聊天 / 模型列表 / 参数抽屉 / 重试）均先校验引擎就绪态
       const preflight = await get().checkEngineReadyForStart()
       if (!preflight.ready) return false

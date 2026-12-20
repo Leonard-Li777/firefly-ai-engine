@@ -10,10 +10,19 @@ let tauriWindowVisible = true
 let currentVisible = documentVisible && tauriWindowVisible
 let initialized = false
 let hasReceivedTauriEvent = false
+let tauriVisibilitySyncSeq = 0
 let tauriUnlisten: (() => void) | null = null
 let domListenerAttached = false
+let focusListenerAttached = false
 
 const listeners = new Set<Listener>()
+
+function hasTauriInternals(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  )
+}
 
 function syncDomHiddenClass(visible: boolean): void {
   if (typeof document === 'undefined' || !document.documentElement) return
@@ -30,9 +39,35 @@ function recomputeAndNotify(): void {
   }
 }
 
+function queryTauriWindowVisibility(isInitialSnapshot: boolean): void {
+  if (!hasTauriInternals()) return
+  const reqSeq = ++tauriVisibilitySyncSeq
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke<boolean>('is_main_window_visible'))
+    .then(visible => {
+      // 若在初始 invoke 返回前已收到实时事件，以实时事件为准；若期间有更新的事件或校准请求，放弃旧快照
+      if (!initialized || reqSeq !== tauriVisibilitySyncSeq) return
+      if (isInitialSnapshot && hasReceivedTauriEvent) return
+      if (typeof visible === 'boolean') {
+        tauriWindowVisible = visible
+        recomputeAndNotify()
+      }
+    })
+    .catch(() => {})
+}
+
 function handleDocumentVisibilityChange(): void {
   documentVisible = typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true
   recomputeAndNotify()
+  // 切回 visible 时重新校准 Tauri 窗口可见态，闭合首帧 Finished -> show() 事件竞态
+  if (documentVisible) {
+    queryTauriWindowVisibility(false)
+  }
+}
+
+function handleWindowFocus(): void {
+  // 窗口获得焦点时重新校准 Tauri 窗口可见态，防止 window-hidden 永久卡死
+  queryTauriWindowVisibility(false)
 }
 
 function initWindowVisibilityBridge(): void {
@@ -48,12 +83,19 @@ function initWindowVisibilityBridge(): void {
     domListenerAttached = true
   }
 
-  if (typeof window !== 'undefined' && (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
+  if (typeof window !== 'undefined' && !focusListenerAttached) {
+    window.addEventListener('focus', handleWindowFocus)
+    focusListenerAttached = true
+  }
+
+  if (hasTauriInternals()) {
+    // 严格保持“先 listen 后 invoke”顺序
     void import('@tauri-apps/api/event')
       .then(({ listen }) =>
         listen<boolean>(WINDOW_VISIBILITY_EVENT, event => {
           if (typeof event?.payload === 'boolean') {
             hasReceivedTauriEvent = true
+            tauriVisibilitySyncSeq += 1
             tauriWindowVisible = event.payload
             recomputeAndNotify()
           }
@@ -68,17 +110,7 @@ function initWindowVisibilityBridge(): void {
       })
       .catch(() => {})
 
-    void import('@tauri-apps/api/core')
-      .then(({ invoke }) => invoke<boolean>('is_main_window_visible'))
-      .then(visible => {
-        // 若在初始 invoke 返回前已收到实时事件，以实时事件为准，避免旧快照覆盖新状态
-        if (!initialized || hasReceivedTauriEvent) return
-        if (typeof visible === 'boolean') {
-          tauriWindowVisible = visible
-          recomputeAndNotify()
-        }
-      })
-      .catch(() => {})
+    queryTauriWindowVisibility(true)
   }
 }
 
@@ -113,6 +145,10 @@ export function __resetWindowVisibilityForTest(): void {
     document.removeEventListener('visibilitychange', handleDocumentVisibilityChange)
     domListenerAttached = false
   }
+  if (focusListenerAttached && typeof window !== 'undefined') {
+    window.removeEventListener('focus', handleWindowFocus)
+    focusListenerAttached = false
+  }
   if (tauriUnlisten) {
     tauriUnlisten()
     tauriUnlisten = null
@@ -123,6 +159,7 @@ export function __resetWindowVisibilityForTest(): void {
   currentVisible = documentVisible && tauriWindowVisible
   initialized = false
   hasReceivedTauriEvent = false
+  tauriVisibilitySyncSeq = 0
   if (typeof document !== 'undefined' && document.documentElement) {
     document.documentElement.classList.remove(WINDOW_HIDDEN_CLASS)
   }

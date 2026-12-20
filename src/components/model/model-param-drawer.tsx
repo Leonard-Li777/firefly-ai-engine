@@ -30,6 +30,85 @@ interface ModelParamDrawerProps {
   onClose: () => void
 }
 
+/** 抽屉未提交草稿 localStorage 键前缀（仅白名单持久化数值/枚举/布尔字段，严禁存任何 token/密钥） */
+export const MODEL_PARAM_DRAFT_KEY_PREFIX = 'firefly_draft_model_params_v1:'
+const DRAFT_DEBOUNCE_MS = 250
+const ALLOWED_CACHE_TYPES = new Set(['f16', 'q8_0', 'q4_0'])
+
+/** 提取白名单数值/枚举/布尔草稿字段，过滤任何非预期键 */
+export function pickWhitelistedParamDraft(params: Partial<RuntimeParams>): Partial<RuntimeParams> {
+  const out: Partial<RuntimeParams> = {}
+  const numFields = [
+    'n_gpu_layers',
+    'threads',
+    'ctx_size',
+    'batch_size',
+    'ubatch_size',
+    'parallel',
+    'temp',
+    'top_p',
+    'top_k',
+    'repeat_penalty',
+    'draftMaxTokens'
+  ] as const
+  for (const key of numFields) {
+    const v = params[key]
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      ;(out as Record<string, unknown>)[key] = v
+    }
+  }
+  if (typeof params.cache_type_k === 'string' && ALLOWED_CACHE_TYPES.has(params.cache_type_k)) {
+    out.cache_type_k = params.cache_type_k
+  }
+  if (typeof params.cache_type_v === 'string' && ALLOWED_CACHE_TYPES.has(params.cache_type_v)) {
+    out.cache_type_v = params.cache_type_v
+  }
+  if (typeof params.enableVision === 'boolean') {
+    out.enableVision = params.enableVision
+  }
+  if (typeof params.enableDraft === 'boolean') {
+    out.enableDraft = params.enableDraft
+  }
+  return out
+}
+
+function getParamDraftKey(modelId: string): string {
+  return `${MODEL_PARAM_DRAFT_KEY_PREFIX}${modelId}`
+}
+
+function loadParamDraft(modelId: string): Partial<RuntimeParams> | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null
+  try {
+    const raw = window.localStorage.getItem(getParamDraftKey(modelId))
+    if (!raw) return null
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return null
+    const safe = pickWhitelistedParamDraft(parsed as Partial<RuntimeParams>)
+    return Object.keys(safe).length > 0 ? safe : null
+  } catch {
+    return null
+  }
+}
+
+function saveParamDraft(modelId: string, params: RuntimeParams): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    const safe = pickWhitelistedParamDraft(params)
+    window.localStorage.setItem(getParamDraftKey(modelId), JSON.stringify(safe))
+  } catch {
+    // 忽略存储配额/隐私模式异常
+  }
+}
+
+function clearParamDraft(modelId: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.removeItem(getParamDraftKey(modelId))
+  } catch {
+    // 忽略异常
+  }
+}
+
 /**
  * 严格比对两份超参配置是否实质相等（覆盖全部 14 个可调超参与伴随模型开关）
  */
@@ -145,7 +224,9 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
           initial = { ...baseRecommended }
         }
       }
-      setParams(initial)
+      // 若存在未提交的白名单本地草稿（例如空闲销毁重载后恢复），叠加至编辑态并保留 savedParams 基准以激活保存按钮
+      const draft = loadParamDraft(modelId)
+      setParams(draft ? { ...initial, ...draft } : initial)
       setSavedParams(initial)
     }
 
@@ -162,6 +243,26 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
   const isDirty = React.useMemo(() => {
     return !areParamsEqual(params, savedParams)
   }, [params, savedParams])
+
+  // 未提交草稿 debounce 持久化（仅当已加载基准且处于编辑脏态时写入白名单字段）
+  useEffect(() => {
+    if (!isOpen || !modelId || !savedParams) return
+    if (!isDirty) {
+      clearParamDraft(modelId)
+      return
+    }
+    const timer = setTimeout(() => {
+      saveParamDraft(modelId, params)
+    }, DRAFT_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [isOpen, modelId, params, savedParams, isDirty])
+
+  const handleCancelClose = () => {
+    if (modelId) {
+      clearParamDraft(modelId)
+    }
+    onClose()
+  }
 
   if (!isOpen || !model) return null
 
@@ -208,7 +309,8 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
       // 持久化至后端 SSOT config.json
       await saveModelParams(model.id, safeParams)
 
-      // 3. 更新已保存基准，使保存按钮重回未修改（置灰）态
+      // 3. 更新已保存基准并清除本地草稿，使保存按钮重回未修改（置灰）态
+      clearParamDraft(model.id)
       setSavedParams(safeParams)
 
       setSavedSuccess(true)
@@ -247,7 +349,7 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
       {/* 半透明毛玻璃背景蒙层 */}
       <div
         className="fixed inset-0 bg-background/60 backdrop-blur-xs overlay-fade-in"
-        onClick={() => !isSaving && !isRestarting && onClose()}
+        onClick={() => !isSaving && !isRestarting && handleCancelClose()}
       />
 
       {/* 左侧滑出面板 */}
@@ -272,7 +374,7 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleCancelClose}
                 className="rounded-lg p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-all cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -813,7 +915,7 @@ const ModelParamDrawerInner: React.FC<ModelParamDrawerProps> = ({
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={onClose}
+                onClick={handleCancelClose}
                 disabled={isSaving || isRestarting}
                 className="h-8 text-xs shrink-0"
               >

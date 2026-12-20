@@ -7,7 +7,9 @@ import {
   RuntimeParams,
   ModelParamsResponse,
   StartModelDownloadOptions,
-  UiIntentConsumeResponse
+  UiIntentConsumeResponse,
+  EngineLogsQueryOptions,
+  EngineLogsResponse
 } from './types'
 import { DownloadTaskPoller } from './download-task-poller'
 import {
@@ -167,9 +169,9 @@ export interface IEngineApiClient {
   stopEngine(): Promise<{ success: boolean; message?: string; error?: string }>
 
   /**
-   * 获取最近的 llama.cpp 运行时日志
+   * 获取最近的 llama.cpp 运行时日志（支持增量 since_seq / since_epoch 参数）
    */
-  getEngineLogs(): Promise<{ logs: string[] }>
+  getEngineLogs(options?: EngineLogsQueryOptions): Promise<EngineLogsResponse>
 
   /**
    * 清空运行时日志
@@ -596,9 +598,17 @@ export class HttpEngineApiClient implements IEngineApiClient {
     })
   }
 
-  async getEngineLogs(): Promise<{ logs: string[] }> {
+  async getEngineLogs(options?: EngineLogsQueryOptions): Promise<EngineLogsResponse> {
     await this.ensureReady()
-    return this.requestJson('/api/engine/logs')
+    const params = new URLSearchParams()
+    if (options?.sinceSeq !== undefined) {
+      params.set('since_seq', String(options.sinceSeq))
+    }
+    if (options?.sinceEpoch) {
+      params.set('since_epoch', options.sinceEpoch)
+    }
+    const qs = params.toString()
+    return this.requestJson<EngineLogsResponse>(qs ? `/api/engine/logs?${qs}` : '/api/engine/logs')
   }
 
   async clearEngineLogs(): Promise<{ success: boolean }> {

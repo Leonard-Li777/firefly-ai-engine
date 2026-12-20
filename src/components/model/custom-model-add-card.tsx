@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import React, { Suspense, useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import {
   Plus,
   Link2,
@@ -30,9 +30,67 @@ import { ModelItem } from '../../api/types'
 import { formatFileSize, formatSpeed, calculateRemainingTime } from '../../lib/utils'
 import { getDisplayRelativeModelPath } from '../../lib/path-utils'
 import { ModelResolver, matchEngineModel } from '../../lib/model-resolver'
-import { ModelParamDrawer } from './model-param-drawer'
 import { t } from '../../languages'
 import { toast } from '../common/Toast'
+
+const ModelParamDrawer = React.lazy(() =>
+  import('./model-param-drawer').then(m => ({ default: m.ModelParamDrawer }))
+)
+
+/** 自定义模型公开地址草稿 localStorage 键（剥离 query/hash/userinfo，严禁保存凭据） */
+export const CUSTOM_MODEL_URL_DRAFT_KEY = 'firefly_draft_custom_model_url_v1'
+const CUSTOM_URL_DRAFT_DEBOUNCE_MS = 250
+
+/** 清理公开模型 URL：去除 query 参数、hash 片段与 userinfo 凭据，仅保留可公开复现的路径 */
+export function sanitizeDraftModelUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = new URL(trimmed)
+    parsed.username = ''
+    parsed.password = ''
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    // 非完整 URL（如用户输入中途）直接截断 ? 与 # 后内容
+    const cutIdx = trimmed.search(/[?#]/)
+    return cutIdx >= 0 ? trimmed.slice(0, cutIdx) : trimmed
+  }
+}
+
+function loadCustomModelUrlDraft(): string {
+  if (typeof window === 'undefined' || !window.localStorage) return ''
+  try {
+    const saved = window.localStorage.getItem(CUSTOM_MODEL_URL_DRAFT_KEY)
+    return saved ? sanitizeDraftModelUrl(saved) : ''
+  } catch {
+    return ''
+  }
+}
+
+function saveCustomModelUrlDraft(rawUrl: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    const sanitized = sanitizeDraftModelUrl(rawUrl)
+    if (!sanitized) {
+      window.localStorage.removeItem(CUSTOM_MODEL_URL_DRAFT_KEY)
+    } else {
+      window.localStorage.setItem(CUSTOM_MODEL_URL_DRAFT_KEY, sanitized)
+    }
+  } catch {
+    // 忽略隐私模式/配额异常
+  }
+}
+
+function clearCustomModelUrlDraft(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.removeItem(CUSTOM_MODEL_URL_DRAFT_KEY)
+  } catch {
+    // 忽略异常
+  }
+}
 
 /** 三种受支持的模型地址示例（modelscope file/view、huggingface blob、huggingface resolve） */
 const SUPPORTED_URL_EXAMPLES = [
@@ -47,16 +105,16 @@ interface CustomModelRowProps {
 }
 
 /** 单行自定义模型条目：展示来源 Badge、名称、参数、下载进度、已就绪状态、启动与高级管理操作 */
-const CustomModelRowItem: React.FC<CustomModelRowProps> = ({ model, onOpenConfig }) => {
-  const {
-    fetchModels,
-    modelsDir,
-    engineStatus,
-    activateAndStart,
-    removeCustomModel,
-    deleteModel,
-    activeModelKey
-  } = useEngineStore()
+const CustomModelRowItem: React.FC<CustomModelRowProps> = React.memo(({ model, onOpenConfig }) => {
+  // 细粒度原子 selector：避免 Footer 每 2.5s 轮询 engineStatus 引发全量行重渲染
+  const fetchModels = useEngineStore(s => s.fetchModels)
+  const modelsDir = useEngineStore(s => s.modelsDir)
+  const engineRunStatus = useEngineStore(s => s.engineStatus?.status)
+  const currentEngineModel = useEngineStore(s => s.engineStatus?.current_model)
+  const activateAndStart = useEngineStore(s => s.activateAndStart)
+  const removeCustomModel = useEngineStore(s => s.removeCustomModel)
+  const deleteModel = useEngineStore(s => s.deleteModel)
+  const activeModelKey = useEngineStore(s => s.activeModelKey)
 
   const handleDownloadComplete = React.useCallback(() => {
     fetchModels()
@@ -101,13 +159,12 @@ const CustomModelRowItem: React.FC<CustomModelRowProps> = ({ model, onOpenConfig
 
   // 启动与激活状态判定
   const [isStartLaunching, setIsStartLaunching] = useState(false)
-  const isEngineReady = engineStatus?.status === 'ready' || engineStatus?.status === 'processing'
-  const isEngineStarting =
-    engineStatus?.status === 'starting' || engineStatus?.status === 'model_loading'
+  const isEngineReady = engineRunStatus === 'ready' || engineRunStatus === 'processing'
+  const isEngineStarting = engineRunStatus === 'starting' || engineRunStatus === 'model_loading'
   const modelKey = `${model.id}@${model.source}`
   const isActiveModel =
     isDownloaded &&
-    (activeModelKey === modelKey || matchEngineModel(model, engineStatus?.current_model))
+    (activeModelKey === modelKey || matchEngineModel(model, currentEngineModel))
   const isModelRunning = isActiveModel && isEngineReady
   const isModelLaunching = isStartLaunching || (isActiveModel && isEngineStarting)
 
@@ -458,7 +515,8 @@ const CustomModelRowItem: React.FC<CustomModelRowProps> = ({ model, onOpenConfig
       )}
     </div>
   )
-}
+})
+CustomModelRowItem.displayName = 'CustomModelRowItem'
 
 /**
  * 「增加任意模型」卡片：
@@ -472,9 +530,9 @@ export const CustomModelAddCard: React.FC = () => {
   const activeModelKey = useEngineStore(s => s.activeModelKey)
   const engineRunStatus = useEngineStore(s => s.engineStatus?.status)
 
-  // 展开输入行状态
-  const [expanded, setExpanded] = useState(false)
-  const [url, setUrl] = useState('')
+  // 展开输入行状态（若存在未提交公开 URL 草稿则挂载恢复并自动展开）
+  const [url, setUrl] = useState<string>(() => loadCustomModelUrlDraft())
+  const [expanded, setExpanded] = useState<boolean>(() => Boolean(loadCustomModelUrlDraft()))
   const [sniffing, setSniffing] = useState(false)
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(
     null
@@ -483,8 +541,21 @@ export const CustomModelAddCard: React.FC = () => {
 
   // 模型专属参数侧边栏抽屉状态
   const [drawerModel, setDrawerModel] = useState<ModelItem | null>(null)
-  /** 抽屉关闭回调保持引用稳定，否则 ModelParamDrawer 的 React.memo 会失效 */
+  /** 抽屉打开/关闭回调保持引用稳定，否则子行与 ModelParamDrawer 的 React.memo 会失效 */
+  const handleOpenDrawer = useCallback((m: ModelItem) => setDrawerModel(m), [])
   const handleCloseDrawer = useCallback(() => setDrawerModel(null), [])
+
+  // 公开模型 URL 草稿 debounce 持久化（自动剥离 query/hash/userinfo）
+  useEffect(() => {
+    if (!url.trim()) {
+      clearCustomModelUrlDraft()
+      return
+    }
+    const timer = setTimeout(() => {
+      saveCustomModelUrlDraft(url)
+    }, CUSTOM_URL_DRAFT_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [url])
 
   // 筛选出所有用户自定义模型（不分 Tab，统一展示）
   const customModels = useMemo(() => {
@@ -498,6 +569,7 @@ export const CustomModelAddCard: React.FC = () => {
   }, [expanded])
 
   const resetPanel = () => {
+    clearCustomModelUrlDraft()
     setExpanded(false)
     setUrl('')
     setFeedback(null)
@@ -512,6 +584,7 @@ export const CustomModelAddCard: React.FC = () => {
     const res = await addCustomModel(trimmed)
     setSniffing(false)
     if (res.ok) {
+      clearCustomModelUrlDraft()
       toast.success(t('已成功添加到自定义模型列表中'))
       setFeedback({ type: 'success', message: t('嗅探完成，已加入下方自定义模型列表') })
       setUrl('')
@@ -669,7 +742,7 @@ export const CustomModelAddCard: React.FC = () => {
                 <CustomModelRowItem
                   key={`${model.id}@${model.source}`}
                   model={model}
-                  onOpenConfig={m => setDrawerModel(m)}
+                  onOpenConfig={handleOpenDrawer}
                 />
               ))}
             </div>
@@ -677,18 +750,20 @@ export const CustomModelAddCard: React.FC = () => {
         )}
       </div>
 
-      {/* 模型专属启动参数滑出侧边栏抽屉 */}
-      <ModelParamDrawer
-        isOpen={Boolean(drawerModel)}
-        model={drawerModel}
-        isCurrentRunning={
-          drawerModel
-            ? activeModelKey === `${drawerModel.id}@${drawerModel.source}` &&
+      {/* 模型专属启动参数滑出侧边栏抽屉（按需懒加载，仅打开时拉取独立 chunk） */}
+      {drawerModel && (
+        <Suspense fallback={null}>
+          <ModelParamDrawer
+            isOpen={Boolean(drawerModel)}
+            model={drawerModel}
+            isCurrentRunning={
+              activeModelKey === `${drawerModel.id}@${drawerModel.source}` &&
               (engineRunStatus === 'ready' || engineRunStatus === 'processing')
-            : false
-        }
-        onClose={handleCloseDrawer}
-      />
+            }
+            onClose={handleCloseDrawer}
+          />
+        </Suspense>
+      )}
     </Card>
   )
 }

@@ -8,9 +8,11 @@ import { formatBackendLabel, formatBackendMessage } from '../../lib/backend-i18n
 import { t } from '../../languages'
 
 export const HardwareCard: React.FC = () => {
-  const { engineStatus, loading } = useEngineStore()
-  const hw = engineStatus?.hardware
-  const downgradeInfo = engineStatus?.downgrade_info
+  const hw = useEngineStore(s => s.engineStatus?.hardware)
+  const downgradeInfo = useEngineStore(s => s.engineStatus?.downgrade_info)
+  const vramUsageMb = useEngineStore(s => s.engineStatus?.vram_usage_mb)
+  const activeBackend = useEngineStore(s => s.engineStatus?.active_backend)
+  const loading = useEngineStore(s => s.loading)
   const isDriverOutdated = downgradeInfo?.reason === 'GPU_DRIVER_OUTDATED'
 
   const openExternal = (url: string) => {
@@ -131,14 +133,14 @@ export const HardwareCard: React.FC = () => {
               <span className="text-base font-bold text-foreground">
                 {hw?.total_vram_gb !== undefined ? `${Number(hw.total_vram_gb.toFixed(1))} GB` : '--'}
               </span>
-              {engineStatus?.vram_usage_mb != null && typeof engineStatus.vram_usage_mb === 'number' && (
+              {vramUsageMb != null && typeof vramUsageMb === 'number' && (
                 <span className="text-xs font-semibold text-muted-foreground">
-                  {t('(已用 {used} MB)', { used: Math.round(engineStatus.vram_usage_mb) })}
+                  {t('(已用 {used} MB)', { used: Math.round(vramUsageMb) })}
                 </span>
               )}
             </div>
             <span className="text-[10px] text-muted-foreground font-medium mt-1 truncate">
-              {t('当前活动后端')}: <strong className="text-primary uppercase">{formatActiveBackend(engineStatus?.active_backend, hw?.best_tier)}</strong>
+              {t('当前活动后端')}: <strong className="text-primary uppercase">{formatActiveBackend(activeBackend, hw?.best_tier)}</strong>
             </span>
           </div>
         </Card>

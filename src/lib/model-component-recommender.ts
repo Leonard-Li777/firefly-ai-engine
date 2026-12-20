@@ -1,6 +1,6 @@
 import { HardwareSpec, ModelItem } from '../api/types'
 import { t } from '../languages'
-import { estimateRequiredVRAM, parseSizeToGB } from './model-metadata-service'
+import { estimateRequiredVRAM, parseSizeToGB } from './model-size-utils'
 
 export interface ComponentItemDetail {
   id: 'main' | 'mmproj' | 'dspark' | 'draft'

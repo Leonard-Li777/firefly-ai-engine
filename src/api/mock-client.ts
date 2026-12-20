@@ -7,7 +7,10 @@ import {
   RuntimeParams,
   ModelParamsResponse,
   StartModelDownloadOptions,
-  UiIntentConsumeResponse
+  UiIntentConsumeResponse,
+  EngineLogsQueryOptions,
+  EngineLogsResponse,
+  LogEntry
 } from './types'
 import { IEngineApiClient } from './client'
 import { modelMetadataService } from '../lib/model-metadata-service'
@@ -554,6 +557,8 @@ export class MockApiClient implements IEngineApiClient {
     return { status: 'ok' }
   }
 
+  private mockLogEpochCounter = 0
+  private mockLogEpoch = '1734630000123456789'
   private mockLogs: string[] = [
     `[cmd] "llama-server.exe" --host 127.0.0.1 --model "D:\\AI_Models\\hub\\models\\unsloth\\Qwen3.5-0.8B-GGUF\\qwen3.5-0.8b-instruct-ud-q4_k_xl.gguf" --port 38400 --ctx-size 4096 --alias unsloth/Qwen3.5-0.8B-GGUF:UD-Q4_K_XL --jinja --no-context-shift --load-mode auto --repeat-penalty 1.1 --parallel 1 --reasoning off --reasoning-format none --reasoning-budget 0 --chat-template "{% for message in messages %}{{'<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>\\n'}}{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}" -fa off --n-gpu-layers 24 --batch-size 512 --ubatch-size 256 -t 6`,
     '[stdout] system_info: n_threads = 6 / 16 | AVX = 1 | AVX_VNNI = 0 | AVX2 = 1 | FMA = 1 | NEON = 0 | ARM_FMA = 0 | F16C = 1 | FP16_VA = 0 | WASM_SIMD = 0 | BLAS = 1 | SSE3 = 1 | SSSE3 = 1 | VSX = 0 | MATMUL_INT8 = 0 | LLAMAFILE = 1 |',
@@ -601,12 +606,46 @@ export class MockApiClient implements IEngineApiClient {
     return { success: true, message: '服务已停止' }
   }
 
-  async getEngineLogs(): Promise<{ logs: string[] }> {
-    return { logs: [...this.mockLogs] }
+  async getEngineLogs(options?: EngineLogsQueryOptions): Promise<EngineLogsResponse> {
+    const allEntries: LogEntry[] = this.mockLogs.map((line, index) => ({
+      seq: index + 1,
+      line
+    }))
+    const nextSeq = allEntries.length
+    if (options?.sinceSeq === undefined) {
+      return {
+        logs: [...this.mockLogs],
+        entries: allEntries,
+        next_seq: nextSeq,
+        epoch: this.mockLogEpoch,
+        reset: false
+      }
+    }
+    const epochMismatch =
+      Boolean(options.sinceEpoch) && options.sinceEpoch !== this.mockLogEpoch
+    if (epochMismatch) {
+      return {
+        logs: [...this.mockLogs],
+        entries: allEntries,
+        next_seq: nextSeq,
+        epoch: this.mockLogEpoch,
+        reset: true
+      }
+    }
+    const delta = allEntries.filter(entry => entry.seq > options.sinceSeq!)
+    return {
+      logs: delta.map(entry => entry.line),
+      entries: delta,
+      next_seq: nextSeq,
+      epoch: this.mockLogEpoch,
+      reset: false
+    }
   }
 
   async clearEngineLogs(): Promise<{ success: boolean }> {
     this.mockLogs = []
+    this.mockLogEpochCounter += 1
+    this.mockLogEpoch = `17346300001234567${String(89 + this.mockLogEpochCounter)}`
     return { success: true }
   }
 

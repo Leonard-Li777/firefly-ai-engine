@@ -124,4 +124,44 @@ describe('useWindowVisibility 托盘隐藏与页面可见性联动', () => {
     expect(result.current).toBe(false)
     expect(document.documentElement.classList.contains(WINDOW_HIDDEN_CLASS)).toBe(true)
   })
+
+  it('Tauri 环境下 window.focus 兜底复核 is_main_window_visible，防止事件遗漏导致永久隐藏', async () => {
+    ;(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    mockInvoke.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+
+    const { result } = renderHook(() => useWindowVisibility())
+    await waitFor(() => {
+      expect(result.current).toBe(false)
+    })
+    expect(document.documentElement.classList.contains(WINDOW_HIDDEN_CLASS)).toBe(true)
+
+    // 模拟系统窗口获焦但未收到 Tauri 事件：focus 触发 is_main_window_visible 复核并恢复可见
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => {
+      expect(result.current).toBe(true)
+    })
+    expect(mockInvoke).toHaveBeenCalledTimes(2)
+    expect(document.documentElement.classList.contains(WINDOW_HIDDEN_CLASS)).toBe(false)
+  })
+
+  it('Tauri 环境下 document visibilitychange 切回 visible 时复核 is_main_window_visible', async () => {
+    ;(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    mockInvoke.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+
+    const { result } = renderHook(() => useWindowVisibility())
+    await waitFor(() => {
+      expect(result.current).toBe(false)
+    })
+
+    act(() => {
+      setDocumentVisibilityState('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => {
+      expect(result.current).toBe(true)
+    })
+    expect(mockInvoke).toHaveBeenCalledTimes(2)
+  })
 })

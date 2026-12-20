@@ -258,3 +258,31 @@ export interface UiIntentRecord {
 export interface UiIntentConsumeResponse {
   intent: UiIntentRecord | null
 }
+
+/**
+ * 增量日志单条记录（GET /api/engine/logs）
+ */
+export interface LogEntry {
+  seq: number
+  line: string
+}
+
+/**
+ * 增量日志查询参数（sinceEpoch 必须为字符串，严禁转 Number 以免 64 位纳秒时间戳丢失精度）
+ */
+export interface EngineLogsQueryOptions {
+  sinceSeq?: number
+  sinceEpoch?: string
+}
+
+/**
+ * GET /api/engine/logs 响应契约（兼容旧版全量 logs 字段与新版增量 entries/next_seq/epoch/reset）
+ */
+export interface EngineLogsResponse {
+  logs: string[]
+  entries?: LogEntry[]
+  next_seq?: number
+  epoch?: string
+  reset?: boolean
+  file?: string
+}

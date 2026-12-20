@@ -18,7 +18,14 @@ import {
 import { t } from '../../languages'
 
 export const EngineTable: React.FC = () => {
-  const { engineList, fetchEngineList, switchEngine, deleteEngine, switchingBackend, engineStatus } = useEngineStore()
+  const engineList = useEngineStore(s => s.engineList)
+  const fetchEngineList = useEngineStore(s => s.fetchEngineList)
+  const switchEngine = useEngineStore(s => s.switchEngine)
+  const deleteEngine = useEngineStore(s => s.deleteEngine)
+  const switchingBackend = useEngineStore(s => s.switchingBackend)
+  const currentBackend = useEngineStore(s => s.engineStatus?.active_backend || '')
+  const hw = useEngineStore(s => s.engineStatus?.hardware)
+  const port = useEngineStore(s => s.engineStatus?.port || 38400)
   const engineTableFocusSeq = useEngineStore(s => s.engineTableFocusSeq)
   const { state: downloadState, startDownload } = useEngineDownload()
   const [deletingBackend, setDeletingBackend] = useState<string | null>(null)
@@ -44,8 +51,6 @@ export const EngineTable: React.FC = () => {
   }, [])
 
   // 当前引擎：后端未上报（如从未下载任何引擎）时为空串，不硬编码兜底，UI 不标记任何"当前引擎"
-  const currentBackend = engineStatus?.active_backend || ''
-  const hw = engineStatus?.hardware
   const isDarwin = hw?.os_platform === 'darwin' || (typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent))
 
   // 1:1 复刻 Desktop getGpuVendor 逻辑
@@ -87,7 +92,7 @@ export const EngineTable: React.FC = () => {
           </p>
         </div>
         <Badge variant="outline" className="text-[11px] font-semibold h-6 self-start sm:self-auto shrink-0 border-border/60">
-          {t('基准端口: {port}', { port: engineStatus?.port || 38400 })}
+          {t('基准端口: {port}', { port })}
         </Badge>
       </div>
 

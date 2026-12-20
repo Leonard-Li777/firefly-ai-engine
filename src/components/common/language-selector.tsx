@@ -6,7 +6,8 @@ import { syncEngineLanguage } from '../../lib/language-sync'
 import { useEngineStore } from '../../stores/engine-store'
 
 export const LanguageSelector: React.FC = () => {
-  const { fetchModels, fetchEngineStatus } = useEngineStore()
+  const fetchModels = useEngineStore(s => s.fetchModels)
+  const fetchEngineStatus = useEngineStore(s => s.fetchEngineStatus)
 
   const handleLanguageChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const lang = e.target.value as SupportedLanguage

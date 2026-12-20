@@ -5,7 +5,6 @@ import { useEngineStore } from './engine-store'
 import { captureEvent } from '../lib/posthog'
 import { t } from '../languages'
 import { toast } from '../components/common/Toast'
-import { modelMetadataService } from '../lib/model-metadata-service'
 
 export interface ModelDownloadState {
   isDownloading: boolean
@@ -159,14 +158,18 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
 
   startDownload: async (modelId, options = {}) => {
     if (!modelId) return
-    const source = options.source || 'modelscope'
-    const quantization = options.quantization
     const current = get().tasks[modelId]
 
     // 避免重复启动同一模型的下载任务
     if (current?.isDownloading && current.status === 'downloading') {
       return
     }
+
+    // 区域探测单点闸口：下载发起前确保区域探测就绪（带 24h 缓存与 3s 超时 fail-open）
+    await useEngineStore.getState().ensureRegionDetected()
+
+    const source = options.source || 'modelscope'
+    const quantization = options.quantization
 
     const initialTaskState: ModelDownloadState = {
       modelId,
@@ -198,7 +201,8 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
     options.onDownloadStart?.()
     captureEvent('开始下载模型', { modelId, source })
 
-    // 若未显式传入伴随模型门控与标签，从元数据底表中补齐
+    // 若未显式传入伴随模型门控与标签，按需加载元数据底表并补齐
+    const { modelMetadataService } = await import('../lib/model-metadata-service')
     const meta = modelMetadataService.getModelById(modelId, undefined, source)
     const isMultiModal = options.isMultiModal !== undefined ? options.isMultiModal : meta?.isMultiModal
     const mmproj = options.mmproj !== undefined ? options.mmproj : meta?.mmproj

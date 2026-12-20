@@ -169,23 +169,33 @@ html:lang(ru) :where(button span, .badge, th) {
 @keyframes model-row-breathe {
   0%,
   100% {
-    box-shadow: 0 0 0 1px color-mix(in oklab, var(--primary) 45%, transparent),
-      0 0 0 0 color-mix(in oklab, var(--primary) 30%, transparent);
+    opacity: 0.25;
   }
   50% {
-    box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 75%, transparent),
-      0 0 18px 4px color-mix(in oklab, var(--primary) 35%, transparent);
+    opacity: 0.85;
   }
 }
 
 .model-row-highlight {
-  animation: model-row-breathe 1600ms ease-in-out infinite;
+  position: relative;
   background-color: color-mix(in oklab, var(--primary) 8%, transparent);
 }
 
+.model-row-highlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 75%, transparent),
+    0 0 18px 4px color-mix(in oklab, var(--primary) 35%, transparent);
+  animation: model-row-breathe 1600ms ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .model-row-highlight {
+  .model-row-highlight::after {
     animation: none;
+    opacity: 0.85;
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 75%, transparent);
   }
 }

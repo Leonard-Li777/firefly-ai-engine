@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { Suspense, useState, useEffect, useMemo, useCallback } from 'react'
 import {
   Download,
   Check,
@@ -47,8 +47,11 @@ import { formatBackendLabel } from '../../lib/backend-i18n'
 import { sortModels, EnrichedModelItem } from '../../lib/model-sorting'
 import { getDisplayRelativeModelPath } from '../../lib/path-utils'
 import { ModelResolver, matchEngineModel } from '../../lib/model-resolver'
-import { ModelParamDrawer } from './model-param-drawer'
 import { useShallow } from 'zustand/react/shallow'
+
+const ModelParamDrawer = React.lazy(() =>
+  import('./model-param-drawer').then(m => ({ default: m.ModelParamDrawer }))
+)
 import { RuntimeParams } from '../../api/types'
 import { recommendComponentsForModel } from '../../lib/model-component-recommender'
 import { ModelDownloadPopover } from './model-download-popover'
@@ -164,7 +167,8 @@ interface ModelRowProps {
     modelId: string,
     source?: string,
     localPath?: string,
-    modelName?: string
+    modelName?: string,
+    isEmbedding?: boolean
   ) => Promise<boolean | void>
   onOpenConfig: (model: ModelItem) => void
   /** 模型下载提交前的联动回调（PRD-0043：联动提交引擎包下载并提示双 tab 进度） */
@@ -178,7 +182,7 @@ interface ModelRowProps {
  * 「已激活」状态条、描述、本地路径、状态与操作按钮各自独占整行子行，互不挤压。
  * 下载进行中以整行子区块展开进度条。
  */
-const ModelRowItem: React.FC<ModelRowProps> = ({
+const ModelRowItemInner: React.FC<ModelRowProps> = ({
   model,
   isCurrent,
   isActiveModel = false,
@@ -190,7 +194,9 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
   onDownloadSubmit,
   onDownloadCompleted
 }) => {
-  const { fetchModels, modelsDir } = useEngineStore()
+  // 细粒度原子 selector：避免 Footer 每 2.5s 轮询 engineStatus 引起 30+ 模型行级联重渲染
+  const fetchModels = useEngineStore(s => s.fetchModels)
+  const modelsDir = useEngineStore(s => s.modelsDir)
   const hardware = useEngineStore(useShallow(s => s.engineStatus?.hardware ?? null))
   const saveModelParams = useEngineStore(s => s.saveModelParams)
 
@@ -426,7 +432,7 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
   const handleActivate = async () => {
     try {
       setIsActivating(true)
-      await onActivate(model.id, model.source, resolvedLocalPath, model.name)
+      await onActivate(model.id, model.source, resolvedLocalPath, model.name, model.isEmbedding)
     } finally {
       setIsActivating(false)
     }
@@ -1009,6 +1015,9 @@ const ModelRowItem: React.FC<ModelRowProps> = ({
   )
 }
 
+export const ModelRowItem = React.memo(ModelRowItemInner)
+ModelRowItem.displayName = 'ModelRowItem'
+
 /**
  * 分组区块：标题行（图标 + 标题 + 计数）+ 边框包裹的表格化行列表。
  * `collapsible` 分组默认收起，标题右侧提供「展开/收起」开关（用于「显存不足 · 不可下载」）。
@@ -1117,12 +1126,30 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
   const currentModelPath = useEngineStore(s => s.engineStatus?.current_model)
   const engineRunStatus = useEngineStore(s => s.engineStatus?.status)
   const totalVramGB = useEngineStore(s => s.engineStatus?.hardware?.total_vram_gb)
-  const hardware = useEngineStore(s => s.engineStatus?.hardware ?? null)
+  const hardware = useEngineStore(useShallow(s => s.engineStatus?.hardware ?? null))
   const [activeSource, setActiveSource] = useState<ModelSource>(focusSource || 'modelscope')
   const [showRecommendedOnly, setShowRecommendedOnly] = useState<boolean>(true)
   const [drawerModel, setDrawerModel] = useState<ModelItem | null>(null)
-  /** 抽屉关闭回调必须保持引用稳定，否则 ModelParamDrawer 的 React.memo 会失效（父级每次重渲染都会重跑整个抽屉） */
+  /** 抽屉打开/关闭与激活回调必须保持引用稳定，否则 ModelRowItem 与 ModelParamDrawer 的 React.memo 会失效 */
+  const handleOpenDrawer = useCallback((targetModel: ModelItem) => setDrawerModel(targetModel), [])
   const handleCloseDrawer = useCallback(() => setDrawerModel(null), [])
+  const handleActivateModel = useCallback(
+    async (
+      id: string,
+      source?: string,
+      localPath?: string,
+      modelName?: string,
+      isEmbedding?: boolean
+    ) => {
+      await switchModel(id, source, localPath, modelName, isEmbedding)
+    },
+    [switchModel]
+  )
+
+  // 模型列表页首次挂载时非阻塞预热区域探测（不阻塞渲染与首屏）
+  useEffect(() => {
+    void useEngineStore.getState().ensureRegionDetected()
+  }, [])
   /** 当前处于呼吸高亮状态的模型行 key（`${id}@${source}`） */
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null)
   /** 下载完成后等待滚回「已下载模型」区块并聚焦的模型 key */
@@ -1447,10 +1474,8 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
         isEx={model.isEx}
         highlighted={highlightedKey === modelKey}
         autoFocusActivate={autoFocusKey === modelKey}
-        onActivate={async (id, source, localPath, modelName) => {
-          await switchModel(id, source, localPath, modelName || model.name, model.isEmbedding)
-        }}
-        onOpenConfig={targetModel => setDrawerModel(targetModel)}
+        onActivate={handleActivateModel}
+        onOpenConfig={handleOpenDrawer}
         onDownloadSubmit={handleModelDownloadSubmit}
         onDownloadCompleted={handleModelDownloadCompleted}
       />
@@ -1743,19 +1768,21 @@ export const ModelListPanel: React.FC<ModelListPanelProps> = ({
         </TabsContent>
       </Tabs>
 
-      {/* 模型专属启动参数滑出侧边栏抽屉 */}
-      <ModelParamDrawer
-        isOpen={!!drawerModel}
-        model={drawerModel}
-        isCurrentRunning={
-          drawerModel
-            ? (activeModelKey === `${drawerModel.id}@${drawerModel.source}` ||
+      {/* 模型专属启动参数滑出侧边栏抽屉（按需懒加载，仅打开时拉取独立 chunk） */}
+      {drawerModel && (
+        <Suspense fallback={null}>
+          <ModelParamDrawer
+            isOpen={!!drawerModel}
+            model={drawerModel}
+            isCurrentRunning={
+              (activeModelKey === `${drawerModel.id}@${drawerModel.source}` ||
                 matchEngineModel(drawerModel, currentModelPath)) &&
               (engineRunStatus === 'ready' || engineRunStatus === 'processing')
-            : false
-        }
-        onClose={handleCloseDrawer}
-      />
+            }
+            onClose={handleCloseDrawer}
+          />
+        </Suspense>
+      )}
     </Card>
   )
 }

@@ -1,6 +1,6 @@
 // @doc-anchor: docs/developer/standards/path-normalization-guideline.md#45-ai-engine-跨端解析与删除域appsfirefly-ai-engine
 import { ModelItem, ModelResolution, EngineStatusResponse } from '../api/types'
-import { estimateRequiredVRAM } from './model-metadata-service'
+import { estimateRequiredVRAM } from './model-size-utils'
 import { isWindowsPlatform } from './path-utils'
 
 /**

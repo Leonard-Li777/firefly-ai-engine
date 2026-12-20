@@ -11,11 +11,10 @@ import { t } from '../../languages'
  * 从仪表盘视图抽离为独立页面，提供 OpenAI 兼容端点的展示与复制
  */
 export const ThirdPartyApiView: React.FC = () => {
-  const { engineStatus } = useEngineStore()
+  const port = useEngineStore(s => s.engineStatus?.port || 38400)
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null)
 
   // 复制对外服务 URL
-  const port = engineStatus?.port || 38400
   const apiBaseUrl = `http://127.0.0.1:${port}/v1`
   const chatCompletionsUrl = `http://127.0.0.1:${port}/v1/chat/completions`
 
