@@ -61,7 +61,7 @@ new file mode 100644
 index 0000000..7af511c
 --- /dev/null
 +++ b/runtime/gguf/wemm_embed_server.cpp
-@@ -0,0 +1,750 @@
+@@ -0,0 +1,778 @@
 +#ifdef _WIN32
 +#ifndef WIN32_LEAN_AND_MEAN
 +#define WIN32_LEAN_AND_MEAN
@@ -103,6 +103,7 @@ index 0000000..7af511c
 +#include <sstream>
 +#include <stdexcept>
 +#include <string>
++#include <system_error>
 +#include <thread>
 +#include <vector>
 +
@@ -358,6 +359,7 @@ index 0000000..7af511c
 +            args.insert(args.end(), {"-ss", ss_pre.str()});
 +        }
 +        args.insert(args.end(), {
++            "-fflags", "+discardcorrupt", "-err_detect", "ignore_err",
 +            "-i", canonical_src,
 +            "-ss", ss_post.str(), "-t", ss_dur.str(),
 +            "-map", "0:v:0", "-map", "0:a?",
@@ -378,10 +380,36 @@ index 0000000..7af511c
 +    args.push_back(dst);
 +
 +    try {
++        std::error_code rm_ec;
++        fs::remove(dst, rm_ec);
 +        wemm_video::pipe_process proc(args, log_path);
 +        proc.capture();
-+        return fs::is_regular_file(dst) && fs::file_size(dst) > 0;
++        if (!fs::is_regular_file(dst) || fs::file_size(dst) == 0) {
++            return false;
++        }
++        if (!reencode) {
++            std::ifstream log_in(log_path, std::ios::binary);
++            if (log_in) {
++                constexpr size_t kMaxLogScanBytes = 64 * 1024;
++                std::string log_text(kMaxLogScanBytes, '\0');
++                log_in.read(&log_text[0], static_cast<std::streamsize>(log_text.size()));
++                log_text.resize(static_cast<size_t>(log_in.gcount()));
++                for (char & ch : log_text) {
++                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
++                }
++                if (log_text.find("corrupt") != std::string::npos ||
++                    log_text.find("invalid nal") != std::string::npos ||
++                    log_text.find("partial file") != std::string::npos ||
++                    log_text.find("invalid data") != std::string::npos) {
++                    fs::remove(dst, rm_ec);
++                    return false;
++                }
++            }
++        }
++        return true;
 +    } catch (...) {
++        std::error_code rm_ec;
++        fs::remove(dst, rm_ec);
 +        return false;
 +    }
 +}
