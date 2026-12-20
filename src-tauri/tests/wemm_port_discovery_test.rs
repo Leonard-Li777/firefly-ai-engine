@@ -225,7 +225,7 @@ fn test_server_args_audio_flag_separation() {
         38421,
         Path::new("model.gguf"),
         Path::new("mmproj.gguf"),
-        Path::new("audio.gguf"),
+        Some(Path::new("audio.gguf")),
         "inst-embed-1",
         1234,
     );
@@ -239,7 +239,7 @@ fn test_server_args_audio_flag_separation() {
         38441,
         Path::new("video.gguf"),
         Path::new("mmproj.gguf"),
-        Path::new("audio-proj.gguf"),
+        Some(Path::new("audio-proj.gguf")),
         "inst-video-1",
         1234,
     );
