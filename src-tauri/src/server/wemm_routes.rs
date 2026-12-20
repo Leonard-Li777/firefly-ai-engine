@@ -1899,6 +1899,7 @@ mod tests {
                 free_ram_mb: 16384,
                 pressure: MemoryPressureLevel::Normal,
                 sampled_at_ms: now_unix_ms(),
+                stale: false,
             }
         }
 
@@ -1964,6 +1965,10 @@ mod tests {
             model_meta_dirs: Arc::new(Vec::new()),
             app_handle: None,
             ui_intent: Arc::new(Mutex::new(None)),
+            models_dir_op_lock: Arc::new(tokio::sync::Mutex::new(())),
+            engine_extract_lock: Arc::new(tokio::sync::Mutex::new(())),
+            custom_models_rev: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            model_scan_coordinator: Arc::new(crate::server::api::ModelScanCoordinator::new()),
         };
 
         let app = wemm_routes().with_state(state);

@@ -121,6 +121,7 @@ impl PlatformProbe for MockProbe {
             free_ram_mb: 20000,
             pressure: MemoryPressureLevel::Normal,
             sampled_at_ms: 1_700_000_000_000,
+            stale: false,
         }
     }
     fn prove_reclaim(&self, _pids: &[u32]) -> VramReclaimProof {

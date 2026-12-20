@@ -16,7 +16,9 @@ pub use focus_job::{
 pub use gguf_parser::GgufMetadata;
 pub use log_store::RuntimeLogStore;
 pub use param_builder::{EngineParams, ModelInfo, ParamBuilder};
-pub use process_guard::{ProcessError, ProcessEvent, ProcessGuard, ProcessStatus};
+pub use process_guard::{
+    LogEntry, LogSnapshot, ProcessError, ProcessEvent, ProcessGuard, ProcessStatus, StopOutcome,
+};
 pub use scheduler::{EngineScheduler, InstalledEngine};
 pub use wemm_runner::{
     EngineSseWeMMSummary, RuntimeSlotErrorCode, StatusChangeNotifier, WeMMErrorKind, WeMMFocusJob,
@@ -407,6 +409,26 @@ impl EngineCoordinator {
     }
 
     /// 崩溃自愈守护任务
+    /// 同步强杀全部托管子进程（仅限本实例各 ProcessGuard 当前代次 Job Object / PID，
+    /// 供 S5 5 秒硬看门狗、runtime 关闭回退及退出兜底调用，严禁调用无差别 `kill_stale_llama_servers(None)`）
+    pub fn force_kill_all_sync(&self) {
+        self.guard.force_kill_sync();
+        self.embedding_guard.force_kill_sync();
+        self.diffusion_guard.force_kill_sync();
+        self.audio_guard.force_kill_sync();
+    }
+
+    /// 同步有界刷盘全部运行时日志存储（供 S5 优雅停机编排器调用）
+    pub fn flush_all_logs_sync(&self, timeout: Duration) -> bool {
+        let mut all_ok = true;
+        all_ok &= self.guard.flush_logs(timeout);
+        all_ok &= self.embedding_guard.flush_logs(timeout);
+        all_ok &= self.diffusion_guard.flush_logs(timeout);
+        all_ok &= self.audio_guard.flush_logs(timeout);
+        all_ok
+    }
+
+    /// 后台崩溃自愈守护任务（事件驱动：先 `subscribe()` 再查状态，彻底移除 2s 轮询）。
     ///
     /// 目标：**任何一次请求失败或 llama-server 崩溃，都不应升级为「整个引擎不可用」**。
     /// 宿主进程保持存活，只重建失败的子进程；连续崩溃到上限才停在 Failed，
@@ -419,23 +441,20 @@ impl EngineCoordinator {
         const MAX_AUTO_RESTARTS: u32 = 3;
         /// 稳定运行多久后把重试计数清零
         const STABLE_RUN: Duration = Duration::from_secs(60);
-        /// 轮询间隔
-        const TICK: Duration = Duration::from_secs(2);
 
         let weak = Arc::downgrade(this);
+        // 铁律：先 subscribe() 再查初始状态，避免间隙漏事件
+        let mut rx = this.guard.subscribe();
+
         tokio::spawn(async move {
             let mut attempts: u32 = 0;
             let mut last_attempt: Option<Instant> = None;
             let mut stable_since: Option<Instant> = None;
 
             loop {
-                tokio::time::sleep(TICK).await;
-                // 协调器已销毁（进程退出）则结束守护
                 let Some(coord) = weak.upgrade() else { break };
-
                 let status = coord.guard.status().await;
 
-                // 稳定运行计数：跑够一段时间说明这次启动是健康的，清零历史崩溃次数
                 if status == ProcessStatus::Running {
                     match stable_since {
                         None => stable_since = Some(Instant::now()),
@@ -449,73 +468,120 @@ impl EngineCoordinator {
                         }
                         _ => {}
                     }
-                    continue;
-                }
-                stable_since = None;
+                } else {
+                    stable_since = None;
 
-                // 只处理「子进程意外退出」；启动前的校验类失败（模型缺失等）重试无意义
-                if !coord.guard.is_crashed() {
-                    continue;
-                }
-                if status != ProcessStatus::Failed {
-                    // 崩溃后被用户主动停止（Stopped）等场景：清标记，不擅自拉起
-                    coord.guard.clear_crash_flag();
-                    continue;
-                }
-                if attempts >= MAX_AUTO_RESTARTS {
-                    tracing::warn!(
-                        "llama-server 连续异常退出 {} 次，已停止自动重启（请查看运行日志定位原因）",
-                        attempts
-                    );
-                    coord.guard.clear_crash_flag();
-                    continue;
-                }
+                    if coord.guard.is_crashed() {
+                        if status != ProcessStatus::Failed {
+                            coord.guard.clear_crash_flag();
+                        } else if attempts >= MAX_AUTO_RESTARTS {
+                            tracing::warn!(
+                                "llama-server 连续异常退出 {} 次，已停止自动重启（请查看运行日志定位原因）",
+                                attempts
+                            );
+                            coord.guard.clear_crash_flag();
+                        } else {
+                            let backoff = Duration::from_secs(match attempts {
+                                0 => 3,
+                                1 => 8,
+                                _ => 20,
+                            });
+                            let need_wait = last_attempt
+                                .map(|t| backoff.saturating_sub(t.elapsed()))
+                                .unwrap_or(Duration::ZERO);
+                            if !need_wait.is_zero() {
+                                tokio::time::sleep(need_wait).await;
+                            }
 
-                // 指数退避：3s / 8s / 20s
-                let backoff = Duration::from_secs(match attempts {
-                    0 => 3,
-                    1 => 8,
-                    _ => 20,
-                });
-                if let Some(t) = last_attempt {
-                    if t.elapsed() < backoff {
-                        continue;
+                            coord.guard.clear_crash_flag();
+                            attempts += 1;
+                            last_attempt = Some(Instant::now());
+                            tracing::warn!(
+                                "检测到 llama-server 意外退出，{}s 后自动重启（第 {}/{} 次）",
+                                backoff.as_secs(),
+                                attempts,
+                                MAX_AUTO_RESTARTS
+                            );
+                            coord
+                                .guard
+                                .append_log(format!(
+                                    "[guard] 检测到推理进程意外退出，{}s 后自动重启（第 {}/{} 次）",
+                                    backoff.as_secs(),
+                                    attempts,
+                                    MAX_AUTO_RESTARTS
+                                ))
+                                .await;
+
+                            tokio::time::sleep(backoff).await;
+
+                            if coord.guard.status().await == ProcessStatus::Failed {
+                                match coord.start_service().await {
+                                    Ok(()) => {
+                                        tracing::info!("崩溃自愈成功：llama-server 已重新拉起");
+                                        stable_since = None;
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!("崩溃自愈失败（第 {} 次）: {}", attempts, e);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                     }
                 }
 
-                coord.guard.clear_crash_flag();
-                attempts += 1;
-                last_attempt = Some(Instant::now());
-                tracing::warn!(
-                    "检测到 llama-server 意外退出，{}s 后自动重启（第 {}/{} 次）",
-                    backoff.as_secs(),
-                    attempts,
-                    MAX_AUTO_RESTARTS
-                );
-                coord
-                    .guard
-                    .append_log(format!(
-                        "[guard] 检测到推理进程意外退出，{}s 后自动重启（第 {}/{} 次）",
-                        backoff.as_secs(),
-                        attempts,
-                        MAX_AUTO_RESTARTS
-                    ))
-                    .await;
+                // 释放强引用再进入事件等待，避免阻塞 EngineCoordinator 析构；
+                // 使用固定 sleep Future 在内层循环过滤高频 ProcessEvent::Log(_)，避免日志刷屏时反复重查状态或抖动定时器
+                let stable_reset_wait = if status == ProcessStatus::Running && attempts > 0 {
+                    stable_since.map(|since| STABLE_RUN.saturating_sub(since.elapsed()))
+                } else {
+                    None
+                };
+                drop(coord);
 
-                tokio::time::sleep(backoff).await;
-
-                // 退避期间状态可能被用户操作改变，重新确认后再拉起
-                if coord.guard.status().await != ProcessStatus::Failed {
-                    continue;
-                }
-                match coord.start_service().await {
-                    Ok(()) => {
-                        tracing::info!("崩溃自愈成功：llama-server 已重新拉起");
-                        stable_since = None;
+                let channel_closed = if let Some(wait_dur) = stable_reset_wait {
+                    let sleep = tokio::time::sleep(wait_dur);
+                    tokio::pin!(sleep);
+                    loop {
+                        tokio::select! {
+                            r = rx.recv() => {
+                                match r {
+                                    Ok(ProcessEvent::Log(_)) => continue,
+                                    Ok(ProcessEvent::Ready | ProcessEvent::Exited | ProcessEvent::FatalError(_)) => break false,
+                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                                        tracing::debug!(
+                                            "llama-server 崩溃看门狗广播滞后 {} 条，主动回查状态兜底",
+                                            skipped
+                                        );
+                                        break false;
+                                    }
+                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break true,
+                                }
+                            }
+                            _ = &mut sleep => {
+                                // 稳定运行重置窗口到期，下一轮循环清零 attempts
+                                break false;
+                            }
+                        }
                     }
-                    Err(e) => {
-                        tracing::warn!("崩溃自愈失败（第 {} 次）: {}", attempts, e);
+                } else {
+                    loop {
+                        match rx.recv().await {
+                            Ok(ProcessEvent::Log(_)) => continue,
+                            Ok(ProcessEvent::Ready | ProcessEvent::Exited | ProcessEvent::FatalError(_)) => break false,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                                tracing::debug!(
+                                    "llama-server 崩溃看门狗广播滞后 {} 条，主动回查状态兜底",
+                                    skipped
+                                );
+                                break false;
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break true,
+                        }
                     }
+                };
+                if channel_closed {
+                    break;
                 }
             }
         });
@@ -879,7 +945,12 @@ impl EngineCoordinator {
         // 2. 确定模型文件（优先使用当前运行指定或持久化的主语言模型）
         let active_model_lock = self.active_model.lock().await.clone()
             .or(active_lang_pref);
-        let all_ggufs = crate::server::api::collect_all_ggufs(&models_dir);
+        let scan_dir = models_dir.clone();
+        let all_ggufs = tokio::task::spawn_blocking(move || {
+            crate::server::api::collect_all_ggufs(&scan_dir)
+        })
+        .await
+        .unwrap_or_default();
 
         let model_path = if let Some(ref m) = active_model_lock {
             if let Some(matched_p) = crate::server::api::find_model_file(m, &models_dir, &all_ggufs) {
@@ -1268,7 +1339,12 @@ impl EngineCoordinator {
             let config = self.config.lock().await;
             config.models_dir.clone()
         };
-        let all_ggufs = crate::server::api::collect_all_ggufs(&models_dir);
+        let scan_dir = models_dir.clone();
+        let all_ggufs = tokio::task::spawn_blocking(move || {
+            crate::server::api::collect_all_ggufs(&scan_dir)
+        })
+        .await
+        .unwrap_or_default();
 
         // 1. 寻找物理模型文件
         let model_path = if let Some(ref m) = target_model {
@@ -1377,19 +1453,20 @@ impl EngineCoordinator {
         Self::spawn_embedding_crash_watchdog(self);
     }
 
-    /// 独立的 Embedding Worker 崩溃自愈守护任务（只重启 Embedding，绝对不影响 Language）
+    /// 独立的 Embedding Worker 崩溃自愈守护任务（事件驱动：先 `subscribe()` 再查状态，彻底移除 2s 轮询）
     fn spawn_embedding_crash_watchdog(this: &Arc<Self>) {
         const MAX_AUTO_RESTARTS: u32 = 3;
         const STABLE_RUN: Duration = Duration::from_secs(60);
-        const TICK: Duration = Duration::from_secs(2);
 
         let weak = Arc::downgrade(this);
+        // 铁律：先 subscribe() 再查初始状态，避免间隙漏事件
+        let mut rx = this.embedding_guard.subscribe();
+
         tokio::spawn(async move {
             let mut attempts: u32 = 0;
             let mut stable_since: Option<Instant> = None;
 
             loop {
-                tokio::time::sleep(TICK).await;
                 let Some(coord) = weak.upgrade() else { break };
                 let status = coord.embedding_guard.status().await;
 
@@ -1403,28 +1480,81 @@ impl EngineCoordinator {
                         }
                         _ => {}
                     }
-                    continue;
-                }
-                stable_since = None;
+                } else {
+                    stable_since = None;
 
-                if !coord.embedding_guard.is_crashed() {
-                    continue;
-                }
-                if status != ProcessStatus::Failed {
-                    coord.embedding_guard.clear_crash_flag();
-                    continue;
-                }
-                if attempts >= MAX_AUTO_RESTARTS {
-                    tracing::warn!("Embedding Worker 连续异常退出 {} 次，已停止自动重启", attempts);
-                    coord.embedding_guard.clear_crash_flag();
-                    continue;
+                    if coord.embedding_guard.is_crashed() {
+                        if status != ProcessStatus::Failed {
+                            coord.embedding_guard.clear_crash_flag();
+                        } else if attempts >= MAX_AUTO_RESTARTS {
+                            tracing::warn!(
+                                "Embedding Worker 连续异常退出 {} 次，已停止自动重启",
+                                attempts
+                            );
+                            coord.embedding_guard.clear_crash_flag();
+                        } else {
+                            attempts += 1;
+                            tracing::warn!(
+                                "检测到 Embedding Worker 崩溃，正在尝试第 {}/{} 次独立重启自愈...",
+                                attempts,
+                                MAX_AUTO_RESTARTS
+                            );
+                            coord.embedding_guard.clear_crash_flag();
+                            let last_model = coord.running_embedding_model.lock().await.clone();
+                            let _ = coord.start_embedding_worker_inner(last_model).await;
+                            continue;
+                        }
+                    }
                 }
 
-                attempts += 1;
-                tracing::warn!("检测到 Embedding Worker 崩溃，正在尝试第 {}/{} 次独立重启自愈...", attempts, MAX_AUTO_RESTARTS);
-                coord.embedding_guard.clear_crash_flag();
-                let last_model = coord.running_embedding_model.lock().await.clone();
-                let _ = coord.start_embedding_worker_inner(last_model).await;
+                let stable_reset_wait = if status == ProcessStatus::Running && attempts > 0 {
+                    stable_since.map(|since| STABLE_RUN.saturating_sub(since.elapsed()))
+                } else {
+                    None
+                };
+                drop(coord);
+
+                let channel_closed = if let Some(wait_dur) = stable_reset_wait {
+                    let sleep = tokio::time::sleep(wait_dur);
+                    tokio::pin!(sleep);
+                    loop {
+                        tokio::select! {
+                            r = rx.recv() => {
+                                match r {
+                                    Ok(ProcessEvent::Log(_)) => continue,
+                                    Ok(ProcessEvent::Ready | ProcessEvent::Exited | ProcessEvent::FatalError(_)) => break false,
+                                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                                        tracing::debug!(
+                                            "Embedding 崩溃看门狗广播滞后 {} 条，主动回查状态兜底",
+                                            skipped
+                                        );
+                                        break false;
+                                    }
+                                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break true,
+                                }
+                            }
+                            _ = &mut sleep => break false,
+                        }
+                    }
+                } else {
+                    loop {
+                        match rx.recv().await {
+                            Ok(ProcessEvent::Log(_)) => continue,
+                            Ok(ProcessEvent::Ready | ProcessEvent::Exited | ProcessEvent::FatalError(_)) => break false,
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                                tracing::debug!(
+                                    "Embedding 崩溃看门狗广播滞后 {} 条，主动回查状态兜底",
+                                    skipped
+                                );
+                                break false;
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break true,
+                        }
+                    }
+                };
+                if channel_closed {
+                    break;
+                }
             }
         });
     }
@@ -1437,7 +1567,12 @@ impl EngineCoordinator {
             (config.models_dir.clone(), config.custom_models.clone())
         };
 
-        let all_ggufs = crate::server::api::collect_all_ggufs(&models_dir);
+        let scan_dir = models_dir.clone();
+        let all_ggufs = tokio::task::spawn_blocking(move || {
+            crate::server::api::collect_all_ggufs(&scan_dir)
+        })
+        .await
+        .unwrap_or_default();
         let model_path_opt = crate::server::api::find_model_file(model_id, &models_dir, &all_ggufs);
 
         if let Some(model_path) = model_path_opt {

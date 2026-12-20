@@ -1,15 +1,16 @@
 // engine/process_guard.rs
 // llama-server 子进程守护器
-// 功能：进程生命周期管理 + 实时 stderr/stdout 监控 + 错误结构化分类
+// 功能：事件驱动进程生命周期管理（Windows Job Object + 无环锁序）+ 实时 stderr/stdout 监控 + 增量日志环形缓冲 + 错误结构化分类
 
 use anyhow::{anyhow, Result};
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{Mutex, Notify, broadcast};
+use tokio::sync::{broadcast, mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
 
 use crate::hardware::{DowngradeReason, DriverComplianceService};
@@ -40,11 +41,270 @@ pub struct ProcessError {
 pub enum ProcessEvent {
     Ready,
     FatalError(ProcessError),
+    /// 子进程已退出（供事件驱动崩溃看门狗立即唤醒，无需定时轮询）
+    Exited,
     Log(String),
 }
 
+/// 单条增量日志条目（S6 增量协议：`seq` 在锁内严格单调递增，<= 2^53 - 1）
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LogEntry {
+    pub seq: u64,
+    pub line: String,
+}
+
+/// 增量日志快照（供 `GET /api/engine/logs` 统一判定增量或全量回退）
+#[derive(Debug, Clone)]
+pub struct LogSnapshot {
+    pub entries: Vec<LogEntry>,
+    /// 当前已分配最大序号（空缓冲为 0）
+    pub next_seq: u64,
+    /// 当前内存环中保留的最老序号（空缓冲约定等于 `next_seq`）
+    pub oldest_retained: u64,
+    /// 跨进程唯一 epoch 字符串（清空或重启后必变，序列化为 JSON 字符串防 JS 53 位精度丢失）
+    pub epoch: String,
+}
+
+/// 子进程停止/回收三态报告（严禁将强杀伪造为已回收）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopOutcome {
+    /// 是否已向目标子进程发出终止信号（或进程已退出）
+    pub terminated: bool,
+    /// `child.wait()` 是否已真正返回并完成 OS 回收
+    pub reaped: bool,
+    /// stdout / stderr 异步管道是否已排空至 EOF
+    pub pipes_drained: bool,
+    /// 本次确实完成 OS 回收的 PID（未真正 reap 时为 None，严禁伪造）
+    pub reaped_pid: Option<u32>,
+}
+
 /// 内存环形日志缓冲上限（行）。与落盘文件互不影响：文件保留更长历史。
-const LOG_BUFFER_CAPACITY: usize = 2000;
+pub(crate) const LOG_BUFFER_CAPACITY: usize = 2000;
+
+/// 跨进程 epoch 种子递增器（确保同进程内多个 ProcessGuard 实例也拥有不同初始 epoch）
+static EPOCH_INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn initial_epoch_seed() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1);
+    let pid = std::process::id() as u64;
+    let inst = EPOCH_INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    // 保证非零且跨进程/跨实例唯一；序列化为十进制字符串规避 JS 53 位精度限制
+    let seed = nanos ^ pid.rotate_left(21) ^ inst.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    if seed == 0 { 1 } else { seed }
+}
+
+struct LogRingState {
+    entries: VecDeque<LogEntry>,
+    next_seq: u64,
+    epoch_num: u64,
+    epoch: String,
+}
+
+impl LogRingState {
+    fn new() -> Self {
+        let epoch_num = initial_epoch_seed();
+        Self {
+            entries: VecDeque::with_capacity(LOG_BUFFER_CAPACITY),
+            next_seq: 0,
+            epoch_num,
+            epoch: epoch_num.to_string(),
+        }
+    }
+
+    fn push(&mut self, line: String) {
+        // 严格单调递增（在环锁内分配）
+        self.next_seq = self.next_seq.saturating_add(1);
+        if self.entries.len() >= LOG_BUFFER_CAPACITY {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(LogEntry {
+            seq: self.next_seq,
+            line,
+        });
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.next_seq = 0;
+        self.epoch_num = self.epoch_num.wrapping_add(1);
+        if self.epoch_num == 0 {
+            self.epoch_num = 1;
+        }
+        self.epoch = self.epoch_num.to_string();
+    }
+
+    fn snapshot(&self) -> LogSnapshot {
+        let oldest_retained = self
+            .entries
+            .front()
+            .map(|e| e.seq)
+            .unwrap_or(self.next_seq);
+        LogSnapshot {
+            entries: self.entries.iter().cloned().collect(),
+            next_seq: self.next_seq,
+            oldest_retained,
+            epoch: self.epoch.clone(),
+        }
+    }
+}
+
+/// 监控协程控制指令
+#[derive(Debug, Clone, Copy)]
+enum MonitorControl {
+    StopGracefully,
+    KillNow,
+}
+
+/// 监控协程退出回报
+#[derive(Debug, Clone, Copy)]
+struct ExitReport {
+    reaped: bool,
+}
+
+/// 每代次独占的 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）
+///
+/// 随 `RunningProcess` 代次管理：关闭或终结本代次 Job 不会影响其他并发 Worker。
+#[cfg(windows)]
+struct OwnedJobHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+unsafe impl Send for OwnedJobHandle {}
+#[cfg(windows)]
+unsafe impl Sync for OwnedJobHandle {}
+
+#[cfg(windows)]
+impl OwnedJobHandle {
+    fn create_and_assign(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        };
+
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() || job == INVALID_HANDLE_VALUE {
+                warn!("创建代次 Windows Job Object 失败，回退锁内 PID 强杀");
+                return None;
+            }
+
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set_ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if set_ok == 0 {
+                warn!("配置代次 Windows Job Object KILL_ON_JOB_CLOSE 失败，回退锁内 PID 强杀");
+                CloseHandle(job);
+                return None;
+            }
+
+            let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+            if proc_handle.is_null() || proc_handle == INVALID_HANDLE_VALUE {
+                warn!(
+                    "打开子进程 pid={} 句柄失败，无法绑定代次 Job Object，回退锁内 PID 强杀",
+                    pid
+                );
+                CloseHandle(job);
+                return None;
+            }
+
+            let assign_ok = AssignProcessToJobObject(job, proc_handle);
+            CloseHandle(proc_handle);
+            if assign_ok == 0 {
+                warn!(
+                    "AssignProcessToJobObject(pid={}) 失败，平滑回退锁内 PID 强杀",
+                    pid
+                );
+                CloseHandle(job);
+                return None;
+            }
+
+            debug!("已将子进程 pid={} 绑定至代次 Windows Job Object (KILL_ON_JOB_CLOSE)", pid);
+            Some(OwnedJobHandle(job))
+        }
+    }
+
+    /// 同步终结整个代次 Job Object 内的进程树（严禁阻塞 wait）
+    fn terminate(&self) -> bool {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe { TerminateJobObject(self.0, 1) != 0 }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OwnedJobHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// 同步强杀单个 PID（仅在锁内短暂调用，严禁 wait/I/O）
+fn terminate_pid_sync(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+        };
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                return false;
+            }
+            let ok = TerminateProcess(handle, 1) != 0;
+            CloseHandle(handle);
+            ok
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) == 0 }
+    }
+}
+
+/// 当前运行中子进程的轻量句柄（存放在 `std::sync::Mutex` 内，锁内仅做字段读写与同步强杀）
+struct RunningProcess {
+    generation: u64,
+    pid: u32,
+    ctrl_tx: mpsc::UnboundedSender<MonitorControl>,
+    exit_rx: watch::Receiver<Option<ExitReport>>,
+    stdout_done_rx: watch::Receiver<bool>,
+    stderr_done_rx: watch::Receiver<bool>,
+    #[cfg(windows)]
+    job_handle: Option<OwnedJobHandle>,
+}
+
+impl RunningProcess {
+    /// 锁内同步强杀当前代次子进程（优先 Windows Job Object，失败回退 PID 强杀）
+    fn kill_sync(&self) -> bool {
+        #[cfg(windows)]
+        {
+            if let Some(ref job) = self.job_handle {
+                if job.terminate() {
+                    return true;
+                }
+            }
+        }
+        terminate_pid_sync(self.pid)
+    }
+}
 
 /// Windows NTSTATUS / Unix 信号退出码常量（跨平台权威归因）
 const WIN_STATUS_ILLEGAL_INSTRUCTION: i32 = 0xC000_001D_u32 as i32;
@@ -53,8 +313,10 @@ const WIN_STATUS_ENTRYPOINT_NOT_FOUND: i32 = 0xC000_0139_u32 as i32;
 const UNIX_SIGILL_SIGNAL: i32 = 4;
 const LINUX_SIGILL_EXIT_CODE: i32 = 132;
 
-/// `try_wait` 在退出码无特定归因时等待同代 `stderr` 管道排空的上限
+/// 退出码无特定归因时等待同代 `stderr` 管道排空的上限
 const STDERR_DRAIN_WAIT_TIMEOUT: Duration = Duration::from_millis(80);
+/// `stop()` 等待 stdout/stderr 管道排空至 EOF 的有界上限
+const PIPE_DRAIN_WAIT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// 格式化子进程退出状态（避免把 Rust `{:?}` 原始 `ExitStatus(ExitStatus(1))` 暴露到用户错误详情）
 pub(crate) fn format_exit_status_detail(code: Option<i32>, signal: Option<i32>) -> String {
@@ -132,14 +394,6 @@ pub(crate) fn take_matching_diagnostic(
 }
 
 /// 判定子进程退出是否属于「意外崩溃」
-///
-/// 两个条件缺一不可：
-/// - `my_generation == current_generation`：期间没有任何 start / stop 推进代次，
-///   说明没人主动换过进程，这次退出不是我们要求的；
-/// - `!shutting_down`：本进程也不处于关闭流程中。
-///
-/// 只看 `shutting_down` 会误判：`start()` 在内部 `stop()` 之后会把它重置为 false，
-/// 于是上一代监控任务看到的正是「非主动停止」，把正常的模型热切换记成崩溃。
 fn is_unexpected_exit(my_generation: u64, current_generation: u64, shutting_down: bool) -> bool {
     my_generation == current_generation && !shutting_down
 }
@@ -147,34 +401,30 @@ fn is_unexpected_exit(my_generation: u64, current_generation: u64, shutting_down
 /// 进程守护器（单实例，单进程）
 pub struct ProcessGuard {
     compliance: Arc<DriverComplianceService>,
-    /// 当前子进程（Mutex 保证安全访问）
-    child: Arc<Mutex<Option<Child>>>,
+    /// 外部生命周期串行锁：仅串行 `start()` / `stop()` / `terminate_and_reap()`；
+    /// 后台监控协程严禁获取本锁，内部采用 `_locked` 辅助防重入，确保彻底无环锁序。
+    lifecycle: Mutex<()>,
+    /// 当前运行态句柄（同步锁，锁内仅做字段读写与同步强杀，严禁 wait/网络/磁盘 I/O）
+    running: Arc<StdMutex<Option<RunningProcess>>>,
     /// 进程状态
     status: Arc<Mutex<ProcessStatus>>,
     /// 最近一次错误信息（供 UI 详细展示失败原因）
     last_error: Arc<Mutex<Option<String>>>,
-    /// 运行期非致命 stderr 诊断槽 `(generation, reason, friendly_msg)`：
-    /// Running 态命中非 DllMissing 错误时只落此槽、不杀停存活进程；仅当同代进程真实崩溃且退出码无明确归因时回填。
+    /// 运行期非致命 stderr 诊断槽 `(generation, reason, friendly_msg)`
     last_stderr_diagnostic: Arc<Mutex<Option<(u64, DowngradeReason, String)>>>,
     /// 是否正在关闭
     shutting_down: Arc<AtomicBool>,
-    /// 生命周期代次：每次 start / stop 递增。
-    ///
-    /// 监控任务启动时记住自己的代次，退出判定时先比对代次——
-    /// 只有「代次未变」才说明没有任何人主动启停过，此时进程退出才是真异常。
-    /// 仅靠 `shutting_down` 布尔会误判：`start()` 在 stop 之后会把它重置为 false，
-    /// 于是上一个监控任务看到的正是「非主动停止」，把正常的模型切换记成崩溃。
+    /// 生命周期代次：每次 start / stop 递增
     generation: Arc<AtomicU64>,
-    /// 子进程是否属于「意外退出」（区别于启动前校验失败）。
-    /// 仅此标志为真时，崩溃自愈守护任务才会自动重新拉起。
+    /// 子进程是否属于「意外退出」（区别于启动前校验失败）
     crashed: Arc<AtomicBool>,
     /// 事件广播（通知调用方进程状态变化）
     event_tx: broadcast::Sender<ProcessEvent>,
     /// 当前引擎（用于错误回调时标记不合规）
     current_engine: Mutex<Option<InstalledEngine>>,
-    /// 环形内存日志缓冲区（最多保留 2000 行，供 UI 实时查看与清空）
-    log_buffer: Arc<Mutex<std::collections::VecDeque<String>>>,
-    /// 日志落盘存储（可选）。崩溃 / 重启后靠它把上一轮日志读回内存缓冲。
+    /// 环形内存日志缓冲区（带严格单调 seq 与跨进程唯一字符串 epoch）
+    log_buffer: Arc<Mutex<LogRingState>>,
+    /// 日志落盘存储（可选，异步批量刷盘）
     log_store: Option<Arc<RuntimeLogStore>>,
 }
 
@@ -191,10 +441,8 @@ impl ProcessGuard {
         compliance: Arc<DriverComplianceService>,
         log_dir: Option<PathBuf>,
     ) -> Arc<Self> {
-        let (event_tx, _) = broadcast::channel(64);
-        let log_buffer = Arc::new(Mutex::new(std::collections::VecDeque::with_capacity(
-            LOG_BUFFER_CAPACITY,
-        )));
+        let (event_tx, _) = broadcast::channel(128);
+        let log_buffer = Arc::new(Mutex::new(LogRingState::new()));
         let log_store = log_dir
             .as_deref()
             .and_then(RuntimeLogStore::open)
@@ -203,12 +451,12 @@ impl ProcessGuard {
         // 回灌上一轮日志：崩溃后重启，界面第一眼就能看到崩溃前的最后一段输出
         if let Some(store) = &log_store {
             match log_buffer.try_lock() {
-                Ok(mut buffer) => {
+                Ok(mut ring) => {
                     for line in store.read_tail(LOG_BUFFER_CAPACITY) {
-                        buffer.push_back(line);
+                        ring.push(line);
                     }
                     // 会话分隔行同步进内存，避免「文件里有、界面没有」
-                    buffer.push_back(store.append_marker("引擎进程启动"));
+                    ring.push(store.append_marker("引擎进程启动"));
                 }
                 Err(_) => {
                     store.append_marker("引擎进程启动");
@@ -218,7 +466,8 @@ impl ProcessGuard {
 
         Arc::new(ProcessGuard {
             compliance,
-            child: Arc::new(Mutex::new(None)),
+            lifecycle: Mutex::new(()),
+            running: Arc::new(StdMutex::new(None)),
             status: Arc::new(Mutex::new(ProcessStatus::Stopped)),
             last_error: Arc::new(Mutex::new(None)),
             last_stderr_diagnostic: Arc::new(Mutex::new(None)),
@@ -232,15 +481,26 @@ impl ProcessGuard {
         })
     }
 
+    /// 内部安全加锁 `running`（poison 时通过 `into_inner()` 恢复，永不 panic）
+    fn lock_running(&self) -> std::sync::MutexGuard<'_, Option<RunningProcess>> {
+        self.running.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// 订阅进程事件
     pub fn subscribe(&self) -> broadcast::Receiver<ProcessEvent> {
         self.event_tx.subscribe()
     }
 
-    /// 获取历史日志列表
+    /// 获取历史日志列表（向下兼容旧接口）
     pub async fn get_logs(&self) -> Vec<String> {
         let guard = self.log_buffer.lock().await;
-        guard.iter().cloned().collect()
+        guard.entries.iter().map(|e| e.line.clone()).collect()
+    }
+
+    /// 获取增量日志快照（S6 协议：`entries` / `next_seq` / `oldest_retained` / 字符串 `epoch`）
+    pub async fn get_logs_snapshot(&self) -> LogSnapshot {
+        let guard = self.log_buffer.lock().await;
+        guard.snapshot()
     }
 
     /// 清空日志（内存缓冲 + 落盘文件，仅响应用户显式操作）
@@ -255,23 +515,41 @@ impl ProcessGuard {
         debug!("llama.cpp 运行时日志已清空");
     }
 
-    /// 向缓冲区写入一条日志，并同步落盘（落盘失败静默降级）
+    /// 向缓冲区写入一条日志，并异步投递落盘（落盘失败静默降级）
     pub(crate) async fn append_log(&self, line: String) {
         {
             let mut guard = self.log_buffer.lock().await;
-            if guard.len() >= LOG_BUFFER_CAPACITY {
-                guard.pop_front();
-            }
-            guard.push_back(line.clone());
+            guard.push(line.clone());
         }
         if let Some(store) = &self.log_store {
             store.append(&line);
         }
     }
 
+    /// 有界刷盘运行时日志（供优雅停机编排器调用）
+    pub fn flush_logs(&self, timeout: Duration) -> bool {
+        self.log_store
+            .as_ref()
+            .map(|s| matches!(s.flush(timeout), crate::app_log::FlushResult::Flushed(_)))
+            .unwrap_or(true)
+    }
+
     /// 日志文件路径（未启用落盘时为 None）
     pub fn log_file_path(&self) -> Option<PathBuf> {
         self.log_store.as_ref().map(|s| s.path().to_path_buf())
+    }
+
+    /// 同步强杀当前代次子进程（供 `Drop`、S5 5s 硬看门狗与 runtime 关闭回退路径调用）
+    ///
+    /// - 仅短暂持有 `std::sync::Mutex`（poison 时 `into_inner()`），严禁 wait/I/O；
+    /// - 严禁调用无差别 `kill_stale_llama_servers(None)`。
+    pub fn force_kill_sync(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        let guard = self.lock_running();
+        if let Some(ref rp) = *guard {
+            let _ = rp.kill_sync();
+        }
     }
 
     /// 启动 llama-server 子进程
@@ -281,26 +559,18 @@ impl ProcessGuard {
         args: &[String],
         env_extras: &[(&str, &str)],
     ) -> Result<()> {
-        // 1. 严格单例保障：如果内部已有托管的旧子进程，先执行彻底终止并等待。
-        //    但若它其实已经退出（崩溃自愈重建、外部终止），直接回收句柄即可——
-        //    否则会往运行日志里写一条误导性的「上层请求停止」，让人误以为有人主动停服。
-        let already_exited = {
-            let mut guard = self.child.lock().await;
-            let exited = matches!(
-                guard.as_mut().map(|c| c.try_wait()),
-                Some(Ok(Some(_)))
-            );
-            if exited {
-                // 取出并丢弃已退出的句柄（kill_on_drop 对已退出进程无副作用）
-                guard.take();
-            }
-            exited
-        };
-        if !already_exited {
-            let _ = self.stop().await;
+        let _lifecycle_guard = self.lifecycle.lock().await;
+
+        // 1. 严格单例保障：如果内部已有存活的旧子进程，先在持有 lifecycle 锁下执行内部 _locked 停止。
+        //    若旧子进程已经退出（running 为 None），无需写入误导性的「上层请求停止」日志。
+        let has_active = { self.lock_running().is_some() };
+        if has_active {
+            let _ = self
+                .stop_or_kill_locked(MonitorControl::StopGracefully, Duration::from_secs(5), true)
+                .await;
         }
 
-        // 2. 系统级孤儿进程清场：只终结「父进程已退出」的 llama-server.exe，
+        // 2. 启动前系统级孤儿进程清场：只终结「父进程已退出」的 llama-server.exe，
         //    绝不碰其他仍存活宿主正在服务的推理进程（多实例并存时也不会互相残杀）
         let cleaned = crate::win_proc::kill_stale_llama_servers(None);
         if cleaned > 0 {
@@ -337,11 +607,13 @@ impl ProcessGuard {
         let engine_dir = engine.binary_path.parent().unwrap_or(&engine.binary_path);
         let engine_dir_str = engine_dir.to_string_lossy().to_string();
 
-        // Windows App-Local VC++ 14.40+ 运行库水合：
-        // 在线下载的 llama-server-impl.dll / llama.dll / ggml-*.dll 均采用 VS 2022 17.10+ constexpr std::mutex ABI，
-        // 启动前补齐同级目录 >= 14.40 的 CRT DLL，彻底阻断旧版 System32 msvcp140.dll 触发 0xC0000005 崩溃。
+        // Windows App-Local VC++ 14.40+ 运行库水合
         let engine_dir_owned = engine_dir.to_path_buf();
-        match tokio::task::spawn_blocking(move || crate::win_proc::ensure_vc_runtime_for_dir(&engine_dir_owned)).await {
+        match tokio::task::spawn_blocking(move || {
+            crate::win_proc::ensure_vc_runtime_for_dir(&engine_dir_owned)
+        })
+        .await
+        {
             Ok(Err(e)) => warn!("llama-server 目录 VC++ 运行库水合失败（继续尝试启动）: {}", e),
             Err(e) => warn!("llama-server 目录 VC++ 运行库水合任务异常（继续尝试启动）: {}", e),
             Ok(Ok(_)) => {}
@@ -354,11 +626,7 @@ impl ProcessGuard {
         cmd.kill_on_drop(true);
 
         // 记录完整的启动指令行到日志缓冲区，供前端日志查看器实时查看
-        let full_launch_cmd = format!(
-            "[cmd] {:?} {}",
-            engine.binary_path,
-            args.join(" ")
-        );
+        let full_launch_cmd = format!("[cmd] {:?} {}", engine.binary_path, args.join(" "));
         self.append_log(full_launch_cmd.clone()).await;
         let _ = self.event_tx.send(ProcessEvent::Log(full_launch_cmd));
 
@@ -392,14 +660,39 @@ impl ProcessGuard {
         // 抑制 llama-server 控制台窗口闪烁
         crate::win_proc::apply_no_window(&mut cmd);
 
-        let mut child = cmd
+        let child = cmd
             .spawn()
             .map_err(|e| anyhow!("[I18N:GUARD_SPAWN_FAILED|detail={}]", e))?;
 
-        // 关联到 Windows Job Object (确保宿主进程终止/崩溃/热更新重载时，内核自动连带强杀 llama-server.exe)
-        if let Some(pid) = child.id() {
-            crate::win_proc::assign_pid_to_job(pid);
-        }
+        self.attach_child_locked(child, my_gen, Some(engine.clone()))
+            .await;
+
+        info!("llama-server 子进程已启动");
+        Ok(())
+    }
+
+    /// 将已派生的 `Child` 接入事件驱动监控协程、stdout/stderr 异步 reader 与 Windows 代次 Job Object。
+    /// 调用方必须持有 `self.lifecycle` 锁。
+    async fn attach_child_locked(
+        self: &Arc<Self>,
+        mut child: Child,
+        my_gen: u64,
+        engine_opt: Option<InstalledEngine>,
+    ) {
+        let pid = child.id().unwrap_or(0);
+
+        // Windows 端默认启用每代次 Job Object（JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE），
+        // AssignProcessToJobObject 失败时记 warn 并平滑回退锁内 PID 强杀。
+        #[cfg(windows)]
+        let job_handle = if pid > 0 {
+            OwnedJobHandle::create_and_assign(pid)
+        } else {
+            None
+        };
+
+        // 管道排空完成信号（watch 电平触发，不会丢失唤醒）
+        let (stdout_done_tx, stdout_done_rx) = watch::channel(false);
+        let (stderr_done_tx, stderr_done_rx) = watch::channel(false);
 
         // 异步监控 stdout
         if let Some(stdout) = child.stdout.take() {
@@ -411,11 +704,6 @@ impl ProcessGuard {
                 while let Ok(Some(line)) = lines.next_line().await {
                     debug!("[llama-stdout] {}", line);
 
-                    // 检测 server listening 日志仅用于观测记录：
-                    // 严禁在此处提前把 ProcessStatus::Starting 改为 ProcessStatus::Running 或广播 ProcessEvent::Ready！
-                    // 唯一合法就绪权威是 engine/mod.rs 在 wait_ready(/health == 200) 且
-                    // proxy_state.set_target_port 完成后调用的 guard.mark_running()，
-                    // 避免模型尚未加载完毕或反代端口未就绪时提前上报 ready 导致队列抢跑或事件与状态脑裂。
                     if line.contains("server listening") || line.contains("listening on") {
                         info!("llama-server 监听日志已捕获，等待 /health 200 与反代就绪确认");
                     }
@@ -424,24 +712,23 @@ impl ProcessGuard {
                     guard_arc.append_log(formatted.clone()).await;
                     let _ = tx.send(ProcessEvent::Log(formatted));
                 }
+                let _ = stdout_done_tx.send(true);
             });
+        } else {
+            let _ = stdout_done_tx.send(true);
         }
-
-        // 本代 stderr 管道排空完成信号（供 try_wait 在退出码无特定归因时有界等待）
-        let stderr_done = Arc::new(Notify::new());
 
         // 异步监控 stderr（带代次隔离 + 生命周期状态门控 + 单次跃迁守卫）
         if let Some(stderr) = child.stderr.take() {
             let tx = self.event_tx.clone();
             let compliance = self.compliance.clone();
-            let engine_clone = engine.clone();
+            let engine_clone = engine_opt.clone();
             let shutting_down = self.shutting_down.clone();
             let guard_arc = self.clone();
             let status = self.status.clone();
             let last_error = self.last_error.clone();
             let generation_clone = self.generation.clone();
             let last_stderr_diagnostic = self.last_stderr_diagnostic.clone();
-            let stderr_done_clone = stderr_done.clone();
 
             tokio::spawn(async move {
                 let reader = BufReader::new(stderr);
@@ -472,7 +759,6 @@ impl ProcessGuard {
                             } else {
                                 let decision = decide_stderr_classified_action(&reason, s.clone());
                                 if decision == StderrClassifiedAction::FailStartup {
-                                    // 锁顺序严格遵循 status -> last_error，且仅允许 Starting -> Failed 单次跃迁
                                     *s = ProcessStatus::Failed;
                                     let mut err = last_error.lock().await;
                                     *err = Some(friendly_msg.clone());
@@ -485,11 +771,13 @@ impl ProcessGuard {
                             StderrClassifiedAction::FailStartup => {
                                 warn!("启动期检测到致命错误 ({:?}): {}", reason, line);
                                 if reason.is_engine_incompatibility() {
-                                    let binary_str =
-                                        engine_clone.binary_path.to_string_lossy().to_string();
-                                    compliance
-                                        .mark_non_compliant(&binary_str, reason.clone(), None)
-                                        .await;
+                                    if let Some(ref eng) = engine_clone {
+                                        let binary_str =
+                                            eng.binary_path.to_string_lossy().to_string();
+                                        compliance
+                                            .mark_non_compliant(&binary_str, reason.clone(), None)
+                                            .await;
+                                    }
                                 }
                                 let proc_err = ProcessError {
                                     kind: reason,
@@ -541,187 +829,221 @@ impl ProcessGuard {
                     }
                 }
 
-                // 通知 try_wait 本代 stderr 已排空（单生产者存 permit，无丢失唤醒）
-                stderr_done_clone.notify_one();
+                let _ = stderr_done_tx.send(true);
             });
         } else {
-            stderr_done.notify_one();
+            let _ = stderr_done_tx.send(true);
         }
 
-        // 启动后台 wait 任务监听子进程生命周期（异常退出时将状态置为 Failed）
+        let (ctrl_tx, mut ctrl_rx) = mpsc::unbounded_channel::<MonitorControl>();
+        let (exit_tx, exit_rx) = watch::channel::<Option<ExitReport>>(None);
+
+        // 注册当前代次运行态句柄（锁内仅做字段写入）
+        {
+            let mut running = self.lock_running();
+            *running = Some(RunningProcess {
+                generation: my_gen,
+                pid,
+                ctrl_tx,
+                exit_rx: exit_rx.clone(),
+                stdout_done_rx: stdout_done_rx.clone(),
+                stderr_done_rx: stderr_done_rx.clone(),
+                #[cfg(windows)]
+                job_handle,
+            });
+        }
+
+        // 启动事件驱动监控协程：完全拥有 Child，严禁获取 self.lifecycle 锁，零轮询。
+        let running_ref = self.running.clone();
         let status_clone = self.status.clone();
         let shutting_down_clone = self.shutting_down.clone();
         let last_error_clone = self.last_error.clone();
         let compliance_clone = self.compliance.clone();
-        let engine_clone = engine.clone();
         let tx_clone = self.event_tx.clone();
         let guard_arc = self.clone();
         let generation_clone = self.generation.clone();
         let crashed_clone = self.crashed.clone();
         let last_stderr_diagnostic_clone = self.last_stderr_diagnostic.clone();
-        let stderr_done_wait = stderr_done.clone();
+        let mut stderr_done_wait = stderr_done_rx;
 
-        let mut guard = self.child.lock().await;
-        *guard = Some(child);
-
-        // 后台监听子进程退出
-        let child_ref = self.child.clone();
         tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                let poll_result = {
-                    let mut guard = child_ref.lock().await;
-                    let child_opt: &mut Option<Child> = &mut *guard;
-                    if let Some(ref mut c) = child_opt {
-                        match c.try_wait() {
-                            Ok(Some(exit_status)) => {
-                                child_opt.take();
-                                Some(Ok(exit_status))
+            let exit_result = loop {
+                tokio::select! {
+                    res = child.wait() => {
+                        break res;
+                    }
+                    ctrl = ctrl_rx.recv() => {
+                        match ctrl {
+                            Some(MonitorControl::StopGracefully) => {
+                                #[cfg(windows)]
+                                {
+                                    // Windows 无 SIGTERM，直接发起强杀并继续等 child.wait() 回收
+                                    let _ = child.start_kill();
+                                }
+                                #[cfg(not(windows))]
+                                {
+                                    if let Some(c_pid) = child.id() {
+                                        unsafe {
+                                            libc::kill(c_pid as i32, libc::SIGTERM);
+                                        }
+                                    } else {
+                                        let _ = child.start_kill();
+                                    }
+                                }
                             }
-                            Ok(None) => None,
-                            Err(e) => {
-                                child_opt.take();
-                                Some(Err(e))
+                            Some(MonitorControl::KillNow) => {
+                                let _ = child.start_kill();
+                            }
+                            None => {
+                                // 控制通道全部关闭，等待 child.wait() 完成回收
+                                break child.wait().await;
                             }
                         }
-                    } else {
-                        break;
                     }
-                };
+                }
+            };
 
-                match poll_result {
-                    Some(Ok(exit_status)) => {
-                        // 代次已被推进 ⇒ 期间发生过新的 start / stop：
-                        // 本次退出属于正常生命周期切换，一律不记异常退出、不置 Failed、不触发崩溃自愈。
-                        if is_unexpected_exit(
-                            my_gen,
-                            generation_clone.load(Ordering::SeqCst),
-                            shutting_down_clone.load(Ordering::SeqCst),
-                        ) {
-                            #[cfg(unix)]
-                            let signal = {
-                                use std::os::unix::process::ExitStatusExt;
-                                exit_status.signal()
-                            };
-                            #[cfg(not(unix))]
-                            let signal: Option<i32> = None;
+            // 严格退出顺序（防 PID 复用与无环锁序）：
+            // 1. child.wait() 已返回 -> 2. 短持 std::sync::Mutex 验 generation 并清记录 -> 3. 释锁 -> 4. 最后 drop(child)
+            let reaped = exit_result.is_ok();
+            let removed = {
+                let mut guard = running_ref.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.as_ref().map(|r| r.generation) == Some(my_gen) {
+                    guard.take()
+                } else {
+                    None
+                }
+            };
+            // 在 running 锁外析构 RunningProcess（含 Windows OwnedJobHandle::CloseHandle）
+            drop(removed);
+            drop(child);
 
-                            let mut classified: Option<(DowngradeReason, String)> =
-                                classify_exit_status(exit_status.code(), signal)
-                                    .map(|(r, m)| (r, m.to_string()));
+            // 通知正在等待的 stop()/terminate_and_reap()/wait_ready()
+            let _ = exit_tx.send(Some(ExitReport { reaped }));
 
-                            // 若退出码/信号无特定归因（如普通退出码 1），在持 status 锁之前有界等待同代 stderr 排空
-                            if classified.is_none() {
+            match exit_result {
+                Ok(exit_status) => {
+                    if is_unexpected_exit(
+                        my_gen,
+                        generation_clone.load(Ordering::SeqCst),
+                        shutting_down_clone.load(Ordering::SeqCst),
+                    ) {
+                        #[cfg(unix)]
+                        let signal = {
+                            use std::os::unix::process::ExitStatusExt;
+                            exit_status.signal()
+                        };
+                        #[cfg(not(unix))]
+                        let signal: Option<i32> = None;
+
+                        let mut classified: Option<(DowngradeReason, String)> =
+                            classify_exit_status(exit_status.code(), signal)
+                                .map(|(r, m)| (r, m.to_string()));
+
+                        // 若退出码/信号无特定归因（如普通退出码 1），在持 status 锁之前有界等待同代 stderr 排空
+                        if classified.is_none() {
+                            if !*stderr_done_wait.borrow() {
                                 let _ = tokio::time::timeout(
                                     STDERR_DRAIN_WAIT_TIMEOUT,
-                                    stderr_done_wait.notified(),
+                                    stderr_done_wait.wait_for(|done| *done),
                                 )
                                 .await;
-                                let mut diag = last_stderr_diagnostic_clone.lock().await;
-                                classified = take_matching_diagnostic(&mut diag, my_gen);
                             }
+                            let mut diag = last_stderr_diagnostic_clone.lock().await;
+                            classified = take_matching_diagnostic(&mut diag, my_gen);
+                        }
 
-                            // 单次跃迁守卫：若 status 已被同代 FailStartup 置为 Failed 或已 Stopped，
-                            // 严禁覆写精确 last_error、严禁重复 mark_non_compliant 与重复发送 FatalError
-                            let transitioned = {
-                                let mut s = status_clone.lock().await;
-                                if !is_unexpected_exit(
-                                    my_gen,
-                                    generation_clone.load(Ordering::SeqCst),
-                                    shutting_down_clone.load(Ordering::SeqCst),
-                                ) || matches!(*s, ProcessStatus::Failed | ProcessStatus::Stopped)
-                                {
-                                    false
-                                } else {
-                                    let was_running = *s == ProcessStatus::Running;
-                                    crashed_clone.store(true, Ordering::SeqCst);
-                                    *s = ProcessStatus::Failed;
-                                    let mut err = last_error_clone.lock().await;
-                                    if let Some((_, ref msg)) = classified {
-                                        *err = Some(msg.clone());
-                                    } else if err.is_none() {
-                                        let detail = format_exit_status_detail(
-                                            exit_status.code(),
-                                            signal,
-                                        );
-                                        *err = Some(if was_running {
-                                            format!("[I18N:GUARD_RUNTIME_EXIT|detail={}]", detail)
-                                        } else {
-                                            format!(
-                                                "[I18N:GUARD_STARTUP_EXCEPTION|detail={}]",
-                                                detail
-                                            )
-                                        });
-                                    }
-                                    true
+                        // 单次跃迁守卫
+                        let transitioned = {
+                            let mut s = status_clone.lock().await;
+                            if !is_unexpected_exit(
+                                my_gen,
+                                generation_clone.load(Ordering::SeqCst),
+                                shutting_down_clone.load(Ordering::SeqCst),
+                            ) || matches!(*s, ProcessStatus::Failed | ProcessStatus::Stopped)
+                            {
+                                false
+                            } else {
+                                let was_running = *s == ProcessStatus::Running;
+                                crashed_clone.store(true, Ordering::SeqCst);
+                                *s = ProcessStatus::Failed;
+                                let mut err = last_error_clone.lock().await;
+                                if let Some((_, ref msg)) = classified {
+                                    *err = Some(msg.clone());
+                                } else if err.is_none() {
+                                    let detail =
+                                        format_exit_status_detail(exit_status.code(), signal);
+                                    *err = Some(if was_running {
+                                        format!("[I18N:GUARD_RUNTIME_EXIT|detail={}]", detail)
+                                    } else {
+                                        format!(
+                                            "[I18N:GUARD_STARTUP_EXCEPTION|detail={}]",
+                                            detail
+                                        )
+                                    });
                                 }
-                            };
+                                true
+                            }
+                        };
 
-                            if transitioned {
-                                warn!("llama-server 异常退出: {:?}", exit_status);
-                                guard_arc
-                                    .append_log(format!(
-                                        "[guard] llama-server 异常退出: {:?}",
-                                        exit_status
-                                    ))
-                                    .await;
+                        if transitioned {
+                            warn!("llama-server 异常退出: {:?}", exit_status);
+                            guard_arc
+                                .append_log(format!(
+                                    "[guard] llama-server 异常退出: {:?}",
+                                    exit_status
+                                ))
+                                .await;
 
-                                // 仅当退出码/信号或同代诊断槽给出明确归因时才发送 FatalError；
-                                // 仅引擎不兼容类错误（驱动过旧 / 缺 DLL / 非法指令）才拉黑二进制，OOM 等非兼容错误绝不拉黑
-                                if let Some((reason, msg)) = classified {
-                                    if reason.is_engine_incompatibility() {
+                            if let Some((reason, msg)) = classified {
+                                if reason.is_engine_incompatibility() {
+                                    if let Some(ref eng) = engine_opt {
                                         let binary_str =
-                                            engine_clone.binary_path.to_string_lossy().to_string();
+                                            eng.binary_path.to_string_lossy().to_string();
                                         compliance_clone
                                             .mark_non_compliant(&binary_str, reason.clone(), None)
                                             .await;
                                     }
-                                    guard_arc
-                                        .append_log(format!("[guard] {}", msg))
-                                        .await;
-                                    let proc_err = ProcessError {
-                                        kind: reason,
-                                        message: msg,
-                                        raw: format!("exit_status: {:?}", exit_status),
-                                    };
-                                    let _ = tx_clone.send(ProcessEvent::FatalError(proc_err));
                                 }
+                                guard_arc.append_log(format!("[guard] {}", msg)).await;
+                                let proc_err = ProcessError {
+                                    kind: reason,
+                                    message: msg,
+                                    raw: format!("exit_status: {:?}", exit_status),
+                                };
+                                let _ = tx_clone.send(ProcessEvent::FatalError(proc_err));
                             }
+                            let _ = tx_clone.send(ProcessEvent::Exited);
                         }
-                        break;
                     }
-                    None => {}
-                    Some(Err(e)) => {
-                        if is_unexpected_exit(
-                            my_gen,
-                            generation_clone.load(Ordering::SeqCst),
-                            shutting_down_clone.load(Ordering::SeqCst),
-                        ) {
-                            let transitioned = {
-                                let mut s = status_clone.lock().await;
-                                if matches!(*s, ProcessStatus::Failed | ProcessStatus::Stopped) {
-                                    false
-                                } else {
-                                    crashed_clone.store(true, Ordering::SeqCst);
-                                    *s = ProcessStatus::Failed;
-                                    true
-                                }
-                            };
-                            if transitioned {
-                                warn!("等待 llama-server 出错: {}", e);
-                                guard_arc
-                                    .append_log(format!("[guard] 等待 llama-server 出错: {}", e))
-                                    .await;
+                }
+                Err(e) => {
+                    if is_unexpected_exit(
+                        my_gen,
+                        generation_clone.load(Ordering::SeqCst),
+                        shutting_down_clone.load(Ordering::SeqCst),
+                    ) {
+                        let transitioned = {
+                            let mut s = status_clone.lock().await;
+                            if matches!(*s, ProcessStatus::Failed | ProcessStatus::Stopped) {
+                                false
+                            } else {
+                                crashed_clone.store(true, Ordering::SeqCst);
+                                *s = ProcessStatus::Failed;
+                                true
                             }
+                        };
+                        if transitioned {
+                            warn!("等待 llama-server 出错: {}", e);
+                            guard_arc
+                                .append_log(format!("[guard] 等待 llama-server 出错: {}", e))
+                                .await;
+                            let _ = tx_clone.send(ProcessEvent::Exited);
                         }
-                        break;
                     }
                 }
             }
         });
-
-        info!("llama-server 子进程已启动");
-        Ok(())
     }
 
     /// 获取最近一次错误详情
@@ -730,9 +1052,6 @@ impl ProcessGuard {
     }
 
     /// 子进程是否刚刚「意外退出」（区别于启动前的校验类失败）
-    ///
-    /// 崩溃自愈守护任务只在此标志为真时接管重启；校验类失败（模型缺失等）
-    /// 重试也没意义，必须由用户修复配置，故不置位。
     pub fn is_crashed(&self) -> bool {
         self.crashed.load(Ordering::SeqCst)
     }
@@ -749,9 +1068,6 @@ impl ProcessGuard {
     }
 
     /// 当进程处于 [`ProcessStatus::Failed`] 时，清除错误并复位回 [`ProcessStatus::Stopped`]
-    ///
-    /// 供「新引擎下载完成自动切换 / 用户手动切换引擎」场景消除历史启动失败残态，
-    /// 锁顺序与 [`Self::set_last_error`] / [`Self::mark_running`] 保持一致（status → last_error）。
     pub async fn reset_failed_to_stopped(&self) -> bool {
         let mut status = self.status.lock().await;
         if *status != ProcessStatus::Failed {
@@ -765,14 +1081,6 @@ impl ProcessGuard {
     }
 
     /// 记录最近一次错误，并把进程状态置为 [`ProcessStatus::Failed`]
-    ///
-    /// 供**启动前的校验类失败**使用（如未检测到 GGUF 模型、引擎二进制缺失、
-    /// 模型文件不存在）。这类错误在拉起子进程之前就已返回，不会进入下方的
-    /// 子进程监控循环，因此不会被自动记录——必须显式落库，否则
-    /// `/api/engine/status` 的 `last_error` 恒为 `None`，
-    /// 引擎前端（Footer 错误行 / 错误分析侧边栏）无从展示失败原因。
-    ///
-    /// 锁顺序与 [`Self::mark_running`] 保持一致（status → last_error），避免死锁。
     pub async fn set_last_error(&self, message: impl Into<String>) {
         let mut status = self.status.lock().await;
         *status = ProcessStatus::Failed;
@@ -813,11 +1121,8 @@ impl ProcessGuard {
         }
     }
 
-    /// 等待 llama-server 就绪（健康检测端口可达）
+    /// 等待 llama-server 就绪（HTTP `/health` 探测，同时事件监听子进程退出提前失败）
     pub async fn wait_ready(&self, port: u16, timeout_secs: u64) -> Result<()> {
-        // 本机回环探测必须绕过系统代理：reqwest 默认客户端会读取 HTTP_PROXY/HTTPS_PROXY
-        // 环境变量，导致发往 127.0.0.1 的健康检查被路由到代理上而永远失败（项目内
-        // server/proxy.rs 的客户端同样显式 no_proxy）。单次探测 2 秒超时防止代理挂起阻塞。
         let client = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(Duration::from_secs(2))
@@ -826,32 +1131,44 @@ impl ProcessGuard {
             .map_err(|e| anyhow!("[I18N:GUARD_HEALTH_CLIENT_FAILED|detail={}]", e))?;
         let health_url = format!("http://127.0.0.1:{}/health", port);
 
-        let deadline = std::time::Instant::now() + Duration::from_secs(timeout_secs);
+        let mut exit_rx = {
+            let guard = self.lock_running();
+            guard.as_ref().map(|r| r.exit_rx.clone())
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
 
         loop {
-            if std::time::Instant::now() > deadline {
+            if tokio::time::Instant::now() > deadline {
                 return Err(anyhow!(
                     "[I18N:GUARD_STARTUP_TIMEOUT|secs={}|port={}]",
-                    timeout_secs, port
+                    timeout_secs,
+                    port
                 ));
             }
 
-            // 子进程若已退出（崩溃、缺 DLL、被外部 taskkill 等），继续空等只会白耗预算，
-            // 立即失败以便上层尽快走错误落库 / 降级链路。
             if !self.is_running().await {
                 return Err(anyhow!("[I18N:GUARD_PROCESS_EXITED|port={}]", port));
             }
 
-            // HTTP 健康探测：TCP 可达不代表模型已加载完成，
-            // llama-server 的 /health 在模型加载完毕前会返回 503，只有加载完成后才返回 200，
-            // 以此确保「已就绪」状态与日志中 `listening on` 信号（模型加载完成）保持一致
             match client.get(&health_url).send().await {
                 Ok(resp) if resp.status().is_success() => {
                     info!("llama-server 健康检查通过，端口 {} 已就绪", port);
                     return Ok(());
                 }
                 _ => {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    // 等待下次探测期间，若子进程退出则通过 exit_rx 立即唤醒并失败
+                    let wait_until = (tokio::time::Instant::now() + Duration::from_millis(500))
+                        .min(deadline);
+                    if let Some(ref mut rx) = exit_rx {
+                        tokio::select! {
+                            _ = tokio::time::sleep_until(wait_until) => {}
+                            _ = rx.wait_for(|opt| opt.is_some()) => {
+                                return Err(anyhow!("[I18N:GUARD_PROCESS_EXITED|port={}]", port));
+                            }
+                        }
+                    } else {
+                        return Err(anyhow!("[I18N:GUARD_PROCESS_EXITED|port={}]", port));
+                    }
                 }
             }
         }
@@ -862,156 +1179,216 @@ impl ProcessGuard {
         self.status.lock().await.clone()
     }
 
-    /// 停止子进程（强制终止，确保完全释放 GPU 显存）
-    pub async fn stop(&self) -> Result<()> {
+    /// 内部停止/强杀实现（调用方必须持有 `self.lifecycle` 锁）
+    async fn stop_or_kill_locked(
+        &self,
+        initial_ctrl: MonitorControl,
+        timeout: Duration,
+        log_stop_message: bool,
+    ) -> StopOutcome {
         self.shutting_down.store(true, Ordering::SeqCst);
         // 推进代次：正在运行的监控任务据此判定「本次退出是主动停止，不是崩溃」
         self.generation.fetch_add(1, Ordering::SeqCst);
         *self.last_stderr_diagnostic.lock().await = None;
 
-        let mut guard = self.child.lock().await;
-        if let Some(mut child) = guard.take() {
-            info!("正在终止 llama-server 子进程...");
+        // 从 running 快照出控制通道与等待信号（严禁把同步锁跨过 .await）
+        let snapshot = {
+            let guard = self.lock_running();
+            guard.as_ref().map(|rp| {
+                (
+                    rp.generation,
+                    rp.pid,
+                    rp.ctrl_tx.clone(),
+                    rp.exit_rx.clone(),
+                    rp.stdout_done_rx.clone(),
+                    rp.stderr_done_rx.clone(),
+                )
+            })
+        };
+
+        let Some((target_gen, pid, ctrl_tx, mut exit_rx, mut stdout_done_rx, mut stderr_done_rx)) =
+            snapshot
+        else {
+            let mut status = self.status.lock().await;
+            *status = ProcessStatus::Stopped;
+            return StopOutcome {
+                terminated: true,
+                reaped: true,
+                pipes_drained: true,
+                reaped_pid: None,
+            };
+        };
+
+        if log_stop_message {
+            info!("正在终止 llama-server 子进程 (pid={})...", pid);
             self.append_log("[guard] 上层请求停止 llama-server，正在终止子进程".to_string())
                 .await;
-
-            // 先尝试优雅终止
-            #[cfg(windows)]
-            {
-                // Windows：直接 kill（无 SIGTERM）
-                let _ = child.kill().await;
-            }
-            #[cfg(not(windows))]
-            {
-                let pid = child.id().unwrap_or(0);
-                if pid > 0 {
-                    unsafe {
-                        libc::kill(pid as i32, libc::SIGTERM);
-                    }
-                    // 等待 3 秒优雅退出
-                    tokio::select! {
-                        _ = child.wait() => {},
-                        _ = tokio::time::sleep(Duration::from_secs(3)) => {
-                            warn!("优雅终止超时，强制 kill");
-                            let _ = child.kill().await;
-                        }
-                    }
-                } else {
-                    let _ = child.kill().await;
-                }
-            }
-
-            // 等待进程退出
-            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-
-            info!("llama-server 子进程已终止，GPU 显存已释放");
         }
 
-        // 终结任何可能遗漏的残留孤儿进程（确保显存彻底释放）
-        crate::win_proc::kill_stale_llama_servers(None);
+        // 发送控制指令通知监控协程终止子进程
+        let _ = ctrl_tx.send(initial_ctrl);
+
+        // 等待监控协程 `child.wait()` 返回（非 Windows 优雅停止若超过 3s 则升级为 KillNow）
+        let mut reaped = false;
+        let mut terminated = true;
+
+        #[cfg(not(windows))]
+        let wait_res = if matches!(initial_ctrl, MonitorControl::StopGracefully) {
+            let graceful_budget = timeout.min(Duration::from_secs(3));
+            match tokio::time::timeout(graceful_budget, exit_rx.wait_for(|opt| opt.is_some())).await
+            {
+                Ok(Ok(guard)) => Some(*guard),
+                Ok(Err(_)) => None,
+                Err(_) => {
+                    warn!("优雅终止超时，升级为强制 KillNow (pid={})", pid);
+                    let _ = ctrl_tx.send(MonitorControl::KillNow);
+                    let remain = timeout.saturating_sub(graceful_budget);
+                    tokio::time::timeout(remain, exit_rx.wait_for(|opt| opt.is_some()))
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok().map(|g| *g))
+                }
+            }
+        } else {
+            tokio::time::timeout(timeout, exit_rx.wait_for(|opt| opt.is_some()))
+                .await
+                .ok()
+                .and_then(|r| r.ok().map(|g| *g))
+        };
+
+        #[cfg(windows)]
+        let wait_res = tokio::time::timeout(timeout, exit_rx.wait_for(|opt| opt.is_some()))
+            .await
+            .ok()
+            .and_then(|r| r.ok().map(|g| *g));
+
+        if let Some(Some(report)) = wait_res {
+            reaped = report.reaped;
+        } else {
+            // 超时回退：仅在锁内同步强杀本代次 Job Object / PID，严禁调用 kill_stale_llama_servers(None)
+            warn!(
+                "[guard] 等待子进程 pid={} 退出超时 ({:?})，执行本代次同步强杀回退（不伪造 reaped）",
+                pid, timeout
+            );
+            let killed = {
+                let guard = self.lock_running();
+                if let Some(ref rp) = *guard {
+                    if rp.generation == target_gen {
+                        rp.kill_sync()
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                }
+            };
+            terminated = killed;
+            // 给一个极短的 150ms 机会看监控协程是否刚完成 wait 回收
+            if let Ok(Ok(guard)) = tokio::time::timeout(
+                Duration::from_millis(150),
+                exit_rx.wait_for(|opt| opt.is_some()),
+            )
+            .await
+            {
+                if let Some(report) = *guard {
+                    reaped = report.reaped;
+                }
+            }
+        }
+
+        // 等待 stdout/stderr 异步 reader 排空至 EOF（有界等待）
+        let pipes_drained = tokio::time::timeout(PIPE_DRAIN_WAIT_TIMEOUT, async {
+            let _ = stdout_done_rx.wait_for(|done| *done).await;
+            let _ = stderr_done_rx.wait_for(|done| *done).await;
+        })
+        .await
+        .is_ok();
+
+        let reaped_pid = if reaped && pid > 0 { Some(pid) } else { None };
 
         {
             let mut status = self.status.lock().await;
             *status = ProcessStatus::Stopped;
         }
 
+        if reaped {
+            info!("llama-server 子进程 (pid={}) 已终止并完成回收", pid);
+        } else {
+            warn!(
+                "llama-server 子进程 (pid={}) 已发送强杀但未在超时窗内确认 OS 回收 (terminated={}, reaped={}, pipes_drained={})",
+                pid, terminated, reaped, pipes_drained
+            );
+        }
+
+        StopOutcome {
+            terminated,
+            reaped,
+            pipes_drained,
+            reaped_pid,
+        }
+    }
+
+    /// 停止子进程并返回完整三态报告（`terminated` / `reaped` / `pipes_drained`）
+    pub async fn stop_with_outcome(&self, timeout: Duration) -> StopOutcome {
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        self.stop_or_kill_locked(MonitorControl::StopGracefully, timeout, true)
+            .await
+    }
+
+    /// 停止子进程（强制终止，确保完全释放 GPU 显存）
+    pub async fn stop(&self) -> Result<()> {
+        let _ = self.stop_with_outcome(Duration::from_secs(5)).await;
         Ok(())
     }
 
     /// 获取当前托管子进程 PID（无存活子进程返回 None）
     pub async fn current_pid(&self) -> Option<u32> {
-        let guard = self.child.lock().await;
-        guard.as_ref().and_then(|c| c.id())
+        let guard = self.lock_running();
+        guard.as_ref().and_then(|r| if r.pid > 0 { Some(r.pid) } else { None })
     }
 
     /// 进程树级强杀并有界等待回收（Spec §2.2.3 / §2.5 P0 抢占与软取消超窗兜底路径）。
     ///
-    /// 返回本次被终止回收的 PID 列表，供上层交由 `PlatformProbe::prove_reclaim(pids)`
-    /// 执行物理显存归零实证（严禁仅凭此函数返回或 Drop 判定物理显存已释放）。
+    /// 仅返回**真正完成 OS 回收 (`reaped == true`)** 的 PID 列表；强杀超时未确认回收时绝不伪造进 `reaped_pids`。
     pub async fn terminate_and_reap(&self, timeout: Duration) -> Result<Vec<u32>> {
-        self.shutting_down.store(true, Ordering::SeqCst);
-        self.generation.fetch_add(1, Ordering::SeqCst);
-        *self.last_stderr_diagnostic.lock().await = None;
-
-        let mut reaped_pids = Vec::new();
-        let mut guard = self.child.lock().await;
-        if let Some(mut child) = guard.take() {
-            if let Some(pid) = child.id() {
-                reaped_pids.push(pid);
-            }
+        let _lifecycle_guard = self.lifecycle.lock().await;
+        let current_pid = { self.lock_running().as_ref().map(|r| r.pid) };
+        if let Some(pid) = current_pid {
             warn!(
-                "[guard] 触发进程树级 terminate_and_reap (pids={:?}, timeout={:?})",
-                reaped_pids, timeout
+                "[guard] 触发进程树级 terminate_and_reap (pid={}, timeout={:?})",
+                pid, timeout
             );
             self.append_log(format!(
-                "[guard] 触发进程树级 terminate_and_reap (pids={:?})",
-                reaped_pids
+                "[guard] 触发进程树级 terminate_and_reap (pid={})",
+                pid
             ))
             .await;
-
-            #[cfg(windows)]
-            {
-                let _ = child.kill().await;
-            }
-            #[cfg(not(windows))]
-            {
-                if let Some(pid) = reaped_pids.first().copied() {
-                    unsafe {
-                        libc::kill(pid as i32, libc::SIGKILL);
-                    }
-                }
-                let _ = child.kill().await;
-            }
-
-            let _ = tokio::time::timeout(timeout, child.wait()).await;
         }
-        drop(guard);
-
-        // 兜底清扫无父进程的残留孤儿
-        crate::win_proc::kill_stale_llama_servers(None);
-
-        {
-            let mut status = self.status.lock().await;
-            *status = ProcessStatus::Stopped;
+        let outcome = self
+            .stop_or_kill_locked(MonitorControl::KillNow, timeout, false)
+            .await;
+        let mut reaped_pids = Vec::new();
+        if let Some(pid) = outcome.reaped_pid {
+            reaped_pids.push(pid);
         }
-
         Ok(reaped_pids)
     }
 
-    /// 检查进程是否仍在运行
+    /// 检查进程是否仍在运行（O(1) 无阻塞查询，严禁轮询）
     pub async fn is_running(&self) -> bool {
-        let mut guard = self.child.lock().await;
-        if let Some(ref mut child) = *guard {
-            match child.try_wait() {
-                Ok(None) => true,  // 还在运行
-                Ok(Some(_)) | Err(_) => false,
-            }
-        } else {
-            false
-        }
+        let guard = self.lock_running();
+        guard.is_some()
     }
 }
 
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
-        // 确保进程不会成为僵尸进程
-        // 通过 tokio::spawn 在单独任务中终止
-        if let Ok(mut child_guard) = self.child.try_lock() {
-            if let Some(mut child) = child_guard.take() {
-                std::thread::spawn(move || {
-                    let _ = child.start_kill();
-                });
-            }
-        }
+        // 同步强杀本代次子进程（Job Object / PID），严禁调用 kill_stale_llama_servers(None)
+        self.force_kill_sync();
     }
 }
 
 /// 对 `stderr` 中未命中驱动合规致命规则的错误行进行状态敏感分类。
-///
-/// 背景：`llama-server` 运行期间单次推理失败（例如系统虚拟内存紧张时抛出
-/// `srv send_error: task id = 2774, error: got exception: bad allocation`）会包含 `"error:"`，
-/// 但进程本身并未退出。若不区分进程当前是否处于 `Starting`，会误把运行中的服务置为
-/// `ProcessStatus::Failed`，导致桌面端看到 `rawStatus="error"` 却不触发重启。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StderrErrorAction {
     StartupFailure,
@@ -1053,18 +1430,11 @@ mod tests {
     }
 
     /// 退出归因：只有「代次未变 + 非关闭流程」才算意外崩溃。
-    ///
-    /// 回归背景：`start()` 内部先 `stop()` 再重置 `shutting_down=false`，
-    /// 上一代监控任务因此把「模型热切换导致的退出」误记成 `[guard] 异常退出: ExitStatus(1)`，
-    /// 用户侧看到的就是「一次调用失败 → 引擎报异常退出」。
     #[test]
     fn unexpected_exit_requires_same_generation_and_not_shutting_down() {
-        // 真崩溃：没人启停过，也不在关闭流程
         assert!(is_unexpected_exit(3, 3, false));
-        // 已被新的 start / stop 取代：属正常生命周期切换
         assert!(!is_unexpected_exit(3, 4, false));
         assert!(!is_unexpected_exit(3, 5, true));
-        // 主动停止
         assert!(!is_unexpected_exit(3, 3, true));
     }
 
@@ -1083,8 +1453,7 @@ mod tests {
         assert!(!guard.is_crashed());
     }
 
-    /// 校验类失败必须能落库：状态置为 Failed 且 last_error 有值，
-    /// 否则 `/api/engine/status` 的 last_error 恒为 None，前端无法展示。
+    /// 校验类失败必须能落库：状态置为 Failed 且 last_error 有值
     #[tokio::test]
     async fn set_last_error_records_message_and_marks_failed() {
         let guard = make_guard();
@@ -1115,7 +1484,7 @@ mod tests {
         assert_eq!(guard.status().await, ProcessStatus::Running);
     }
 
-    /// Failed 状态不应阻止重试：`start_service` 只对 Running / Starting 提前返回。
+    /// Failed 状态不应阻止重试
     #[tokio::test]
     async fn failed_status_is_retryable() {
         let guard = make_guard();
@@ -1126,7 +1495,7 @@ mod tests {
         assert_ne!(status, ProcessStatus::Starting);
     }
 
-    /// 清空错误不应改变进程状态（与 set_last_error 的语义区分）。
+    /// 清空错误不应改变进程状态
     #[tokio::test]
     async fn clear_last_error_keeps_status_untouched() {
         let guard = make_guard();
@@ -1157,7 +1526,6 @@ mod tests {
     fn test_kill_stale_llama_servers_idempotent() {
         let current_pid = std::process::id();
         let killed = crate::win_proc::kill_stale_llama_servers(Some(current_pid));
-        // 不管当前是否有残留进程，函数应安全返回计数值而不崩溃
         let _ = killed;
     }
 
@@ -1174,7 +1542,7 @@ mod tests {
         assert_eq!(guard.status().await, ProcessStatus::Stopped);
     }
 
-    /// 运行期单次推理报错（如 bad allocation）不应把 Running 进程误判为 StartupFailure。
+    /// 运行期单次推理报错不应把 Running 进程误判为 StartupFailure。
     #[test]
     fn runtime_request_error_does_not_mark_running_process_failed() {
         let runtime_line =
@@ -1183,12 +1551,10 @@ mod tests {
             classify_stderr_non_fatal_error(runtime_line, ProcessStatus::Running),
             StderrErrorAction::RuntimeRequestError
         );
-        // 启动阶段同类错误仍应判为启动失败
         assert_eq!(
             classify_stderr_non_fatal_error(runtime_line, ProcessStatus::Starting),
             StderrErrorAction::StartupFailure
         );
-        // 端口绑定失败无论阶段均属启动/监听失败
         assert_eq!(
             classify_stderr_non_fatal_error(
                 "couldn't bind HTTP server socket",
@@ -1196,7 +1562,6 @@ mod tests {
             ),
             StderrErrorAction::StartupFailure
         );
-        // 普通日志行忽略
         assert_eq!(
             classify_stderr_non_fatal_error("slot release: id 0", ProcessStatus::Starting),
             StderrErrorAction::Ignore
@@ -1214,7 +1579,6 @@ mod tests {
             decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Starting),
             StderrClassifiedAction::FailStartup
         );
-        // Running 态：DllMissing 直接忽略；OOM/驱动/指令集仅落诊断槽不杀停健康进程
         assert_eq!(
             decide_stderr_classified_action(&DowngradeReason::DllMissing, ProcessStatus::Running),
             StderrClassifiedAction::Ignore
@@ -1237,7 +1601,6 @@ mod tests {
             ),
             StderrClassifiedAction::RecordRunningDiagnostic
         );
-        // Stopped / Failed 态一律忽略
         assert_eq!(
             decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Stopped),
             StderrClassifiedAction::Ignore
@@ -1292,7 +1655,7 @@ mod tests {
         assert_eq!(format_exit_status_detail(None, None), "unknown");
     }
 
-    /// 代次隔离回归：旧代次诊断槽严禁影响新代次退出归因；同代次诊断槽在 exit code 1 时正确回填
+    /// 代次隔离回归
     #[test]
     fn diagnostic_slot_enforces_generation_isolation() {
         let mut slot = Some((
@@ -1300,11 +1663,9 @@ mod tests {
             DowngradeReason::GpuOom,
             "[I18N:GUARD_VRAM_OOM]".to_string(),
         ));
-        // 错代（my_gen=3 读取 gen=2 的诊断）必须返回 None 并清空
         assert_eq!(take_matching_diagnostic(&mut slot, 3), None);
         assert!(slot.is_none());
 
-        // 同代（my_gen=3 读取 gen=3 的诊断）正确回填
         let mut same_gen_slot = Some((
             3_u64,
             DowngradeReason::GpuOom,
@@ -1316,5 +1677,77 @@ mod tests {
         );
         assert!(same_gen_slot.is_none());
     }
-}
 
+    /// S7 并发无死锁 + 三态报告回归：`stop()` 持 `lifecycle` 锁等待期间监控协程退出绝不死锁，
+    /// 且正确返回 `terminated == true` / `reaped == true` / `pipes_drained == true` / `reaped_pid == Some(pid)`。
+    #[tokio::test]
+    async fn stop_while_holding_lifecycle_lock_does_not_deadlock_and_reports_three_states() {
+        let guard = make_guard();
+
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "echo hello-stdout && ping -n 6 127.0.0.1 > nul"]);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-c", "echo hello-stdout; sleep 5"]);
+            c
+        };
+        cmd.kill_on_drop(true)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        crate::win_proc::apply_no_window(&mut cmd);
+
+        let child = cmd.spawn().expect("spawn test child");
+        let spawned_pid = child.id().expect("child pid");
+        let my_gen = guard.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        {
+            let _lock = guard.lifecycle.lock().await;
+            guard.attach_child_locked(child, my_gen, None).await;
+        }
+        assert!(guard.is_running().await);
+        assert_eq!(guard.current_pid().await, Some(spawned_pid));
+
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(5),
+            guard.stop_with_outcome(Duration::from_secs(3)),
+        )
+        .await
+        .expect("stop_with_outcome 不应死锁");
+
+        assert!(outcome.terminated);
+        assert!(outcome.reaped);
+        assert!(outcome.pipes_drained);
+        assert_eq!(outcome.reaped_pid, Some(spawned_pid));
+        assert!(!guard.is_running().await);
+        assert_eq!(guard.status().await, ProcessStatus::Stopped);
+    }
+
+    /// S6 日志环形缓冲单调序号、2000 行溢出与清空换代字符串 epoch 测试
+    #[tokio::test]
+    async fn log_ring_buffer_monotonic_seq_overflow_and_epoch_rotation() {
+        let guard = make_guard();
+        let initial = guard.get_logs_snapshot().await;
+        assert_eq!(initial.next_seq, 0);
+        assert_eq!(initial.oldest_retained, 0);
+        assert!(!initial.epoch.is_empty());
+
+        for i in 1..=(LOG_BUFFER_CAPACITY + 50) {
+            guard.append_log(format!("line-{}", i)).await;
+        }
+        let snap = guard.get_logs_snapshot().await;
+        assert_eq!(snap.entries.len(), LOG_BUFFER_CAPACITY);
+        assert_eq!(snap.next_seq, (LOG_BUFFER_CAPACITY + 50) as u64);
+        assert_eq!(snap.oldest_retained, 51);
+        assert_eq!(snap.entries.first().unwrap().seq, 51);
+        assert_eq!(snap.entries.last().unwrap().seq, (LOG_BUFFER_CAPACITY + 50) as u64);
+        assert_eq!(snap.epoch, initial.epoch);
+
+        guard.clear_logs().await;
+        let cleared = guard.get_logs_snapshot().await;
+        assert!(cleared.entries.is_empty());
+        assert_eq!(cleared.next_seq, 0);
+        assert_eq!(cleared.oldest_retained, 0);
+        assert_ne!(cleared.epoch, initial.epoch, "clear_logs 必须轮换字符串 epoch");
+    }
+}

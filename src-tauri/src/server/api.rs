@@ -26,6 +26,115 @@ use crate::engine::EngineCoordinator;
 
 use super::custom_model;
 
+// ─────────────────────── 代理安全共享 HTTP 客户端池（S7） ───────────────────────
+
+/// 共享默认 HTTP 客户端池重建最小冷却间隔（5 秒）
+const HTTP_POOL_REBUILD_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
+
+struct SharedHttpClientState {
+    client: Arc<reqwest::Client>,
+    last_rebuilt: std::time::Instant,
+    rebuild_count: u64,
+}
+
+/// 代理变更安全的共享 `reqwest::Client` 池（`RwLock<Arc<Client>>` + 5s 重建冷却）
+///
+/// - 正常请求走读锁 O(1) 复用连接池与 TLS 会话；
+/// - 遇到连接/代理异常允许触发重建（满足 5s 冷却后重新读取系统/环境变量代理并新建池）；
+/// - `probe_huggingface_direct` 保持完全隔离的 `.no_proxy()` 轻量客户端，不共用本池。
+pub(crate) struct SharedHttpClientPool {
+    inner: std::sync::RwLock<SharedHttpClientState>,
+    cooldown: std::time::Duration,
+}
+
+impl SharedHttpClientPool {
+    fn build_client() -> reqwest::Client {
+        let proxy_url = std::env::var("HTTPS_PROXY")
+            .or_else(|_| std::env::var("https_proxy"))
+            .or_else(|_| std::env::var("HTTP_PROXY"))
+            .or_else(|_| std::env::var("http_proxy"))
+            .ok();
+
+        let mut builder = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .read_timeout(std::time::Duration::from_secs(ENGINE_DOWNLOAD_READ_TIMEOUT_SECS));
+
+        if let Some(ref p) = proxy_url {
+            if let Ok(proxy) = reqwest::Proxy::all(p) {
+                debug!("[HTTP 池] 启用环境变量代理: {}", p);
+                builder = builder.proxy(proxy);
+            }
+        }
+
+        builder.build().unwrap_or_else(|_| reqwest::Client::new())
+    }
+
+    fn new_with_cooldown(cooldown: std::time::Duration) -> Self {
+        Self {
+            inner: std::sync::RwLock::new(SharedHttpClientState {
+                client: Arc::new(Self::build_client()),
+                // 首次构造后即可立即响应首次代理变更重建（减去 cooldown 避免冷启动首错被冷却阻塞）
+                last_rebuilt: std::time::Instant::now()
+                    .checked_sub(cooldown)
+                    .unwrap_or_else(std::time::Instant::now),
+                rebuild_count: 0,
+            }),
+            cooldown,
+        }
+    }
+
+    pub(crate) fn get(&self) -> Arc<reqwest::Client> {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .client
+            .clone()
+    }
+
+    /// 遇到连接/代理错误时，在满足最小冷却间隔后重建共享客户端池
+    pub(crate) fn rebuild_if_cooled_down(&self) -> bool {
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if guard.last_rebuilt.elapsed() < self.cooldown {
+            return false;
+        }
+        guard.client = Arc::new(Self::build_client());
+        guard.last_rebuilt = std::time::Instant::now();
+        guard.rebuild_count = guard.rebuild_count.saturating_add(1);
+        debug!(
+            "[HTTP 池] 已触发代理安全重建 (rebuild_count={})",
+            guard.rebuild_count
+        );
+        true
+    }
+
+    #[cfg(test)]
+    fn rebuild_count(&self) -> u64 {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .rebuild_count
+    }
+}
+
+static SHARED_HTTP_POOL: std::sync::OnceLock<SharedHttpClientPool> = std::sync::OnceLock::new();
+
+pub(crate) fn shared_http_pool() -> &'static SharedHttpClientPool {
+    SHARED_HTTP_POOL.get_or_init(|| SharedHttpClientPool::new_with_cooldown(HTTP_POOL_REBUILD_COOLDOWN))
+}
+
+pub(crate) fn shared_http_client() -> Arc<reqwest::Client> {
+    shared_http_pool().get()
+}
+
+pub(crate) fn maybe_rebuild_shared_http_client(err: &reqwest::Error) -> bool {
+    // 仅针对连接/超时类传输故障触发冷却重建，避免非法 URL 等请求参数错误抖动全局连接池
+    if err.is_connect() || err.is_timeout() {
+        shared_http_pool().rebuild_if_cooled_down()
+    } else {
+        false
+    }
+}
+
 // ─────────────────────── 下载任务状态 ───────────────────────
 
 /// 下载任务状态
@@ -64,6 +173,9 @@ pub type ChildPidStore = Arc<Mutex<HashMap<String, u32>>>;
 /// 待消费的 UI 导航意图存储（open-ui 深链补偿）
 pub type UiIntentStore = Arc<Mutex<Option<UiIntentRecord>>>;
 
+/// S1：`UiIntentRecord` 纯内存有效期（60 秒 TTL）
+pub const UI_INTENT_TTL_SECS: u64 = 60;
+
 /// open-ui 深链意图记录
 ///
 /// Tauri 的 `window.emit` 只在 WebView 前端已挂载监听器时才能送达。Desktop 的
@@ -82,9 +194,173 @@ pub struct UiIntentRecord {
     pub source: Option<String>,
     /// 单调递增序号，便于前端识别「比已应用更新」的意图
     pub seq: u64,
+    /// S1：纯内存记录时间（用于 60s TTL 校验，不向前端序列化）
+    #[serde(skip)]
+    pub recorded_at: std::time::Instant,
+}
+
+/// S1：供主窗口 10 分钟空闲销毁计时器使用的活跃任务门禁探针
+#[derive(Clone)]
+pub struct IdleActivityProbe {
+    pub coordinator: Arc<EngineCoordinator>,
+    pub download_tasks: DownloadTaskStore,
+    pub models_dir_op_lock: Arc<Mutex<()>>,
+    pub engine_extract_lock: Arc<Mutex<()>>,
+    pub ui_intent: UiIntentStore,
+}
+
+impl IdleActivityProbe {
+    /// 任一条件满足（活跃下载、模型目录迁移、引擎解压、主引擎 Starting、未过期 ui_intent）均返回 `true` 阻止空闲销毁
+    pub async fn is_busy_for_window_destroy(&self) -> bool {
+        let has_active_download = {
+            let tasks = self.download_tasks.lock().await;
+            tasks.values().any(|t| {
+                matches!(
+                    t.status,
+                    DownloadStatus::Pending | DownloadStatus::Downloading
+                )
+            })
+        };
+        if has_active_download {
+            return true;
+        }
+        if self.models_dir_op_lock.try_lock().is_err() {
+            return true;
+        }
+        if self.engine_extract_lock.try_lock().is_err() {
+            return true;
+        }
+        if self.coordinator.guard.status().await == crate::engine::ProcessStatus::Starting {
+            return true;
+        }
+        if has_unexpired_ui_intent(&self.ui_intent).await {
+            return true;
+        }
+        false
+    }
 }
 
 // ─────────────────────── 应用状态 ───────────────────────
+
+/// S4：按 `(models_dir, custom_models_rev)` 合并并发只读扫盘的 Singleflight 协调器，
+/// 同时为 `rescan_models` 提供尾随重扫语义（已有在途扫描时等待其完成后再启动一轮全新扫描）。
+#[derive(Default)]
+pub struct ModelScanCoordinator {
+    in_flight: std::sync::Mutex<
+        HashMap<
+            (PathBuf, u64),
+            (
+                u64,
+                tokio::sync::watch::Receiver<Option<Arc<Vec<serde_json::Value>>>>,
+            ),
+        >,
+    >,
+    gen_seq: std::sync::atomic::AtomicU64,
+}
+
+impl ModelScanCoordinator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn start_or_join_scan(
+        self: &Arc<Self>,
+        models_dir: PathBuf,
+        custom_models_rev: u64,
+        custom_models: Vec<CustomModelEntry>,
+    ) -> (
+        u64,
+        tokio::sync::watch::Receiver<Option<Arc<Vec<serde_json::Value>>>>,
+    ) {
+        let key = (models_dir.clone(), custom_models_rev);
+        let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((gen, rx)) = map.get(&key) {
+            return (*gen, rx.clone());
+        }
+
+        let gen = self
+            .gen_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let (tx, rx) = tokio::sync::watch::channel::<Option<Arc<Vec<serde_json::Value>>>>(None);
+        map.insert(key.clone(), (gen, rx.clone()));
+        drop(map);
+
+        let coord = self.clone();
+        tokio::spawn(async move {
+            // RAII 清理守卫：即使 spawn_blocking 发生 panic 或任务被取消，也必定移除同 gen 的 in_flight 条目防永久卡死
+            struct ScanCleanupGuard {
+                coord: Arc<ModelScanCoordinator>,
+                key: (PathBuf, u64),
+                gen: u64,
+            }
+            impl Drop for ScanCleanupGuard {
+                fn drop(&mut self) {
+                    let mut map_bg = self
+                        .coord
+                        .in_flight
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if map_bg.get(&self.key).map(|(g, _)| *g == self.gen).unwrap_or(false) {
+                        map_bg.remove(&self.key);
+                    }
+                }
+            }
+
+            let cleanup = ScanCleanupGuard {
+                coord,
+                key,
+                gen,
+            };
+            let scanned = tokio::task::spawn_blocking(move || {
+                scan_and_merge_models(&models_dir, None, &custom_models)
+            })
+            .await
+            .unwrap_or_default();
+            let result = Arc::new(scanned);
+            drop(cleanup);
+            let _ = tx.send(Some(result));
+        });
+
+        (gen, rx)
+    }
+
+    /// 并发共享扫盘（`GET /api/models` 使用）：同 `(models_dir, custom_models_rev)` 合并为单次 `spawn_blocking`
+    pub async fn scan_shared(
+        self: &Arc<Self>,
+        models_dir: PathBuf,
+        custom_models_rev: u64,
+        custom_models: Vec<CustomModelEntry>,
+    ) -> Vec<serde_json::Value> {
+        let (_gen, mut rx) = self.start_or_join_scan(models_dir, custom_models_rev, custom_models);
+        if rx.wait_for(|v| v.is_some()).await.is_ok() {
+            if let Some(res) = rx.borrow().as_ref() {
+                return (**res).clone();
+            }
+        }
+        Vec::new()
+    }
+
+    /// 尾随重扫（`POST /api/models/rescan` 使用）：若已有在途扫描则等待其完成后再启动一轮全新扫描，
+    /// 确保返回结果反映调用发起时刻之后的最新磁盘状态。
+    pub async fn rescan_trailing(
+        self: &Arc<Self>,
+        models_dir: PathBuf,
+        custom_models_rev: u64,
+        custom_models: Vec<CustomModelEntry>,
+    ) -> Vec<serde_json::Value> {
+        let key = (models_dir.clone(), custom_models_rev);
+        let existing_rx = {
+            let map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            map.get(&key).map(|(_, rx)| rx.clone())
+        };
+        if let Some(mut rx) = existing_rx {
+            let _ = rx.wait_for(|v| v.is_some()).await;
+        }
+        self.scan_shared(models_dir, custom_models_rev, custom_models)
+            .await
+    }
+}
 
 /// 应用状态（共享给所有 handler）
 #[derive(Clone)]
@@ -102,6 +378,27 @@ pub struct AppState {
     pub app_handle: Option<tauri::AppHandle>,
     /// 待消费的 UI 导航意图（前端尚未挂载时的事件补偿，见 `UiIntentRecord`）
     pub ui_intent: UiIntentStore,
+    /// S4：模型目录迁移游离任务独占 RAII 锁（`try_lock_owned()` 失败返 409）
+    pub models_dir_op_lock: Arc<tokio::sync::Mutex<()>>,
+    /// S4：引擎压缩包解压游离任务独占 RAII 锁（`try_lock_owned()` 失败拒并发解压）
+    pub engine_extract_lock: Arc<tokio::sync::Mutex<()>>,
+    /// S4：custom_models 变更版本号（供只读扫盘 singleflight 缓存键失效）
+    pub custom_models_rev: Arc<std::sync::atomic::AtomicU64>,
+    /// S4：只读扫盘 singleflight + rescan 尾随重扫协调器
+    pub model_scan_coordinator: Arc<ModelScanCoordinator>,
+}
+
+impl AppState {
+    /// 构造供 S1 主窗口空闲销毁门禁使用的轻量探针
+    pub fn idle_activity_probe(&self) -> IdleActivityProbe {
+        IdleActivityProbe {
+            coordinator: self.coordinator.clone(),
+            download_tasks: self.download_tasks.clone(),
+            models_dir_op_lock: self.models_dir_op_lock.clone(),
+            engine_extract_lock: self.engine_extract_lock.clone(),
+            ui_intent: self.ui_intent.clone(),
+        }
+    }
 }
 
 // ─────────────────────── 请求结构 ───────────────────────
@@ -741,8 +1038,52 @@ fn scan_and_merge_models(
     }
 }
 
+/// 判断文件名是否属于跨卷迁移/临时写入残留（`*.part`、`*.tmp-*` 或 `*.migrating`），扫盘时必须忽略
+pub(crate) fn is_temp_migration_artifact(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".part") || lower.contains(".tmp-") || lower.ends_with(".migrating")
+}
+
+/// 启动期清扫模型目录及子目录内残留的 `*.part` / `*.tmp-*` 临时迁移文件
+pub(crate) fn cleanup_stale_model_temp_artifacts(root: &std::path::Path) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    cleanup_stale_model_temp_artifacts_recursive(root, 0, &mut removed);
+    removed
+}
+
+fn cleanup_stale_model_temp_artifacts_recursive(
+    dir: &std::path::Path,
+    depth: usize,
+    removed: &mut Vec<PathBuf>,
+) {
+    if depth > 6 {
+        return;
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        if entry.file_type().map(|t| t.is_symlink()).unwrap_or(false) {
+            continue;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if name.starts_with('_') {
+                continue;
+            }
+            cleanup_stale_model_temp_artifacts_recursive(&path, depth + 1, removed);
+        } else if path.is_file() && is_temp_migration_artifact(&name) {
+            if std::fs::remove_file(&path).is_ok() {
+                removed.push(path);
+            }
+        }
+    }
+}
+
 /// 深度递归收集目录下所有 .gguf 文件（含 HuggingFace/ModelScope 子目录结构）
-/// 返回 (文件绝对路径, 文件名) 列表
+/// 显式忽略 `*.part` / `*.tmp-*` 临时残留文件；返回 (文件绝对路径, 文件名) 列表
 pub(crate) fn collect_all_ggufs(root: &std::path::Path) -> Vec<(PathBuf, String)> {
     let mut result = Vec::new();
     collect_ggufs_recursive(root, root, 0, &mut result);
@@ -777,10 +1118,14 @@ fn collect_ggufs_recursive(
             }
             collect_ggufs_recursive(root, &path, depth + 1, result);
         } else if path.is_file() {
-            if let Some(ext) = path.extension() {
-                if ext.to_string_lossy().to_lowercase() == "gguf" {
-                    if let Some(name) = path.file_name() {
-                        result.push((path.clone(), name.to_string_lossy().to_string()));
+            if let Some(name) = path.file_name() {
+                let name_str = name.to_string_lossy();
+                if is_temp_migration_artifact(&name_str) {
+                    continue;
+                }
+                if let Some(ext) = path.extension() {
+                    if ext.to_string_lossy().to_lowercase() == "gguf" {
+                        result.push((path.clone(), name_str.to_string()));
                     }
                 }
             }
@@ -2496,14 +2841,21 @@ pub async fn fetch_latest_manifest() -> Option<RemoteManifest> {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let url = format!("https://download.iocn.cn/llama-cpp/manifest.json?t={}", now);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .ok()?;
+    let client = shared_http_client();
 
-    match client.get(&url).header("User-Agent", "firefly-ai-engine").send().await {
+    match client
+        .get(&url)
+        .header("User-Agent", "firefly-ai-engine")
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+    {
         Ok(resp) if resp.status().is_success() => {
             resp.json::<RemoteManifest>().await.ok()
+        }
+        Err(e) => {
+            maybe_rebuild_shared_http_client(&e);
+            None
         }
         _ => None,
     }
@@ -3112,27 +3464,7 @@ async fn download_engine_with_resume_and_failover(
     preferred_source: Option<&str>,
     progress_window: ProgressWindow,
 ) -> Result<(PathBuf, String, String, &'static str), String> {
-    // 读取系统环境变量代理（兼容 HTTP_PROXY / HTTPS_PROXY）
-    let proxy_url = std::env::var("HTTPS_PROXY")
-        .or_else(|_| std::env::var("https_proxy"))
-        .or_else(|_| std::env::var("HTTP_PROXY"))
-        .or_else(|_| std::env::var("http_proxy"))
-        .ok();
-
-    let mut client_builder = reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .read_timeout(std::time::Duration::from_secs(ENGINE_DOWNLOAD_READ_TIMEOUT_SECS));
-
-    if let Some(ref p) = proxy_url {
-        if let Ok(proxy) = reqwest::Proxy::all(p) {
-            debug!("[引擎下载] 启用系统代理: {}", p);
-            client_builder = client_builder.proxy(proxy);
-        }
-    }
-
-    let client = client_builder
-        .build()
-        .map_err(|e| format!("build HTTP client failed: {}", e))?;
+    let mut client = shared_http_client();
 
     let mut attempt_logs = Vec::new();
 
@@ -3176,6 +3508,9 @@ async fn download_engine_with_resume_and_failover(
             let probe_resp = match probe_req.send().await {
                 Ok(r) => r,
                 Err(e) => {
+                    if maybe_rebuild_shared_http_client(&e) {
+                        client = shared_http_client();
+                    }
                     let err_msg = format!("connect {} failed: {}", source_name, e);
                     warn!("[引擎下载] {}，准备切换下一个源...", err_msg);
                     attempt_logs.push(format!("{}[{}: {}]", source_name, filename, err_msg));
@@ -3306,7 +3641,49 @@ async fn download_engine_with_resume_and_failover(
     Err(detail)
 }
 
-/// 执行 zip 解压缩部署到目标目录
+/// S4：在独立 `tokio::spawn` 游离任务中执行 `extract_engine_archive`（阻塞解压迁入 `spawn_blocking`），
+/// 将 `OwnedMutexGuard` 移入阻塞闭包再交回异步收尾段，避免阻塞 Tokio worker 且在 panic 时 RAII 自动释放锁。
+async fn extract_engine_archive_detached(
+    extract_lock: Arc<tokio::sync::Mutex<()>>,
+    archive_path: PathBuf,
+    dest_dir: PathBuf,
+    remove_archive_on_success: bool,
+) -> Result<(), String> {
+    let op_guard = extract_lock
+        .try_lock_owned()
+        .map_err(|_| "another engine archive extraction is already in progress".to_string())?;
+
+    let handle = tokio::spawn(async move {
+        let archive_for_remove = archive_path.clone();
+        let blocking_res = tokio::task::spawn_blocking(move || {
+            let res = extract_engine_archive(&archive_path, &dest_dir);
+            (op_guard, res)
+        })
+        .await;
+
+        match blocking_res {
+            Ok((op_guard, Ok(()))) => {
+                if remove_archive_on_success {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = std::fs::remove_file(&archive_for_remove);
+                    })
+                    .await;
+                }
+                drop(op_guard);
+                Ok(())
+            }
+            Ok((op_guard, Err(e))) => {
+                drop(op_guard);
+                Err(e)
+            }
+            Err(join_err) => Err(format!("extract blocking task panicked or cancelled: {}", join_err)),
+        }
+    });
+
+    handle
+        .await
+        .map_err(|e| format!("extract detached task join failed: {}", e))?
+}
 fn extract_engine_archive(archive_path: &std::path::Path, dest_dir: &std::path::Path) -> Result<(), String> {
     let file = std::fs::File::open(archive_path).map_err(|e| format!("open archive failed: {}", e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("parse ZIP archive failed: {}", e))?;
@@ -3444,7 +3821,14 @@ async fn run_engine_download(
     }
 
     debug!("[引擎下载] 正在解压主包至目标目录: {:?}", target_dest_dir);
-    if let Err(e) = extract_engine_archive(&downloaded_archive_path, &target_dest_dir) {
+    if let Err(e) = extract_engine_archive_detached(
+        app_state.engine_extract_lock.clone(),
+        downloaded_archive_path.clone(),
+        target_dest_dir.clone(),
+        false,
+    )
+    .await
+    {
         error!("[引擎下载] 解压主包部署失败: {}", e);
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
@@ -3486,11 +3870,17 @@ async fn run_engine_download(
                         task.current_file_name = Some("extracting_cudart".to_string());
                     }
                 }
-                if let Err(e) = extract_engine_archive(&cudart_path, &target_dest_dir) {
+                if let Err(e) = extract_engine_archive_detached(
+                    app_state.engine_extract_lock.clone(),
+                    cudart_path.clone(),
+                    target_dest_dir.clone(),
+                    true,
+                )
+                .await
+                {
                     warn!("[引擎下载] 解压 cudart 运行时包失败 (尝试继续): {}", e);
                 } else {
                     debug!("[引擎下载] 成功合并解压 cudart 运行时包到 {:?}", target_dest_dir);
-                    let _ = std::fs::remove_file(&cudart_path);
                 }
             }
             Err(e) => {
@@ -3770,9 +4160,11 @@ pub(crate) fn resolve_hf_endpoint(
 }
 
 /// 探测本机不经过代理能否直连 huggingface.co（与 cpp-httplib 行为一致）
+/// 与默认共享代理池完全隔离，显式 `.no_proxy()` + `.pool_max_idle_per_host(0)`
 async fn probe_huggingface_direct() -> bool {
     let client = match reqwest::Client::builder()
         .no_proxy()
+        .pool_max_idle_per_host(0)
         .connect_timeout(std::time::Duration::from_secs(3))
         .timeout(std::time::Duration::from_secs(4))
         .build()
@@ -4377,13 +4769,28 @@ async fn switch_model(
 }
 
 /// GET /api/models
-/// 获取所有可用模型列表
+/// 获取所有可用模型列表（S4：持短锁快照配置后立刻释放，并发只读扫盘经 ModelScanCoordinator singleflight 合并到 spawn_blocking）
 async fn list_models(
     State(state): State<AppState>,
     Query(query): Query<ModelQuery>,
 ) -> impl IntoResponse {
-    let config = state.coordinator.config.lock().await;
-    let models = scan_and_merge_models(&config.models_dir, query.source.as_deref(), &config.custom_models);
+    let (models_dir, custom_models, rev) = {
+        let config = state.coordinator.config.lock().await;
+        (
+            config.models_dir.clone(),
+            config.custom_models.clone(),
+            state
+                .custom_models_rev
+                .load(std::sync::atomic::Ordering::SeqCst),
+        )
+    };
+    let mut models = state
+        .model_scan_coordinator
+        .scan_shared(models_dir, rev, custom_models)
+        .await;
+    if let Some(src) = query.source.as_deref() {
+        models.retain(|m| m.get("source").and_then(|s| s.as_str()) == Some(src));
+    }
     Json(models)
 }
 
@@ -4472,296 +4879,404 @@ fn normalize_path_for_compare(path: &std::path::Path) -> PathBuf {
 }
 
 /// POST /api/engine/models-dir
-/// 更新模型存放目录（含迁移逻辑：路径规范化校验 → 跨进程文件锁 → 并发门禁 → 停引擎/WeMM → Copy-Verify → 持久化配置 → 清理旧目录）
+/// 更新模型存放目录（S4：进程内写操作互斥锁 `try_lock_owned` + 独立 `tokio::spawn` 游离任务 + `spawn_blocking` RAII 锁管理；
+/// 任何迁移失败立即中止配置切换并清理 `.part` 残留，保留源文件与旧 `models_dir`）
 async fn update_models_dir(
     State(state): State<AppState>,
     Json(payload): Json<UpdateModelsDirReq>,
 ) -> impl IntoResponse {
-    let new_path = PathBuf::from(&payload.path);
-    let old_path = {
-        let config = state.coordinator.config.lock().await;
-        config.models_dir.clone()
-    };
-
-    // 创建新目录
-    if let Err(e) = std::fs::create_dir_all(&new_path) {
+    let Ok(op_guard) = state.models_dir_op_lock.clone().try_lock_owned() else {
+        warn!("检测到并发模型目录变更/迁移操作，拒绝重入并返回 409");
         return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "success": false, "error": format!("[I18N:CREATE_DIR_FAILED|detail={}]", e) }))
-        );
-    }
-
-    let old_norm = normalize_path_for_compare(&old_path);
-    let new_norm = normalize_path_for_compare(&new_path);
-    let is_different_dir = old_norm != new_norm;
-
-    if is_different_dir
-        && old_path.exists()
-        && (new_norm.starts_with(&old_norm) || old_norm.starts_with(&new_norm))
-    {
-        warn!(
-            "拒绝父子嵌套模型目录迁移: old={:?} new={:?}",
-            old_path, new_path
-        );
-        return (
-            StatusCode::BAD_REQUEST,
+            StatusCode::CONFLICT,
             Json(json!({
                 "success": false,
-                "code": "INVALID_MODELS_DIR_MIGRATION",
-                "error": "New models directory must not be a parent or child of the old models directory"
+                "code": "MODELS_DIR_OP_IN_PROGRESS",
+                "error": "Another models directory operation is currently in progress"
             })),
         );
-    }
+    };
 
-    let mut wemm_lock_guard = None;
-    let mut wemm_maint_guard = None;
-    let mut migrated_wemm_modules: Vec<String> = Vec::new();
+    let new_path = PathBuf::from(&payload.path);
+    let state_bg = state.clone();
 
-    // 如果路径不同，先获取跨进程锁，再校验 FocusJob 并发门禁并执行 Copy-Verify 迁移
-    if is_different_dir && old_path.exists() {
-        // 0a. 固定锚点跨进程互斥锁 `{userData}/run/wemm-models.lock`
-        let user_data_dir = PathBuf::from(&state.coordinator.user_data_dir);
-        match crate::engine::wemm_migration::acquire_wemm_models_lock(&user_data_dir, "migrate") {
-            Ok(guard) => {
-                wemm_lock_guard = Some(guard);
-            }
-            Err(crate::engine::wemm_migration::WeMMModelsLockError::ActiveLock(reason)) => {
-                warn!("检测到活跃 wemm-models.lock，拒绝目录迁移: {}", reason);
+    // S4：游离任务独立执行完整迁移事务，即使客户端断连导致 handler future 被取消，
+    // 仍能将当前原子事务收敛完毕并由 OwnedMutexGuard RAII 释放写锁。
+    let task_handle = tokio::spawn(async move {
+        let mut op_guard = op_guard;
+        let old_path = {
+            let config = state_bg.coordinator.config.lock().await;
+            config.models_dir.clone()
+        };
+
+        // 创建新目录并做路径规范化校验（迁入 spawn_blocking，避免阻塞 Tokio worker）
+        let old_for_prep = old_path.clone();
+        let new_for_prep = new_path.clone();
+        let prep_res = tokio::task::spawn_blocking(move || -> Result<(PathBuf, PathBuf, bool), String> {
+            std::fs::create_dir_all(&new_for_prep)
+                .map_err(|e| format!("[I18N:CREATE_DIR_FAILED|detail={}]", e))?;
+            let old_norm = normalize_path_for_compare(&old_for_prep);
+            let new_norm = normalize_path_for_compare(&new_for_prep);
+            let is_different_dir = old_norm != new_norm;
+            Ok((old_norm, new_norm, is_different_dir))
+        })
+        .await;
+
+        let (old_norm, new_norm, is_different_dir) = match prep_res {
+            Ok(Ok(v)) => v,
+            Ok(Err(err_msg)) => {
                 return (
-                    StatusCode::CONFLICT,
-                    Json(json!({
-                        "success": false,
-                        "code": "WEMM_MODELS_LOCKED",
-                        "error": format!("Models directory is currently in use by another task: {}", reason)
-                    })),
-                );
-            }
-            Err(crate::engine::wemm_migration::WeMMModelsLockError::AccessDenied(reason)) => {
-                warn!(
-                    "无法判定 wemm-models.lock 持有进程存活状态 (ACCESS_DENIED)，保守拒绝目录迁移: {}",
-                    reason
-                );
-                return (
-                    StatusCode::CONFLICT,
-                    Json(json!({
-                        "success": false,
-                        "code": "WEMM_MODELS_LOCKED",
-                        "error": format!("Unable to verify models lock holder liveness; migration conservatively rejected: {}", reason)
-                    })),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "success": false, "error": err_msg })),
                 );
             }
             Err(e) => {
-                error!("获取 wemm-models.lock 失败: {}", e);
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "success": false,
-                        "error": format!("Failed to acquire models migration lock: {}", e)
-                    })),
+                    Json(json!({ "success": false, "error": format!("models dir prep task failed: {}", e) })),
                 );
             }
-        }
+        };
 
-        // 0a-2. 进入进程内维护态门控，阻断迁移窗口期并发拉起常驻服务或新推理请求（防 TOCTOU）
-        match state.coordinator.wemm_runner.try_begin_maintenance() {
-            Some(guard) => {
-                wemm_maint_guard = Some(guard);
-            }
-            None => {
-                warn!("检测到并发 WeMM 模型维护任务，拒绝目录迁移");
-                drop(wemm_lock_guard);
-                return (
-                    StatusCode::CONFLICT,
-                    Json(json!({
-                        "success": false,
-                        "code": "WEMM_MODELS_LOCKED",
-                        "error": "WeMM models directory is currently under another maintenance task; please retry later"
-                    })),
-                );
-            }
-        }
-
-        // 0b. 持锁内校验 FocusJob 并发门禁：Held / Revoking / ReclaimPending / Quarantined 均禁止迁移，返回 409
-        let focus_state = state.coordinator.arbiter.focus_state().await;
-        if matches!(
-            focus_state,
-            crate::hardware::FocusLeaseState::Held { .. }
-                | crate::hardware::FocusLeaseState::Revoking { .. }
-                | crate::hardware::FocusLeaseState::ReclaimPending { .. }
-                | crate::hardware::FocusLeaseState::Quarantined { .. }
-        ) {
+        if is_different_dir
+            && old_path.exists()
+            && (new_norm.starts_with(&old_norm) || old_norm.starts_with(&new_norm))
+        {
             warn!(
-                "当前 VramArbiter 处于 {:?} 状态，拒绝模型目录迁移",
-                focus_state
+                "拒绝父子嵌套模型目录迁移: old={:?} new={:?}",
+                old_path, new_path
             );
-            drop(wemm_maint_guard);
-            drop(wemm_lock_guard);
             return (
-                StatusCode::CONFLICT,
+                StatusCode::BAD_REQUEST,
                 Json(json!({
                     "success": false,
-                    "code": "WEMM_MIGRATION_CONFLICT",
-                    "error": "FocusJob is currently active, revoking, or quarantined; retry migration after completion"
+                    "code": "INVALID_MODELS_DIR_MIGRATION",
+                    "error": "New models directory must not be a parent or child of the old models directory"
                 })),
             );
         }
 
-        debug!("开始模型目录迁移: {:?} -> {:?}", old_path, new_path);
+        let mut wemm_lock_guard = None;
+        let mut wemm_maint_guard = None;
+        let mut migrated_wemm_modules: Vec<String> = Vec::new();
 
-        // 1. 停止当前主引擎与 WeMM 常驻服务（释放 Windows 文件锁）
-        if let Err(e) = state.coordinator.guard.stop().await {
-            warn!("停止引擎失败（继续迁移）: {}", e);
-        }
-        let mut reclaim_pids = state
-            .coordinator
-            .wemm_runner
-            .stop_resident_server(
-                crate::engine::WeMMServerSlot::Embed,
-                std::time::Duration::from_secs(5),
-            )
+        // 如果路径不同，先获取跨进程锁，再校验 FocusJob 并发门禁并执行 Copy-Verify 迁移
+        if is_different_dir && old_path.exists() {
+            // 0a. 固定锚点跨进程互斥锁 `{userData}/run/wemm-models.lock`
+            let user_data_dir = PathBuf::from(&state_bg.coordinator.user_data_dir);
+            let lock_res = tokio::task::spawn_blocking(move || {
+                crate::engine::wemm_migration::acquire_wemm_models_lock(&user_data_dir, "migrate")
+            })
             .await;
-        reclaim_pids.extend(
-            state
-                .coordinator
-                .wemm_runner
-                .stop_resident_server(
-                    crate::engine::WeMMServerSlot::Video,
-                    std::time::Duration::from_secs(5),
-                )
-                .await,
-        );
+            match lock_res {
+                Ok(Ok(guard)) => {
+                    wemm_lock_guard = Some(guard);
+                }
+                Ok(Err(crate::engine::wemm_migration::WeMMModelsLockError::ActiveLock(reason))) => {
+                    warn!("检测到活跃 wemm-models.lock，拒绝目录迁移: {}", reason);
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "success": false,
+                            "code": "WEMM_MODELS_LOCKED",
+                            "error": format!("Models directory is currently in use by another task: {}", reason)
+                        })),
+                    );
+                }
+                Ok(Err(crate::engine::wemm_migration::WeMMModelsLockError::AccessDenied(reason))) => {
+                    warn!(
+                        "无法判定 wemm-models.lock 持有进程存活状态 (ACCESS_DENIED)，保守拒绝目录迁移: {}",
+                        reason
+                    );
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "success": false,
+                            "code": "WEMM_MODELS_LOCKED",
+                            "error": format!("Unable to verify models lock holder liveness; migration conservatively rejected: {}", reason)
+                        })),
+                    );
+                }
+                Ok(Err(e)) => {
+                    error!("获取 wemm-models.lock 失败: {}", e);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "success": false,
+                            "error": format!("Failed to acquire models migration lock: {}", e)
+                        })),
+                    );
+                }
+                Err(e) => {
+                    error!("获取 wemm-models.lock 任务异常: {}", e);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "success": false,
+                            "error": format!("Failed to acquire models migration lock: {}", e)
+                        })),
+                    );
+                }
+            }
 
-        // 1b. 若原状态为 IdleLease 或存在被停服的常驻 PID，必须完成显存回收实证将 Revoking 复位回 Free，防止状态机卡死在 Revoking
-        if matches!(
-            focus_state,
-            crate::hardware::FocusLeaseState::IdleLease { .. }
-        ) || !reclaim_pids.is_empty()
-        {
-            if let Err(e) = state
-                .coordinator
-                .arbiter
-                .await_reclaim_or_quarantine(
-                    reclaim_pids,
-                    crate::hardware::SWAP_BARRIER_MS,
-                    "update_models_dir",
-                )
-                .await
-            {
-                warn!("迁移前回收 WeMM 常驻服务显存失败，中止目录迁移: {:?}", e);
+            // 0a-2. 进入进程内维护态门控，阻断迁移窗口期并发拉起常驻服务或新推理请求（防 TOCTOU）
+            match state_bg.coordinator.wemm_runner.try_begin_maintenance() {
+                Some(guard) => {
+                    wemm_maint_guard = Some(guard);
+                }
+                None => {
+                    warn!("检测到并发 WeMM 模型维护任务，拒绝目录迁移");
+                    drop(wemm_lock_guard);
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "success": false,
+                            "code": "WEMM_MODELS_LOCKED",
+                            "error": "WeMM models directory is currently under another maintenance task; please retry later"
+                        })),
+                    );
+                }
+            }
+
+            // 0b. 持锁内校验 FocusJob 并发门禁：Held / Revoking / ReclaimPending / Quarantined 均禁止迁移，返回 409
+            let focus_state = state_bg.coordinator.arbiter.focus_state().await;
+            if matches!(
+                focus_state,
+                crate::hardware::FocusLeaseState::Held { .. }
+                    | crate::hardware::FocusLeaseState::Revoking { .. }
+                    | crate::hardware::FocusLeaseState::ReclaimPending { .. }
+                    | crate::hardware::FocusLeaseState::Quarantined { .. }
+            ) {
+                warn!(
+                    "当前 VramArbiter 处于 {:?} 状态，拒绝模型目录迁移",
+                    focus_state
+                );
                 drop(wemm_maint_guard);
                 drop(wemm_lock_guard);
-                state.coordinator.notify_status_changed().await;
                 return (
                     StatusCode::CONFLICT,
                     Json(json!({
                         "success": false,
                         "code": "WEMM_MIGRATION_CONFLICT",
-                        "error": "WeMM resident service VRAM reclaim did not complete; models directory migration aborted"
+                        "error": "FocusJob is currently active, revoking, or quarantined; retry migration after completion"
                     })),
                 );
             }
-        }
 
-        // 2a. `_wemm/` 原子 Copy-Verify 迁移（置于 blocking 线程池执行，避免数 GB 复制阻塞 Tokio SSE/健康检查）
-        let old_for_copy = old_path.clone();
-        let new_for_copy = new_path.clone();
-        let copy_res = tokio::task::spawn_blocking(move || {
-            crate::engine::wemm_migration::copy_verify_wemm_modules(&old_for_copy, &new_for_copy)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("Migration task execution failed: {}", e))
-        .and_then(|r| r);
-        match copy_res {
-            Ok(modules) => {
-                migrated_wemm_modules = modules;
+            debug!("开始模型目录迁移: {:?} -> {:?}", old_path, new_path);
+
+            // 1. 停止当前主引擎与 WeMM 常驻服务（释放 Windows 文件锁）
+            if let Err(e) = state_bg.coordinator.guard.stop().await {
+                warn!("停止引擎失败（继续迁移）: {}", e);
             }
-            Err(e) => {
-                error!("WeMM 模型目录 Copy-Verify 迁移失败，中止配置切换: {}", e);
-                drop(wemm_maint_guard);
-                drop(wemm_lock_guard);
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "success": false,
-                        "code": "WEMM_MIGRATION_FAILED",
-                        "error": format!("WeMM models migration failed: {}", e)
-                    })),
-                );
-            }
-        }
-
-        // 2b. 迁移通用语言模型文件（collect_all_ggufs 已跳过 `_` 前缀目录，不会平铺 `_wemm`）
-        let migrate_result = migrate_model_files(&old_path, &new_path);
-        if let Err(e) = migrate_result {
-            error!("模型文件迁移失败: {}", e);
-            // 继续更新配置，不强制回滚通用模型
-        }
-    }
-
-    // 3. 更新并持久化配置（必须在删除旧 `_wemm` 目录前完成切换）
-    {
-        let mut config = state.coordinator.config.lock().await;
-        config.models_dir = new_path.clone();
-        let data_dir = config.data_dir.clone();
-        if !data_dir.as_os_str().is_empty() {
-            let store = crate::config::ConfigStore::new(data_dir);
-            if let Err(e) = store.save(&config) {
-                config.models_dir = old_path.clone();
-                error!("持久化模型目录配置失败，已回滚内存配置并保留旧目录以防数据丢失: {}", e);
-                if is_different_dir {
-                    let _ = std::fs::remove_file(old_path.join("_wemm").join(".migrating"));
-                }
-                drop(wemm_maint_guard);
-                drop(wemm_lock_guard);
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "success": false,
-                        "error": format!("Failed to persist models directory config: {}", e)
-                    })),
-                );
-            }
-        }
-    }
-
-    // 3b. 配置成功切换后，清理旧目录 `_wemm/{module}` 与 `.migrating` 标记并释放锁
-    if is_different_dir && !migrated_wemm_modules.is_empty() {
-        let old_for_clean = old_path.clone();
-        let mods_for_clean = migrated_wemm_modules.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            crate::engine::wemm_migration::finalize_wemm_migration_cleanup(
-                &old_for_clean,
-                &mods_for_clean,
+            let mut reclaim_pids = state_bg
+                .coordinator
+                .wemm_runner
+                .stop_resident_server(
+                    crate::engine::WeMMServerSlot::Embed,
+                    std::time::Duration::from_secs(5),
+                )
+                .await;
+            reclaim_pids.extend(
+                state_bg
+                    .coordinator
+                    .wemm_runner
+                    .stop_resident_server(
+                        crate::engine::WeMMServerSlot::Video,
+                        std::time::Duration::from_secs(5),
+                    )
+                    .await,
             );
-        })
-        .await;
-    } else if is_different_dir {
-        let _ = std::fs::remove_file(old_path.join("_wemm").join(".migrating"));
+
+            // 1b. 若原状态为 IdleLease 或存在被停服的常驻 PID，必须完成显存回收实证将 Revoking 复位回 Free，防止状态机卡死在 Revoking
+            if matches!(
+                focus_state,
+                crate::hardware::FocusLeaseState::IdleLease { .. }
+            ) || !reclaim_pids.is_empty()
+            {
+                if let Err(e) = state_bg
+                    .coordinator
+                    .arbiter
+                    .await_reclaim_or_quarantine(
+                        reclaim_pids,
+                        crate::hardware::SWAP_BARRIER_MS,
+                        "update_models_dir",
+                    )
+                    .await
+                {
+                    warn!("迁移前回收 WeMM 常驻服务显存失败，中止目录迁移: {:?}", e);
+                    drop(wemm_maint_guard);
+                    drop(wemm_lock_guard);
+                    state_bg.coordinator.notify_status_changed().await;
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "success": false,
+                            "code": "WEMM_MIGRATION_CONFLICT",
+                            "error": "WeMM resident service VRAM reclaim did not complete; models directory migration aborted"
+                        })),
+                    );
+                }
+            }
+
+            // 2. 将 `op_guard` 移入 `spawn_blocking` 并串行执行 `_wemm/` Copy-Verify 与通用模型文件迁移，
+            //    完成后归还 `op_guard`（若闭包 panic，OwnedMutexGuard 随栈展开自动释放，绝不死锁）。
+            let old_for_mig = old_path.clone();
+            let new_for_mig = new_path.clone();
+            let mig_join = tokio::task::spawn_blocking(move || {
+                let guard = op_guard;
+                let wemm_res = crate::engine::wemm_migration::copy_verify_wemm_modules(
+                    &old_for_mig,
+                    &new_for_mig,
+                );
+                let modules = match wemm_res {
+                    Ok(m) => m,
+                    Err(e) => return (guard, Err(("WEMM_MIGRATION_FAILED", format!("WeMM models migration failed: {}", e)))),
+                };
+                if let Err(e) = migrate_model_files(&old_for_mig, &new_for_mig) {
+                    let _ = cleanup_stale_model_temp_artifacts(&new_for_mig);
+                    let _ = std::fs::remove_file(old_for_mig.join("_wemm").join(".migrating"));
+                    return (
+                        guard,
+                        Err((
+                            "MODELS_MIGRATION_FAILED",
+                            format!("Models file migration failed: {}", e),
+                        )),
+                    );
+                }
+                (guard, Ok(modules))
+            })
+            .await;
+
+            match mig_join {
+                Ok((returned_guard, Ok(modules))) => {
+                    op_guard = returned_guard;
+                    migrated_wemm_modules = modules;
+                }
+                Ok((returned_guard, Err((code, msg)))) => {
+                    op_guard = returned_guard;
+                    error!("模型目录迁移失败，已中止配置切换并保留旧目录与源文件: code={} err={}", code, msg);
+                    drop(wemm_maint_guard);
+                    drop(wemm_lock_guard);
+                    drop(op_guard);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "success": false,
+                            "code": code,
+                            "error": msg
+                        })),
+                    );
+                }
+                Err(e) => {
+                    error!("模型目录迁移 blocking 任务异常终止（写锁已由 RAII 释放）: {}", e);
+                    drop(wemm_maint_guard);
+                    drop(wemm_lock_guard);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "success": false,
+                            "code": "MODELS_MIGRATION_FAILED",
+                            "error": format!("Migration task execution failed: {}", e)
+                        })),
+                    );
+                }
+            }
+        }
+
+        // 3. 更新并持久化配置（必须在删除旧 `_wemm` 目录前完成切换）
+        {
+            let mut config = state_bg.coordinator.config.lock().await;
+            config.models_dir = new_path.clone();
+            let data_dir = config.data_dir.clone();
+            if !data_dir.as_os_str().is_empty() {
+                let store = crate::config::ConfigStore::new(data_dir);
+                if let Err(e) = store.save(&config) {
+                    config.models_dir = old_path.clone();
+                    error!("持久化模型目录配置失败，已回滚内存配置并保留旧目录以防数据丢失: {}", e);
+                    if is_different_dir {
+                        let _ = std::fs::remove_file(old_path.join("_wemm").join(".migrating"));
+                    }
+                    drop(wemm_maint_guard);
+                    drop(wemm_lock_guard);
+                    drop(op_guard);
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({
+                            "success": false,
+                            "error": format!("Failed to persist models directory config: {}", e)
+                        })),
+                    );
+                }
+            }
+        }
+
+        // 3b. 配置成功切换后，清理旧目录 `_wemm/{module}` 与 `.migrating` 标记并释放锁
+        if is_different_dir && !migrated_wemm_modules.is_empty() {
+            let old_for_clean = old_path.clone();
+            let mods_for_clean = migrated_wemm_modules.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::engine::wemm_migration::finalize_wemm_migration_cleanup(
+                    &old_for_clean,
+                    &mods_for_clean,
+                );
+            })
+            .await;
+        } else if is_different_dir {
+            let old_mig_marker = old_path.join("_wemm").join(".migrating");
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::fs::remove_file(old_mig_marker);
+            })
+            .await;
+        }
+        drop(wemm_maint_guard);
+        drop(wemm_lock_guard);
+        drop(op_guard);
+        state_bg.coordinator.notify_status_changed().await;
+
+        // 4. 通过 ModelScanCoordinator 异步扫描新目录（严禁在 Tokio worker 同步扫盘）
+        let (custom_models, rev) = {
+            let config = state_bg.coordinator.config.lock().await;
+            (
+                config.custom_models.clone(),
+                state_bg
+                    .custom_models_rev
+                    .load(std::sync::atomic::Ordering::SeqCst),
+            )
+        };
+        let models = state_bg
+            .model_scan_coordinator
+            .rescan_trailing(new_path, rev, custom_models)
+            .await;
+        let downloaded_count = models
+            .iter()
+            .filter(|m| m.get("isDownloaded").and_then(|v| v.as_bool()) == Some(true))
+            .count();
+
+        info!("模型目录更新完成，发现已下载模型: {}", downloaded_count);
+
+        (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "scannedModelsCount": downloaded_count
+            })),
+        )
+    });
+
+    match task_handle.await {
+        Ok(resp) => resp,
+        Err(e) => {
+            error!("模型目录更新后台任务异常终止: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "success": false,
+                    "error": format!("models dir update task panicked: {}", e)
+                })),
+            )
+        }
     }
-    drop(wemm_maint_guard);
-    drop(wemm_lock_guard);
-    state.coordinator.notify_status_changed().await;
-
-    // 4. 扫描新目录
-    let custom_models = {
-        let config = state.coordinator.config.lock().await;
-        config.custom_models.clone()
-    };
-    let models = scan_and_merge_models(&new_path, None, &custom_models);
-    let downloaded_count = models
-        .iter()
-        .filter(|m| m.get("isDownloaded").and_then(|v| v.as_bool()) == Some(true))
-        .count();
-
-    info!("模型目录更新完成，发现已下载模型: {}", downloaded_count);
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "success": true,
-            "scannedModelsCount": downloaded_count
-        }))
-    )
 }
 
 /// 迁移模型文件（支持 models-- 与 hub/models 目录树及根目录 .gguf 完整迁移，1:1 移植 Desktop 逻辑）
@@ -4864,7 +5379,8 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
     Ok(())
 }
 
-/// 单文件的健壮移动或复制
+/// 单文件的健壮移动或复制（S4：异盘复制先写目标目录 `.<filename>.<pid>.part` → 核验大小 → 原子 rename → 删源；
+/// 任何失败清理 `.part` 且保留源文件不丢数据）
 fn robust_move_or_copy_file(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
@@ -4872,26 +5388,88 @@ fn robust_move_or_copy_file(src: &std::path::Path, dst: &std::path::Path) -> std
     if std::fs::rename(src, dst).is_ok() {
         return Ok(());
     }
-    // 异盘复制
-    std::fs::copy(src, dst)?;
+    cross_volume_copy_atomic(src, dst)
+}
+
+/// 异盘原子复制：`src -> .<filename>.<pid>.part` → 核验字节大小 → 原子 rename 到 `dst` → 删除 `src`。
+/// 失败时自动清理 `.part` 残留并完整保留 `src`。
+fn cross_volume_copy_atomic(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    let parent = dst.parent().unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let file_name = dst
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "model".to_string());
+    let tmp_part = parent.join(format!(".{}.{}.part", file_name, std::process::id()));
+
     let src_size = std::fs::metadata(src)?.len();
-    let dst_size = std::fs::metadata(dst)?.len();
-    if src_size == dst_size {
-        std::fs::remove_file(src)?;
-    } else {
+    if let Err(e) = std::fs::copy(src, &tmp_part) {
+        let _ = std::fs::remove_file(&tmp_part);
+        return Err(e);
+    }
+    let tmp_size = match std::fs::metadata(&tmp_part) {
+        Ok(m) => m.len(),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp_part);
+            return Err(e);
+        }
+    };
+    if src_size != tmp_size {
+        let _ = std::fs::remove_file(&tmp_part);
         return Err(std::io::Error::new(
             std::io::ErrorKind::Other,
-            format!("copied file size mismatch: {} != {}", src_size, dst_size),
+            format!("copied file size mismatch: {} != {}", src_size, tmp_size),
         ));
     }
+
+    // 落盘刷盘后再执行原子替换（防断电/崩溃后 dst 为空文件而 src 已被删）
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&tmp_part) {
+        let _ = f.sync_all();
+    }
+
+    // std::fs::rename 在 Windows 上通过 ReplaceIfExists 原子覆盖已存在目标；
+    // 遇杀软/索引器短暂 sharing violation 时短暂退避重试，严禁先 remove_file(dst) 破坏原子性
+    let mut last_rename_err = None;
+    for delay_ms in [0u64, 50, 150] {
+        if delay_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
+        match std::fs::rename(&tmp_part, dst) {
+            Ok(()) => {
+                last_rename_err = None;
+                break;
+            }
+            Err(e) => {
+                last_rename_err = Some(e);
+            }
+        }
+    }
+    if let Some(rename_err) = last_rename_err {
+        let _ = std::fs::remove_file(&tmp_part);
+        return Err(rename_err);
+    }
+
+    std::fs::remove_file(src)?;
     Ok(())
 }
 
 /// POST /api/models/rescan
-/// 重新扫描当前模型目录（支持 HuggingFace/ModelScope 子目录结构）
+/// 重新扫描当前模型目录（S4：释放 config 锁后经 ModelScanCoordinator 尾随重扫，确保反映最新磁盘状态）
 async fn rescan_models(State(state): State<AppState>) -> impl IntoResponse {
-    let config = state.coordinator.config.lock().await;
-    let models = scan_and_merge_models(&config.models_dir, None, &config.custom_models);
+    let (models_dir, custom_models, rev) = {
+        let config = state.coordinator.config.lock().await;
+        (
+            config.models_dir.clone(),
+            config.custom_models.clone(),
+            state
+                .custom_models_rev
+                .load(std::sync::atomic::Ordering::SeqCst),
+        )
+    };
+    let models = state
+        .model_scan_coordinator
+        .rescan_trailing(models_dir, rev, custom_models)
+        .await;
     debug!("重新扫描模型目录，发现 {} 个模型", models.len());
     Json(models)
 }
@@ -5096,28 +5674,17 @@ async fn add_custom_model(
     let resolve_url = custom_model::build_resolve_url(&parsed);
     let quant = extract_quant_tag_from_name(&parsed.file_name);
 
-    // 2. 网络嗅探：探测失败的值保持 None（前端不显示），不阻断添加流程
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(25))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "error": format!("[I18N:HTTP_CLIENT_CREATE_FAILED|detail={}]", e) })),
-            );
-        }
-    };
+    // 2. 网络嗅探：复用代理安全共享 HTTP 客户端池，探测失败不阻断添加流程
+    let client = shared_http_client();
     let (main_size, mmproj) = custom_model::sniff_model(&client, &parsed, &resolve_url).await;
     debug!(
         "嗅探自定义模型完成: {} 主模型={:?} 投影={:?}",
         parsed.file_name, main_size, mmproj
     );
 
-    // 3. 构造条目并持久化（同 ID 覆盖旧条目）
+    // 3. 构造条目并持久化（同 ID 覆盖旧条目）；S4：释放 config 锁后再于 spawn_blocking 判定磁盘存在性
     let entry = custom_model::build_entry(&parsed, resolve_url, quant, main_size, mmproj);
-    let disk_hit = {
+    let models_dir = {
         let mut config = state.coordinator.config.lock().await;
         let data_dir = config.data_dir.clone();
         if let Some(existing) = config.custom_models.iter_mut().find(|m| m.id == entry.id) {
@@ -5133,12 +5700,20 @@ async fn add_custom_model(
                 Json(json!({ "success": false, "error": e.to_string() })),
             );
         }
-        // 磁盘存在性判定（该模型文件此前已被手动放入目录的情况）
-        collect_all_ggufs(&config.models_dir)
-            .into_iter()
-            .find(|(_, n)| n.to_lowercase() == entry.file_name.to_lowercase())
-            .map(|(p, _)| p.to_string_lossy().to_string())
+        state
+            .custom_models_rev
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        config.models_dir.clone()
     };
+    let expected_name_lower = entry.file_name.to_lowercase();
+    let disk_hit = tokio::task::spawn_blocking(move || {
+        collect_all_ggufs(&models_dir)
+            .into_iter()
+            .find(|(_, n)| n.to_lowercase() == expected_name_lower)
+            .map(|(p, _)| p.to_string_lossy().to_string())
+    })
+    .await
+    .unwrap_or(None);
     info!("已成功持久化自定义模型 [{}] total_size={:?}", entry.id, entry.total_size);
 
     // 4. 返回标准 ModelItem JSON 供前端立即入列
@@ -5468,6 +6043,9 @@ async fn delete_model(
                 Json(json!({ "success": false, "error": e.to_string() })),
             );
         }
+        state
+            .custom_models_rev
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         models_dir
     };
 
@@ -5682,6 +6260,9 @@ async fn remove_custom_model(
             Json(json!({ "success": false, "error": e.to_string() })),
         );
     }
+    state
+        .custom_models_rev
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     debug!("已移除自定义模型条目: {}", model_id);
     (StatusCode::OK, Json(json!({ "success": true })))
 }
@@ -5739,21 +6320,78 @@ async fn open_ui(
     )
     .await;
 
-    // 显示、还原并前置聚焦主窗口（统一复用 show_main_window，覆盖 --silent 隐藏、最小化及跨进程前台锁）
+    // 显示、还原并前置聚焦主窗口（S1：等待 ensure_main_window，上限 5s；
+    // 仅确认建窗失败时按 seq compare-and-clear 返 5xx，超时返 504 不清槽以允许冷建窗完成后补偿消费）
     if let Some(app_handle) = state.app_handle.as_ref() {
-        use tauri::{Emitter, Manager};
-        crate::show_main_window(app_handle);
-        if let Some(window) = app_handle.get_webview_window("main") {
-            // 通知前端打开目标面板（错误分析侧边栏 / 运行日志 / 模型列表）
-            let _ = window.emit(
-                "engine:ui-intent",
-                json!({
-                    "panel": panel,
-                    "focus_model": focus_model,
-                    "source": source,
-                    "seq": seq
-                }),
-            );
+        use tauri::Emitter;
+        let ah = app_handle.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tauri::async_runtime::spawn(async move {
+            let _ = tx.send(crate::ensure_main_window(&ah).await);
+        });
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(crate::OPEN_UI_WAIT_TIMEOUT_SECS),
+            rx,
+        )
+        .await
+        {
+            Ok(Ok(Ok(window))) => {
+                let _ = window.emit(
+                    "engine:ui-intent",
+                    json!({
+                        "panel": panel,
+                        "focus_model": focus_model,
+                        "source": source,
+                        "seq": seq
+                    }),
+                );
+            }
+            Ok(Ok(Err(err))) => {
+                warn!(
+                    "open-ui 确认建窗失败，按 seq={} 执行 compare-and-clear 并返回 500: {}",
+                    seq, err
+                );
+                clear_ui_intent_if_seq(&state.ui_intent, seq).await;
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "success": false,
+                        "code": "WINDOW_CREATE_FAILED",
+                        "error": err,
+                        "seq": seq
+                    })),
+                );
+            }
+            Ok(Err(_recv_err)) => {
+                warn!("open-ui 建窗任务通道异常中断，按 seq={} 执行 compare-and-clear", seq);
+                clear_ui_intent_if_seq(&state.ui_intent, seq).await;
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "success": false,
+                        "code": "WINDOW_CREATE_FAILED",
+                        "error": "window creation channel dropped",
+                        "seq": seq
+                    })),
+                );
+            }
+            Err(_elapsed) => {
+                warn!(
+                    "open-ui 等待主窗口创建超时（>{}s），保留 ui_intent(seq={}) 供延迟就绪后补偿消费并返回 504",
+                    crate::OPEN_UI_WAIT_TIMEOUT_SECS, seq
+                );
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Json(json!({
+                        "success": false,
+                        "code": "WINDOW_BUILD_TIMEOUT",
+                        "panel": panel,
+                        "focus_model": focus_model,
+                        "source": source,
+                        "seq": seq
+                    })),
+                );
+            }
         }
     }
 
@@ -5782,7 +6420,7 @@ async fn consume_ui_intent(State(state): State<AppState>) -> impl IntoResponse {
     }
 }
 
-/// 写入待消费的 UI 导航意图，返回本次递增序号
+/// 写入待消费的 UI 导航意图，返回本次递增序号（保留 last-wins 语义与 60s 内存 TTL）
 async fn record_ui_intent(
     store: &UiIntentStore,
     panel: &str,
@@ -5796,35 +6434,99 @@ async fn record_ui_intent(
         focus_model: focus_model.map(|s| s.to_string()),
         source: source.map(|s| s.to_string()),
         seq: next,
+        recorded_at: std::time::Instant::now(),
     });
     next
 }
 
-/// 取回并清空待消费的 UI 导航意图（一次性消费语义）
+/// 按 `expected_seq` 原子比对清槽（仅当槽内仍是本次写入的意图时清空，绝不误伤并发更新的较新意图）
+pub(crate) async fn clear_ui_intent_if_seq(store: &UiIntentStore, expected_seq: u64) -> bool {
+    let mut slot = store.lock().await;
+    if slot.as_ref().map(|r| r.seq) == Some(expected_seq) {
+        *slot = None;
+        return true;
+    }
+    false
+}
+
+/// 检查当前是否存在尚未过期的待消费 UI 意图（用于 S1 主窗口 10 分钟空闲销毁门禁）
+pub(crate) async fn has_unexpired_ui_intent(store: &UiIntentStore) -> bool {
+    let mut slot = store.lock().await;
+    match slot.as_ref() {
+        Some(r) if r.recorded_at.elapsed() <= std::time::Duration::from_secs(UI_INTENT_TTL_SECS) => {
+            true
+        }
+        Some(_) => {
+            *slot = None;
+            false
+        }
+        None => false,
+    }
+}
+
+/// 取回并清空待消费的 UI 导航意图（一次性消费语义；超过 60s TTL 自动丢弃）
 async fn take_ui_intent(store: &UiIntentStore) -> Option<UiIntentRecord> {
-    store.lock().await.take()
+    let record = store.lock().await.take()?;
+    if record.recorded_at.elapsed() > std::time::Duration::from_secs(UI_INTENT_TTL_SECS) {
+        debug!("丢弃已超过 {}s TTL 的过期 UI 意图 seq={}", UI_INTENT_TTL_SECS, record.seq);
+        return None;
+    }
+    Some(record)
+}
+
+/// 响应体发送完成（Drop）回调：确保 `/api/engine/shutdown` 的 `200 OK` + `Connection: close`
+/// 响应发回客户端后再触发统一退出枢纽，避免任意 sleep 竞态。
+struct ShutdownOnResponseComplete {
+    triggered: bool,
+}
+
+impl Drop for ShutdownOnResponseComplete {
+    fn drop(&mut self) {
+        if !self.triggered {
+            self.triggered = true;
+            crate::request_shutdown("http_api");
+        }
+    }
+}
+
+enum ShutdownBodyState {
+    SendChunk(bytes::Bytes, ShutdownOnResponseComplete),
+    Finishing(ShutdownOnResponseComplete),
 }
 
 /// POST /api/engine/shutdown
-/// 优雅关闭引擎服务
-async fn shutdown(State(state): State<AppState>) -> impl IntoResponse {
-    info!("收到 shutdown 请求，准备优雅关闭...");
-    let coordinator = state.coordinator.clone();
-    tokio::spawn(async move {
-        // 留出极短窗口让 HTTP 200 响应先发回客户端，随后触发 shutdown 信号断开 SSE 与 axum::serve
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        coordinator.trigger_shutdown();
-        let _ = coordinator.guard.stop().await;
-        if !coordinator.user_data_dir.is_empty() {
-            crate::server::remove_discovery_file_if_owned(
-                std::path::Path::new(&coordinator.user_data_dir),
-                std::process::id(),
-            );
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-        std::process::exit(0);
-    });
-    Json(json!({ "status": "shutting_down" }))
+/// 优雅关闭引擎服务：返回带 `Connection: close` 的 `200 OK`，在响应体发送完成后触发统一退出枢纽
+async fn shutdown(State(_state): State<AppState>) -> impl IntoResponse {
+    info!("收到 shutdown 请求，准备在响应发送完成后触发优雅关闭...");
+    let payload = bytes::Bytes::from_static(br#"{"status":"shutting_down"}"#);
+    let guard = ShutdownOnResponseComplete { triggered: false };
+    let body_stream = futures::stream::unfold(
+        ShutdownBodyState::SendChunk(payload, guard),
+        |state| async move {
+            match state {
+                ShutdownBodyState::SendChunk(chunk, guard) => Some((
+                    Ok::<bytes::Bytes, std::convert::Infallible>(chunk),
+                    ShutdownBodyState::Finishing(guard),
+                )),
+                ShutdownBodyState::Finishing(guard) => {
+                    // Hyper 完成 chunk 写出后再次 poll 到 None 时释放 guard，再触发停机
+                    drop(guard);
+                    None
+                }
+            }
+        },
+    );
+    let mut resp = axum::response::Response::new(axum::body::Body::from_stream(body_stream));
+    *resp.status_mut() = StatusCode::OK;
+    resp.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    resp.headers_mut().insert(
+        axum::http::header::CONNECTION,
+        axum::http::HeaderValue::from_static("close"),
+    );
+    resp
 }
 
 /// GET /api/engine/hardware
@@ -6070,19 +6772,119 @@ async fn stop_engine_service(State(state): State<AppState>) -> impl IntoResponse
     res
 }
 
-/// GET /api/engine/logs
-/// 获取 llama.cpp 最近运行日志
+/// `GET /api/engine/logs` 查询参数（S6 增量日志协议）
+#[derive(Debug, Default, Deserialize)]
+pub struct EngineLogsQuery {
+    pub since_seq: Option<u64>,
+    pub since_epoch: Option<String>,
+}
+
+/// `GET /api/engine/logs` 响应体
 ///
-/// `logs` 同时包含本轮与上一轮（崩溃前）的尾部内容——日志已落盘到 `file` 指向的文件，
-/// 进程重启不会清空。
-async fn get_engine_logs(State(state): State<AppState>) -> impl IntoResponse {
-    let logs = state.coordinator.guard.get_logs().await;
+/// - 旧客户端（完全不带参数）：返回全量 `logs`、`entries`、`next_seq`、`epoch`、`file`、`reset: false`。
+/// - 新客户端（任一 `since_*` 参数存在）：恒返 `logs: []` 防止双份载荷；增量路径省略 `file` 字段，空增量 body ≤ 200 B。
+#[derive(Debug, Serialize)]
+pub struct EngineLogsResponse {
+    pub logs: Vec<String>,
+    pub entries: Vec<crate::engine::LogEntry>,
+    pub next_seq: u64,
+    /// 跨进程唯一字符串 epoch（禁止裸数字，避免 JS 53 位精度丢失）
+    pub epoch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<Option<String>>,
+    pub reset: bool,
+}
+
+/// 构造 `GET /api/engine/logs` 响应体（纯函数，便于单测直接覆盖全部分支）
+pub(crate) fn build_engine_logs_response(
+    snap: crate::engine::LogSnapshot,
+    file_path: Option<String>,
+    query: &EngineLogsQuery,
+) -> EngineLogsResponse {
+    let has_since_param = query.since_seq.is_some() || query.since_epoch.is_some();
+
+    // 1. 旧客户端完全无参兼容
+    if !has_since_param {
+        let logs = snap.entries.iter().map(|e| e.line.clone()).collect();
+        return EngineLogsResponse {
+            logs,
+            entries: snap.entries,
+            next_seq: snap.next_seq,
+            epoch: snap.epoch,
+            file: Some(file_path),
+            reset: false,
+        };
+    }
+
+    // 2. 新协议（恒返 logs: [] 防双份翻倍）
+    let since_seq = query.since_seq.unwrap_or(0);
+
+    // 2a. 首拉 since_seq == 0：无 since_epoch 或 epoch 一致时返回全量 + file，reset: false；
+    //     若客户端携带了过期/失配的 since_epoch（如重启后传 ?since_seq=0&since_epoch=old），必须返回 reset: true。
+    if since_seq == 0 {
+        let stale_epoch = query
+            .since_epoch
+            .as_deref()
+            .map(|ep| ep != snap.epoch.as_str())
+            .unwrap_or(false);
+        return EngineLogsResponse {
+            logs: Vec::new(),
+            entries: snap.entries,
+            next_seq: snap.next_seq,
+            epoch: snap.epoch,
+            file: Some(file_path),
+            reset: stale_epoch,
+        };
+    }
+
+    // 2b. 缺 since_epoch / epoch 失配 / seq 倒流 / 环形溢出缺口（checked_add(1) 防 u64::MAX 溢出）：全量回退 + reset: true
+    let epoch_mismatch = query.since_epoch.as_deref() != Some(snap.epoch.as_str());
+    let seq_ahead = since_seq > snap.next_seq;
+    let ring_gap = since_seq
+        .checked_add(1)
+        .map_or(true, |next_expected| next_expected < snap.oldest_retained);
+
+    if epoch_mismatch || seq_ahead || ring_gap {
+        return EngineLogsResponse {
+            logs: Vec::new(),
+            entries: snap.entries,
+            next_seq: snap.next_seq,
+            epoch: snap.epoch,
+            file: Some(file_path),
+            reset: true,
+        };
+    }
+
+    // 2c. 正常增量：只返回 entry.seq > since_seq，省略 file 字段
+    let delta_entries = snap
+        .entries
+        .into_iter()
+        .filter(|e| e.seq > since_seq)
+        .collect();
+
+    EngineLogsResponse {
+        logs: Vec::new(),
+        entries: delta_entries,
+        next_seq: snap.next_seq,
+        epoch: snap.epoch,
+        file: None,
+        reset: false,
+    }
+}
+
+/// GET /api/engine/logs
+/// 获取 llama.cpp 最近运行日志（兼容全量与 S6 增量契约）
+async fn get_engine_logs(
+    State(state): State<AppState>,
+    Query(query): Query<EngineLogsQuery>,
+) -> impl IntoResponse {
+    let snap = state.coordinator.guard.get_logs_snapshot().await;
     let file = state
         .coordinator
         .guard
         .log_file_path()
         .map(|p| p.to_string_lossy().to_string());
-    Json(json!({ "logs": logs, "file": file }))
+    Json(build_engine_logs_response(snap, file, &query))
 }
 
 /// POST /api/engine/logs/clear
@@ -6414,7 +7216,7 @@ mod tests {
         assert_eq!(taken.source.as_deref(), Some("modelscope"));
     }
 
-    /// 前端契约：序列化字段名为 panel / seq（前端 UiIntentRecord 依赖该形状）
+    /// 前端契约：序列化字段名为 panel / seq（前端 UiIntentRecord 依赖该形状，recorded_at 不得泄露到 JSON）
     #[test]
     fn ui_intent_record_serializes_to_panel_and_seq() {
         let record = UiIntentRecord {
@@ -6422,12 +7224,14 @@ mod tests {
             focus_model: Some("WeMM-Embedding-2B".to_string()),
             source: Some("modelscope".to_string()),
             seq: 3,
+            recorded_at: std::time::Instant::now(),
         };
         let value = serde_json::to_value(&record).expect("序列化失败");
         assert_eq!(value["panel"], "models");
         assert_eq!(value["seq"], 3);
         assert_eq!(value["focus_model"], "WeMM-Embedding-2B");
         assert_eq!(value["source"], "modelscope");
+        assert!(value.get("recorded_at").is_none());
     }
 
     /// 未指定 focus_model / source 时字段应被省略，避免前端拿到 null 造成误判
@@ -6438,10 +7242,90 @@ mod tests {
             focus_model: None,
             source: None,
             seq: 1,
+            recorded_at: std::time::Instant::now(),
         };
         let value = serde_json::to_value(&record).expect("序列化失败");
         assert!(value.get("focus_model").is_none());
         assert!(value.get("source").is_none());
+    }
+
+    /// S1：ui_intent 60s TTL 过期自动丢弃与按 seq compare-and-clear 并发保护
+    #[tokio::test]
+    async fn ui_intent_ttl_expiry_and_compare_and_clear_by_seq() {
+        let store = new_ui_intent_store();
+        let seq1 = record_ui_intent(&store, "models", None, None).await;
+        let seq2 = record_ui_intent(&store, "logs", None, None).await;
+        assert_eq!(seq1, 1);
+        assert_eq!(seq2, 2);
+
+        // 旧 seq1 尝试清槽不得误伤较新 seq2
+        assert!(!clear_ui_intent_if_seq(&store, seq1).await);
+        assert!(has_unexpired_ui_intent(&store).await);
+        // 匹配 seq2 清槽成功
+        assert!(clear_ui_intent_if_seq(&store, seq2).await);
+        assert!(!has_unexpired_ui_intent(&store).await);
+
+        // 模拟超过 60s TTL 过期记录：has_unexpired 与 take_ui_intent 均应丢弃
+        {
+            let mut slot = store.lock().await;
+            *slot = Some(UiIntentRecord {
+                panel: "error".to_string(),
+                focus_model: None,
+                source: None,
+                seq: 9,
+                recorded_at: std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(UI_INTENT_TTL_SECS + 5))
+                    .unwrap(),
+            });
+        }
+        assert!(!has_unexpired_ui_intent(&store).await);
+        assert!(take_ui_intent(&store).await.is_none());
+    }
+
+    /// S4：跨卷原子复制 `.part` 落盘与清理、扫描忽略 `*.part` / `*.tmp-*`、ModelScanCoordinator 共享与尾随重扫
+    #[tokio::test]
+    async fn s4_temp_artifacts_atomic_copy_and_scan_coordinator() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src_models");
+        let dst_dir = tmp.path().join("dst_models");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        // 1. 扫盘忽略 *.part 与 *.tmp-*，且启动清理可清除它们
+        let valid_gguf = dst_dir.join("valid-Q4_K_M.gguf");
+        let part_gguf = dst_dir.join(".valid-Q4_K_M.gguf.123.part");
+        let tmp_gguf = dst_dir.join("valid-Q4_K_M.gguf.tmp-999");
+        std::fs::write(&valid_gguf, b"gguf-bytes").unwrap();
+        std::fs::write(&part_gguf, b"partial").unwrap();
+        std::fs::write(&tmp_gguf, b"temp").unwrap();
+
+        let scanned_before = collect_all_ggufs(&dst_dir);
+        assert_eq!(scanned_before.len(), 1);
+        assert_eq!(scanned_before[0].1, "valid-Q4_K_M.gguf");
+
+        let removed = cleanup_stale_model_temp_artifacts(&dst_dir);
+        assert_eq!(removed.len(), 2);
+        assert!(valid_gguf.exists());
+        assert!(!part_gguf.exists());
+        assert!(!tmp_gguf.exists());
+
+        // 2. 异盘原子复制路径：先写 .part 再原子 rename 到目标并删除源文件
+        let src_file = src_dir.join("move-me.gguf");
+        let dst_file = dst_dir.join("move-me.gguf");
+        std::fs::write(&src_file, b"hello-gguf-payload").unwrap();
+        cross_volume_copy_atomic(&src_file, &dst_file).unwrap();
+        assert!(!src_file.exists());
+        assert_eq!(std::fs::read(&dst_file).unwrap(), b"hello-gguf-payload");
+
+        // 3. ModelScanCoordinator 并发共享与尾随重扫
+        let coord = Arc::new(ModelScanCoordinator::new());
+        let (r1, r2) = tokio::join!(
+            coord.scan_shared(dst_dir.clone(), 0, vec![]),
+            coord.scan_shared(dst_dir.clone(), 0, vec![])
+        );
+        assert_eq!(r1.len(), r2.len());
+        let r3 = coord.rescan_trailing(dst_dir.clone(), 1, vec![]).await;
+        assert_eq!(r3.len(), r1.len());
     }
 
     /// 双槽位解耦验证：修改 embedding 模型不污染 active_language_model
@@ -7167,6 +8051,10 @@ mod tests {
             model_meta_dirs: Arc::new(vec![]),
             app_handle: None,
             ui_intent: Arc::new(tokio::sync::Mutex::new(None)),
+            models_dir_op_lock: Arc::new(tokio::sync::Mutex::new(())),
+            engine_extract_lock: Arc::new(tokio::sync::Mutex::new(())),
+            custom_models_rev: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            model_scan_coordinator: Arc::new(ModelScanCoordinator::new()),
         };
         let app = management_routes().with_state(state);
 
@@ -7330,6 +8218,168 @@ mod tests {
             &model_dir,
             canonical_dir.as_deref(),
         ));
+    }
+
+    /// S7 验收：共享 HTTP 客户端池支持冷却重建，在冷却期内防抖不重复重建
+    #[test]
+    fn shared_http_pool_respects_rebuild_cooldown() {
+        let pool = SharedHttpClientPool::new_with_cooldown(std::time::Duration::from_millis(80));
+        let c1 = pool.get();
+        // 首次重建立即允许
+        assert!(pool.rebuild_if_cooled_down());
+        assert_eq!(pool.rebuild_count(), 1);
+        let c2 = pool.get();
+        assert!(!Arc::ptr_eq(&c1, &c2));
+
+        // 冷却期内重复触发被拒绝
+        assert!(!pool.rebuild_if_cooled_down());
+        assert_eq!(pool.rebuild_count(), 1);
+
+        // 冷却结束后再次允许重建
+        std::thread::sleep(std::time::Duration::from_millis(95));
+        assert!(pool.rebuild_if_cooled_down());
+        assert_eq!(pool.rebuild_count(), 2);
+    }
+
+    /// S6 验收：`GET /api/engine/logs` 旧无参兼容、新协议首拉、空增量 body ≤ 200B、
+    /// epoch 失配、2000 行环形溢出缺口、`u64::MAX` 防溢出。
+    #[test]
+    fn engine_logs_incremental_protocol_covers_all_edge_cases() {
+        use crate::engine::{LogEntry, LogSnapshot};
+
+        let make_snap = |start: u64, end: u64, epoch: &str| -> LogSnapshot {
+            let entries: Vec<LogEntry> = (start..=end)
+                .map(|seq| LogEntry {
+                    seq,
+                    line: format!("[stdout] line {}", seq),
+                })
+                .collect();
+            LogSnapshot {
+                oldest_retained: entries.first().map(|e| e.seq).unwrap_or(0),
+                next_seq: end,
+                entries,
+                epoch: epoch.to_string(),
+            }
+        };
+
+        let snap = make_snap(1, 5, "1734567890123456789");
+        let file = Some("C:\\Users\\demo\\runtime.log".to_string());
+
+        // 1. 旧无参兼容
+        let legacy = build_engine_logs_response(
+            snap.clone(),
+            file.clone(),
+            &EngineLogsQuery::default(),
+        );
+        assert_eq!(legacy.logs.len(), 5);
+        assert_eq!(legacy.entries.len(), 5);
+        assert_eq!(legacy.next_seq, 5);
+        assert!(!legacy.reset);
+        assert!(legacy.file.is_some());
+        let legacy_val = serde_json::to_value(&legacy).unwrap();
+        assert!(legacy_val["epoch"].is_string(), "epoch 必须序列化为 JSON 字符串");
+
+        // 2. 新协议首拉 since_seq=0（恒返 logs: []）
+        let first = build_engine_logs_response(
+            snap.clone(),
+            file.clone(),
+            &EngineLogsQuery {
+                since_seq: Some(0),
+                since_epoch: None,
+            },
+        );
+        assert!(first.logs.is_empty());
+        assert_eq!(first.entries.len(), 5);
+        assert!(!first.reset);
+        assert!(first.file.is_some());
+
+        // 3. 无新日志空增量：省略 file 且真实 JSON body ≤ 200 B
+        let empty_delta = build_engine_logs_response(
+            snap.clone(),
+            file.clone(),
+            &EngineLogsQuery {
+                since_seq: Some(5),
+                since_epoch: Some("1734567890123456789".to_string()),
+            },
+        );
+        assert!(empty_delta.logs.is_empty());
+        assert!(empty_delta.entries.is_empty());
+        assert!(!empty_delta.reset);
+        assert!(empty_delta.file.is_none());
+        let body_bytes = serde_json::to_vec(&empty_delta).unwrap();
+        assert!(
+            body_bytes.len() <= 200,
+            "空增量 HTTP body 必须 ≤ 200 B，实测 {} B",
+            body_bytes.len()
+        );
+        let body_val: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+        assert!(body_val.get("file").is_none(), "增量响应必须省略 file 字段");
+
+        // 4. 正常非空增量
+        let delta = build_engine_logs_response(
+            snap.clone(),
+            file.clone(),
+            &EngineLogsQuery {
+                since_seq: Some(3),
+                since_epoch: Some("1734567890123456789".to_string()),
+            },
+        );
+        assert!(delta.logs.is_empty());
+        assert!(!delta.reset);
+        assert!(delta.file.is_none());
+        assert_eq!(delta.entries.len(), 2);
+        assert_eq!(delta.entries[0].seq, 4);
+        assert_eq!(delta.entries[1].seq, 5);
+
+        // 5. epoch 失配（清空或重启后新字符串 epoch）-> reset: true
+        let epoch_reset = build_engine_logs_response(
+            snap.clone(),
+            file.clone(),
+            &EngineLogsQuery {
+                since_seq: Some(3),
+                since_epoch: Some("9999999999999999999".to_string()),
+            },
+        );
+        assert!(epoch_reset.logs.is_empty());
+        assert!(epoch_reset.reset);
+        assert_eq!(epoch_reset.entries.len(), 5);
+        assert!(epoch_reset.file.is_some());
+
+        // 6. 超 2000 行环形溢出缺口 -> reset: true
+        let overflow_snap = make_snap(51, 2050, "1734567890123456789");
+        let gap_reset = build_engine_logs_response(
+            overflow_snap.clone(),
+            file.clone(),
+            &EngineLogsQuery {
+                since_seq: Some(49),
+                since_epoch: Some("1734567890123456789".to_string()),
+            },
+        );
+        assert!(gap_reset.reset);
+        assert_eq!(gap_reset.entries.len(), 2000);
+        // 边界：since_seq == 50 时 checked_add(1) == 51 == oldest_retained，无缺口
+        let no_gap = build_engine_logs_response(
+            overflow_snap,
+            file.clone(),
+            &EngineLogsQuery {
+                since_seq: Some(50),
+                since_epoch: Some("1734567890123456789".to_string()),
+            },
+        );
+        assert!(!no_gap.reset);
+        assert_eq!(no_gap.entries.len(), 2000);
+
+        // 7. u64::MAX 防 checked_add(1) 溢出 -> reset: true，绝不 panic
+        let max_reset = build_engine_logs_response(
+            snap,
+            file,
+            &EngineLogsQuery {
+                since_seq: Some(u64::MAX),
+                since_epoch: Some("1734567890123456789".to_string()),
+            },
+        );
+        assert!(max_reset.reset);
+        assert!(max_reset.logs.is_empty());
     }
 }
 

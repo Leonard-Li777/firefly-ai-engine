@@ -363,7 +363,14 @@ pub async fn start_server(
         app_handle,
         // 待消费的 UI 导航意图：open-ui 写入、前端挂载后补偿消费
         ui_intent: Arc::new(Mutex::new(None)),
+        models_dir_op_lock: Arc::new(tokio::sync::Mutex::new(())),
+        engine_extract_lock: Arc::new(tokio::sync::Mutex::new(())),
+        custom_models_rev: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        model_scan_coordinator: Arc::new(api::ModelScanCoordinator::new()),
     };
+
+    // 注册 S1 主窗口 10 分钟空闲销毁门禁探针
+    crate::register_idle_activity_probe(app_state.idle_activity_probe());
 
     // 引擎每次启动主动检查并下载硬件最佳计算引擎（与模型下载完全解耦；中途停止后下次启动自动断点续传）
     #[cfg(not(test))]

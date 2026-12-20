@@ -805,7 +805,7 @@ impl WeMMRunner {
     pub async fn get_sse_summary(&self) -> EngineSseWeMMSummary {
         let raw_arbiter_phase = self.arbiter.arbiter_phase_str().await;
         let focus_state = self.arbiter.focus_state_str().await.to_string();
-        let snap = self.arbiter.sample_budget();
+        let snap = self.arbiter.sample_budget_async().await;
         let vram_mb = if snap.current_usage_bytes > 0 {
             Some(snap.current_usage_bytes / (1024 * 1024))
         } else {
@@ -949,7 +949,7 @@ impl WeMMRunner {
         install_bin_dirs: &[PathBuf],
         nvidia_probe: &NvidiaGpuProbeInfo,
     ) -> WeMMProfileResponse {
-        let snapshot = self.arbiter.sample_budget();
+        let snapshot = self.arbiter.sample_budget_async().await;
         let focus_state_enum = self.arbiter.focus_state().await;
         let quarantined = matches!(focus_state_enum, FocusLeaseState::Quarantined { .. });
         let can_start = self.arbiter.can_start_focus_job().await;

@@ -4,7 +4,8 @@
 
 use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
-use std::path::{PathBuf};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 use tokio::sync::Mutex;
@@ -14,11 +15,33 @@ use super::gpu_info::{
     AccelerationTier, CpuInfo, GpuInfo, GpuVendor, MemoryInfo, SystemResources,
 };
 
-/// 硬件检测结果缓存（TTL = 5 分钟）
+/// 正常硬件探测结果缓存时长（5 分钟）
+const POSITIVE_CACHE_TTL: Duration = Duration::from_secs(300);
+/// 探测失败后的负缓存时长（30 秒），防止调用方高频重试叠加 N×10s
+const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(30);
+/// fastfetch 子进程硬超时（10 秒）
+const FASTFETCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// fastfetch 裁剪后的最小参数列表（仅采集 CPU/GPU/Memory，避免全量模块探测拖慢冷启动）
+pub(crate) fn fastfetch_args() -> &'static [&'static str] {
+    &[
+        "--format",
+        "json",
+        "--logo",
+        "none",
+        "--pipe",
+        "true",
+        "--structure",
+        "CPU:GPU:Memory",
+    ]
+}
+
+/// 硬件检测结果缓存（支持正常 5 分钟缓存 + 失败 30 秒负缓存）
 struct DetectorCache {
     resources: Option<SystemResources>,
     cached_at: Option<Instant>,
     ttl: Duration,
+    is_negative: bool,
 }
 
 impl DetectorCache {
@@ -26,7 +49,8 @@ impl DetectorCache {
         DetectorCache {
             resources: None,
             cached_at: None,
-            ttl: Duration::from_secs(300), // 5 分钟
+            ttl: POSITIVE_CACHE_TTL,
+            is_negative: false,
         }
     }
 
@@ -46,20 +70,35 @@ impl DetectorCache {
         }
     }
 
-    fn set(&mut self, resources: SystemResources) {
+    fn set_positive(&mut self, resources: SystemResources) {
         self.resources = Some(resources);
         self.cached_at = Some(Instant::now());
+        self.ttl = POSITIVE_CACHE_TTL;
+        self.is_negative = false;
+    }
+
+    fn set_negative(&mut self, fallback_resources: SystemResources) {
+        self.resources = Some(fallback_resources);
+        self.cached_at = Some(Instant::now());
+        self.ttl = NEGATIVE_CACHE_TTL;
+        self.is_negative = true;
     }
 
     fn clear(&mut self) {
         self.resources = None;
         self.cached_at = None;
+        self.ttl = POSITIVE_CACHE_TTL;
+        self.is_negative = false;
     }
 }
 
 /// 硬件探测服务
 pub struct HardwareDetector {
     cache: Mutex<DetectorCache>,
+    /// Singleflight 刷新互斥锁：同批次并发探测只执行一次 fastfetch，等待者共享该批次结果
+    refresh_mutex: Mutex<()>,
+    /// 单调递增的刷新代次：等待者获锁后若发现 `seen_gen != refresh_gen`，直接复用同批次最新结果（含失败负缓存）
+    refresh_gen: AtomicU64,
     /// fastfetch 查找结果缓存：None=未查找，Some(Ok)=命中，Some(Err)=已查找未命中（避免反复刷屏）
     fastfetch_lookup: Mutex<Option<std::result::Result<PathBuf, String>>>,
     /// 安装目录下的 bin 搜索目录（仅自身安装树，禁止宿主共享根）
@@ -70,6 +109,8 @@ impl HardwareDetector {
     pub fn new(install_bin_dirs: Vec<PathBuf>) -> Self {
         HardwareDetector {
             cache: Mutex::new(DetectorCache::new()),
+            refresh_mutex: Mutex::new(()),
+            refresh_gen: AtomicU64::new(0),
             fastfetch_lookup: Mutex::new(None),
             install_bin_dirs,
         }
@@ -154,14 +195,18 @@ impl HardwareDetector {
         let fastfetch_path = self.get_fastfetch_path().await?;
 
         let mut cmd = Command::new(&fastfetch_path);
-        cmd.args(&["--format", "json", "--logo", "none", "--pipe", "true"])
+        cmd.args(fastfetch_args())
+            .kill_on_drop(true)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .env("NO_COLOR", "1")
             .env("LANG", "en_US.UTF-8")
             .env("LC_ALL", "en_US.UTF-8");
         // 抑制 fastfetch 控制台窗口闪烁
         crate::win_proc::apply_no_window(&mut cmd);
 
-        let output = tokio::time::timeout(Duration::from_secs(10), cmd.output())
+        let child = cmd.spawn().context("启动 fastfetch 进程失败")?;
+        let output = tokio::time::timeout(FASTFETCH_TIMEOUT, child.wait_with_output())
             .await
             .context("fastfetch 执行超时（10秒）")?
             .context("执行 fastfetch 失败")?;
@@ -198,25 +243,92 @@ impl HardwareDetector {
         Ok(array)
     }
 
-    /// 探测系统硬件资源
+    /// 探测系统硬件资源（带 Singleflight 并发合并 + 失败 30s 负缓存）
+    ///
+    /// - `force_refresh == false`：命中正常缓存（5 分钟）或失败负缓存（30 秒）直接返回；
+    /// - `force_refresh == true`：显式绕过 30 秒负缓存与正常缓存重新探测；
+    /// - 同批次并发调用通过 `refresh_mutex` + `refresh_gen` 合并为单次探测，成功或失败结果均由同批等待者共享。
     pub async fn detect(&self, force_refresh: bool) -> Result<SystemResources> {
-        // 检查缓存
+        self.detect_with_probe(force_refresh, || self.run_fastfetch())
+            .await
+    }
+
+    /// 内部可注入探针的 Singleflight 核心实现（供生产与单元测试复用）
+    async fn detect_with_probe<F, Fut>(
+        &self,
+        force_refresh: bool,
+        probe: F,
+    ) -> Result<SystemResources>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<Value>>>,
+    {
+        // 快路径：非强制刷新时，命中未过期的正缓存或 30s 负缓存直接返回
         if !force_refresh {
             let cache = self.cache.lock().await;
             if let Some(cached) = cache.get() {
-                debug!("使用硬件检测缓存");
+                debug!(
+                    "使用硬件检测缓存 (negative={})",
+                    cache.is_negative
+                );
                 return Ok(cached.clone());
             }
         }
 
-        debug!("使用 fastfetch 执行实时硬件探测...");
+        // 记录进入临界区前的刷新代次
+        let seen_gen = self.refresh_gen.load(Ordering::Acquire);
 
-        let fastfetch_data = match self.run_fastfetch().await {
+        // Singleflight 串行化真实探测，避免并发请求叠加派生 N 个 fastfetch.exe
+        let _refresh_guard = self.refresh_mutex.lock().await;
+
+        // 二次检查：
+        // 1. 若等待期间其他协程已完成同批次刷新（seen_gen != current_gen），直接共享该批次结果（成功或失败均共享）
+        // 2. 若非强制刷新且缓存已有效，直接返回缓存
+        let current_gen = self.refresh_gen.load(Ordering::Acquire);
+        {
+            let cache = self.cache.lock().await;
+            // 若等待期间同批次已完成刷新：普通请求直接共享（成功或失败均共享）；
+            // force_refresh 仅共享新鲜的正缓存，若同批次为失败负缓存仍允许穿透重试。
+            if current_gen != seen_gen && (!force_refresh || !cache.is_negative) {
+                if let Some(shared) = cache.resources.as_ref() {
+                    debug!(
+                        "硬件探测命中 Singleflight 同批次共享结果 (negative={})",
+                        cache.is_negative
+                    );
+                    return Ok(shared.clone());
+                }
+            } else if !force_refresh {
+                if let Some(cached) = cache.get() {
+                    debug!(
+                        "使用硬件检测缓存 (negative={})",
+                        cache.is_negative
+                    );
+                    return Ok(cached.clone());
+                }
+            }
+        }
+
+        // 强制刷新时若此前 fastfetch 路径查找失败，允许重新查找一次
+        if force_refresh {
+            let mut lookup = self.fastfetch_lookup.lock().await;
+            if matches!(*lookup, Some(Err(_))) {
+                *lookup = None;
+            }
+        }
+
+        debug!("使用 fastfetch 执行实时硬件探测 (force_refresh={})...", force_refresh);
+
+        let fastfetch_data = match probe().await {
             Ok(data) => data,
             Err(e) => {
-                warn!("fastfetch 执行失败，回退到系统 API 兜底: {}", e);
-                // 兜底结果同样入缓存，避免调用方高频探测时反复失败刷屏
-                return self.fallback_detect().await;
+                warn!("fastfetch 执行失败，回退到系统 API 兜底并写入 30s 负缓存: {}", e);
+                let fallback = self.build_fallback_resources();
+                {
+                    let mut cache = self.cache.lock().await;
+                    cache.set_negative(fallback.clone());
+                }
+                self.refresh_gen.fetch_add(1, Ordering::Release);
+                return Ok(fallback);
             }
         };
 
@@ -242,14 +354,17 @@ impl HardwareDetector {
             best_acceleration_tier,
         };
 
-        let mut cache = self.cache.lock().await;
-        cache.set(resources.clone());
+        {
+            let mut cache = self.cache.lock().await;
+            cache.set_positive(resources.clone());
+        }
+        self.refresh_gen.fetch_add(1, Ordering::Release);
 
         Ok(resources)
     }
 
-    /// 系统 API 兜底（fastfetch 不可用时）
-    async fn fallback_detect(&self) -> Result<SystemResources> {
+    /// 构造系统 API 兜底资源（fastfetch 不可用或超时失败时）
+    fn build_fallback_resources(&self) -> SystemResources {
         warn!("使用系统原生 API 兜底（无 GPU 信息）");
 
         // 使用 std 标准库获取 CPU 和内存信息
@@ -276,18 +391,12 @@ impl HardwareDetector {
             available_mb: total_mem_mb / 2, // 保守估算
         };
 
-        let resources = SystemResources {
+        SystemResources {
             cpu,
             memory,
             gpus: vec![],
             best_acceleration_tier: AccelerationTier::Cpu,
-        };
-
-        // 兜底结果写入缓存（TTL 5 分钟），杜绝每次状态轮询都重扫 fastfetch 并刷 WARN
-        let mut cache = self.cache.lock().await;
-        cache.set(resources.clone());
-
-        Ok(resources)
+        }
     }
 
     fn get_system_memory_mb() -> Option<u64> {
@@ -876,6 +985,139 @@ mod tests {
             tier,
             AccelerationTier::Cpu,
             "Vulkan/CUDA 均不可用时必须安全落入 CPU，绝不拉起崩溃引擎"
+        );
+    }
+
+    /// 验证 fastfetch 参数裁剪显式包含 --structure CPU:GPU:Memory
+    #[test]
+    fn test_fastfetch_args_contains_minimal_structure() {
+        let args = fastfetch_args();
+        let idx = args
+            .iter()
+            .position(|a| *a == "--structure")
+            .expect("fastfetch 参数必须包含 --structure");
+        assert_eq!(
+            args.get(idx + 1).copied(),
+            Some("CPU:GPU:Memory"),
+            "--structure 必须裁剪为 CPU:GPU:Memory"
+        );
+    }
+
+    /// S7 验收：5 路并发 detect(false) 仅派生 1 次探测；探测失败时同批等待者共享失败且 30s 负缓存生效，
+    /// force_refresh == true 显式绕过 30s 负缓存。
+    #[tokio::test]
+    async fn test_singleflight_and_negative_cache_bypass() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+
+        // 1) 5 路并发成功探测：只触发 1 次底层探针
+        let detector = Arc::new(HardwareDetector::new(vec![]));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..5 {
+            let det = detector.clone();
+            let c = calls.clone();
+            handles.push(tokio::spawn(async move {
+                det.detect_with_probe(false, || async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    Ok(vec![
+                        serde_json::json!({
+                            "type": "CPU",
+                            "result": {
+                                "cpu": "Test Singleflight CPU",
+                                "cores": { "physical": 8, "logical": 16 },
+                                "frequency": { "base": 3600 }
+                            }
+                        }),
+                        serde_json::json!({
+                            "type": "Memory",
+                            "result": {
+                                "total": 16_u64 * 1024 * 1024 * 1024,
+                                "used": 4_u64 * 1024 * 1024 * 1024
+                            }
+                        }),
+                    ])
+                })
+                .await
+            }));
+        }
+        for h in handles {
+            let res = h.await.unwrap().unwrap();
+            assert_eq!(res.cpu.model, "Test Singleflight CPU");
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "5 路并发 detect(false) 必须合并为单次探测"
+        );
+
+        // 2) 5 路并发失败探测：同样只触发 1 次底层探针，同批共享失败兜底并写入 30s 负缓存
+        let fail_detector = Arc::new(HardwareDetector::new(vec![]));
+        let fail_calls = Arc::new(AtomicUsize::new(0));
+        let mut fail_handles = Vec::new();
+        for _ in 0..5 {
+            let det = fail_detector.clone();
+            let c = fail_calls.clone();
+            fail_handles.push(tokio::spawn(async move {
+                det.detect_with_probe(false, || async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    Err(anyhow!("simulated fastfetch timeout"))
+                })
+                .await
+            }));
+        }
+        for h in fail_handles {
+            let res = h.await.unwrap().unwrap();
+            assert_eq!(res.best_acceleration_tier, AccelerationTier::Cpu);
+        }
+        assert_eq!(
+            fail_calls.load(Ordering::SeqCst),
+            1,
+            "5 路并发探测失败必须共享失败结果，绝不叠加 N×10s"
+        );
+
+        // 3) 30s 负缓存生效期内，后续普通 detect(false) 不应再次触发探针
+        let _ = fail_detector
+            .detect_with_probe(false, || {
+                let c = fail_calls.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Err(anyhow!("should not be called during 30s negative cache"))
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            fail_calls.load(Ordering::SeqCst),
+            1,
+            "30s 负缓存期间 detect(false) 必须直接命中负缓存"
+        );
+
+        // 4) force_refresh == true 显式绕过 30s 负缓存
+        let refreshed = fail_detector
+            .detect_with_probe(true, || {
+                let c = fail_calls.clone();
+                async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    Ok(vec![serde_json::json!({
+                        "type": "CPU",
+                        "result": {
+                            "cpu": "Recovered CPU",
+                            "cores": { "physical": 4, "logical": 8 },
+                            "frequency": { "base": 3000 }
+                        }
+                    })])
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(refreshed.cpu.model, "Recovered CPU");
+        assert_eq!(
+            fail_calls.load(Ordering::SeqCst),
+            2,
+            "force_refresh == true 必须绕过 30s 负缓存并重新探测"
         );
     }
 }

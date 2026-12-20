@@ -233,6 +233,12 @@ async fn test_wemm_profile_http_auth_and_extended_fields_without_stale_cache() {
         model_meta_dirs: Arc::new(vec![]),
         app_handle: None,
         ui_intent: Arc::new(Mutex::new(None)),
+        models_dir_op_lock: Arc::new(Mutex::new(())),
+        engine_extract_lock: Arc::new(Mutex::new(())),
+        custom_models_rev: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        model_scan_coordinator: Arc::new(
+            firefly_ai_engine_lib::server::api::ModelScanCoordinator::default(),
+        ),
     };
     let app = management_routes().with_state(state);
 

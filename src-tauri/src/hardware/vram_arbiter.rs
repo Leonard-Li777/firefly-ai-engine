@@ -9,15 +9,20 @@
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore};
 use tracing::{debug, info, warn};
 
 use crate::hardware::platform_probe::{
     default_platform_probe, now_unix_ms, unsupported_budget_snapshot, MemoryBudgetSnapshot,
-    PlatformProbe, ProbeSource, VramReclaimProof,
+    PlatformProbe, ProbeConfidence, ProbeSource, VramReclaimProof,
 };
+
+/// S4：显存异步探测单次超时上限（毫秒）
+pub const BUDGET_PROBE_TIMEOUT_MS: u64 = 2_000;
+/// S4：在途探针卡死超过 3×timeout 后标 poisoned 并允许至多 1 个替换探针恢复
+const BUDGET_PROBE_POISON_MULTIPLIER: u32 = 3;
 
 /// 1.5GB 绝对保底安全水位 (字节)
 pub const MIN_SAFETY_WATERMARK_BYTES: u64 = (1.5 * 1024.0 * 1024.0 * 1024.0) as u64;
@@ -310,6 +315,20 @@ pub struct ArbiterStatusSnapshot {
     pub vram_used_mb: u64,
 }
 
+/// 单飞在途显存探针槽位（支持超时降级与 3×timeout poisoned 替换恢复）
+struct InFlightBudgetProbe {
+    started_at: Instant,
+    notify: Notify,
+    result: StdMutex<Option<MemoryBudgetSnapshot>>,
+    poisoned: AtomicBool,
+}
+
+#[derive(Default)]
+struct BudgetProbeState {
+    last_snapshot: Option<MemoryBudgetSnapshot>,
+    in_flight: Option<Arc<InFlightBudgetProbe>>,
+}
+
 /// 显存租约门禁（全引擎唯一 GPU 准入权威：通用 LLM + Audio + 单 GPU 槽位 focus_guard）
 pub struct VramArbiter {
     current_phase: RwLock<ArbiterPhase>,
@@ -324,6 +343,10 @@ pub struct VramArbiter {
     focus_state: RwLock<FocusLeaseState>,
     audio_active: AtomicBool,
     reclaim_poll_interval_ms: AtomicU64,
+    // ── S4 异步单飞探针状态 ──
+    budget_probe_timeout_ms: AtomicU64,
+    budget_probe_state: Arc<StdMutex<BudgetProbeState>>,
+    budget_replacement_sem: Arc<Semaphore>,
 }
 
 impl VramArbiter {
@@ -346,6 +369,9 @@ impl VramArbiter {
             focus_state: RwLock::new(FocusLeaseState::Free),
             audio_active: AtomicBool::new(false),
             reclaim_poll_interval_ms: AtomicU64::new(RECLAIM_POLL_INTERVAL_MS),
+            budget_probe_timeout_ms: AtomicU64::new(BUDGET_PROBE_TIMEOUT_MS),
+            budget_probe_state: Arc::new(StdMutex::new(BudgetProbeState::default())),
+            budget_replacement_sem: Arc::new(Semaphore::new(1)),
         })
     }
 
@@ -354,6 +380,13 @@ impl VramArbiter {
     pub fn set_reclaim_poll_interval_ms(&self, interval_ms: u64) {
         self.reclaim_poll_interval_ms
             .store(interval_ms.max(1), Ordering::SeqCst);
+    }
+
+    /// 供测试覆盖异步显存探针超时上限（生产默认 2000ms）
+    #[cfg(test)]
+    pub fn set_budget_probe_timeout_ms(&self, timeout_ms: u64) {
+        self.budget_probe_timeout_ms
+            .store(timeout_ms.max(1), Ordering::SeqCst);
     }
 
     /// 获取已注册的平台探针（非 Windows 为 None）
@@ -366,6 +399,163 @@ impl VramArbiter {
         match &self.probe {
             Some(p) => p.sample_budget(),
             None => unsupported_budget_snapshot(),
+        }
+    }
+
+    /// S4：非阻塞异步显存预算采样（单飞 + `spawn_blocking` + 2s 超时保守降级 + `3×timeout` poisoned 替换恢复）。
+    ///
+    /// - 并发请求共享同一个在途 `spawn_blocking` 探针，避免 DXGI/PDH 阻塞 Tokio worker 或堆积阻塞线程；
+    /// - 单次等待超 `budget_probe_timeout` 时返回保守降级快照：若有历史快照则克隆并标 `stale=true, confidence=Low`
+    ///   （不立即逐出在途槽），若尚无历史快照则返回 `net_vram_bytes=0, stale=true` 视作无空闲显存；
+    /// - 若在途探针卡死超过 `3×timeout`，标记为 `poisoned` 并经 `Semaphore(1)` 至多放行 1 个替换探针恢复，
+    ///   防止单次驱动抖动导致永久降级或无限创建后台线程。
+    pub async fn sample_budget_async(&self) -> MemoryBudgetSnapshot {
+        let Some(probe) = self.probe.clone() else {
+            return unsupported_budget_snapshot();
+        };
+
+        let timeout_dur = Duration::from_millis(self.budget_probe_timeout_ms.load(Ordering::SeqCst).max(1));
+        let poison_threshold = timeout_dur * BUDGET_PROBE_POISON_MULTIPLIER;
+
+        let flight_to_wait: Option<Arc<InFlightBudgetProbe>> = {
+            let mut st = self
+                .budget_probe_state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+
+            let need_spawn_new: Option<Option<OwnedSemaphorePermit>> = match st.in_flight.as_ref() {
+                None => Some(None),
+                Some(existing) => {
+                    if existing.started_at.elapsed() >= poison_threshold {
+                        // 仅在成功获取替换名额并准备替换 in_flight 时才将旧探针标 poisoned，避免名额占满时丢弃有效样本
+                        match self.budget_replacement_sem.clone().try_acquire_owned() {
+                            Ok(permit) => {
+                                if !existing.poisoned.swap(true, Ordering::SeqCst) {
+                                    warn!(
+                                        "[VRAM Arbiter] 在途显存探针持续超时 {:?}（>= 3×timeout），标为 poisoned 并放行单个替换探针",
+                                        existing.started_at.elapsed()
+                                    );
+                                }
+                                Some(Some(permit))
+                            }
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+            };
+
+            if let Some(replacement_permit) = need_spawn_new {
+                let flight = Arc::new(InFlightBudgetProbe {
+                    started_at: Instant::now(),
+                    notify: Notify::new(),
+                    result: StdMutex::new(None),
+                    poisoned: AtomicBool::new(false),
+                });
+                st.in_flight = Some(flight.clone());
+
+                let state_arc = self.budget_probe_state.clone();
+                let flight_bg = flight.clone();
+                tokio::task::spawn_blocking(move || {
+                    struct ProbeCleanupGuard {
+                        state_arc: Arc<StdMutex<BudgetProbeState>>,
+                        flight_bg: Arc<InFlightBudgetProbe>,
+                    }
+                    impl Drop for ProbeCleanupGuard {
+                        fn drop(&mut self) {
+                            let mut st_bg = self
+                                .state_arc
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if st_bg
+                                .in_flight
+                                .as_ref()
+                                .map(|cur| Arc::ptr_eq(cur, &self.flight_bg))
+                                .unwrap_or(false)
+                            {
+                                st_bg.in_flight = None;
+                            }
+                            drop(st_bg);
+                            self.flight_bg.notify.notify_waiters();
+                        }
+                    }
+
+                    let _permit = replacement_permit;
+                    let _cleanup = ProbeCleanupGuard {
+                        state_arc: state_arc.clone(),
+                        flight_bg: flight_bg.clone(),
+                    };
+                    let snap = probe.sample_budget();
+                    if let Ok(mut res) = flight_bg.result.lock() {
+                        *res = Some(snap.clone());
+                    }
+                    let mut st_bg = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+                    // 仅未被标记 poisoned 的探针覆盖 last_snapshot
+                    if !flight_bg.poisoned.load(Ordering::SeqCst) {
+                        st_bg.last_snapshot = Some(snap);
+                    }
+                });
+
+                Some(flight)
+            } else {
+                // 已有在途探针：若已 poisoned 且替换名额耗尽，直接走降级快照；否则复用等待
+                st.in_flight
+                    .as_ref()
+                    .filter(|f| !f.poisoned.load(Ordering::SeqCst))
+                    .cloned()
+            }
+        };
+
+        if let Some(flight) = flight_to_wait {
+            let notified = flight.notify.notified();
+            tokio::pin!(notified);
+            // 必须在读取 result 之前注册 waiter，彻底杜绝 notify_waiters() 丢失唤醒
+            notified.as_mut().enable();
+            if let Some(ready) = flight
+                .result
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+            {
+                return ready;
+            }
+            if tokio::time::timeout(timeout_dur, notified).await.is_ok() {
+                if let Some(ready) = flight
+                    .result
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.clone())
+                {
+                    return ready;
+                }
+            } else {
+                warn!(
+                    "[VRAM Arbiter] 异步显存探测超 {:?} 未返回，采用保守降级快照",
+                    timeout_dur
+                );
+            }
+        }
+
+        // 超时或 poisoned 替换名额占用中：保守降级
+        let cached = self
+            .budget_probe_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_snapshot
+            .clone();
+
+        if let Some(mut last) = cached {
+            last.stale = true;
+            last.confidence = ProbeConfidence::Low;
+            last.sampled_at_ms = now_unix_ms();
+            last
+        } else {
+            let mut conservative = unsupported_budget_snapshot();
+            conservative.probe_supported = true;
+            conservative.stale = true;
+            conservative.confidence = ProbeConfidence::Low;
+            conservative
         }
     }
 
@@ -1052,7 +1242,7 @@ impl VramArbiter {
         // 4. P0 加载前重采样真实 Adapter 预算，超 p0BudgetMs 硬上限立即 fail-fast 返回 ERR_VRAM_BUSY
         let poll_ms = self.reclaim_poll_interval_ms.load(Ordering::SeqCst).max(1);
         loop {
-            let snap = self.sample_budget();
+            let snap = self.sample_budget_async().await;
             if snap.net_vram_bytes >= required_vram_bytes {
                 // 若此前在 Revoking/ReclaimPending 且预算已达标，避免留在 Revoking 死锁
                 let mut state = self.focus_state.write().await;
@@ -1190,7 +1380,7 @@ impl VramArbiter {
             0
         };
 
-        let snap = self.sample_budget();
+        let snap = self.sample_budget_async().await;
         let (budget_mb, used_mb) = if snap.budget_bytes > 0 {
             (
                 snap.budget_bytes / (1024 * 1024),
@@ -1238,5 +1428,101 @@ mod tests {
         assert_eq!(compute_soft_cancel_budget_ms(7_000, 3_000), 2_500);
         // saturated underflow
         assert_eq!(compute_soft_cancel_budget_ms(3_000, 3_000), 0);
+    }
+
+    #[tokio::test]
+    async fn sample_budget_async_degrades_on_timeout_and_recovers_after_poison_window() {
+        use crate::hardware::platform_probe::{
+            compute_discrete_net_vram, MemoryPressureLevel, PlatformProbe,
+        };
+        use std::sync::atomic::AtomicUsize;
+
+        struct HangThenHealthyProbe {
+            calls: AtomicUsize,
+            hang_first_ms: u64,
+        }
+
+        impl PlatformProbe for HangThenHealthyProbe {
+            fn platform_name(&self) -> &'static str {
+                "windows-test"
+            }
+            fn is_supported(&self) -> bool {
+                true
+            }
+            fn sample_budget(&self) -> MemoryBudgetSnapshot {
+                let n = self.calls.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    // 第一次调用模拟驱动卡死
+                    std::thread::sleep(Duration::from_millis(self.hang_first_ms));
+                }
+                let budget = 12 * 1024 * 1024 * 1024u64;
+                let usage = 2 * 1024 * 1024 * 1024u64;
+                let (wm, net) = compute_discrete_net_vram(budget, usage);
+                MemoryBudgetSnapshot {
+                    platform: "windows".to_string(),
+                    probe_supported: true,
+                    source: ProbeSource::Dxgi,
+                    confidence: ProbeConfidence::High,
+                    is_unified_memory: false,
+                    budget_bytes: budget,
+                    current_usage_bytes: usage,
+                    safety_watermark_bytes: wm,
+                    net_vram_bytes: net,
+                    net_vram_mb: net / (1024 * 1024),
+                    physical_vram_mb: budget / (1024 * 1024),
+                    free_ram_mb: 16384,
+                    pressure: MemoryPressureLevel::Normal,
+                    sampled_at_ms: now_unix_ms(),
+                    stale: false,
+                }
+            }
+            fn prove_reclaim(&self, _pids: &[u32]) -> VramReclaimProof {
+                VramReclaimProof {
+                    process_tree_exited: true,
+                    gpu_reclaim_observed: true,
+                    consecutive_zero_samples: 2,
+                    probe_valid: true,
+                }
+            }
+            fn spawn_managed(
+                &self,
+                _spec: &crate::hardware::platform_probe::ManagedProcessSpec,
+            ) -> anyhow::Result<Box<dyn crate::hardware::platform_probe::ManagedProcessHandle>> {
+                anyhow::bail!("unused in test")
+            }
+            fn on_resume(
+                &self,
+                _cb: crate::hardware::platform_probe::ResumeCallback,
+            ) -> anyhow::Result<crate::hardware::platform_probe::ProbeSubscription> {
+                Ok(crate::hardware::platform_probe::ProbeSubscription::noop())
+            }
+            fn on_memory_pressure(
+                &self,
+                _cb: crate::hardware::platform_probe::MemoryPressureCallback,
+            ) -> anyhow::Result<crate::hardware::platform_probe::ProbeSubscription> {
+                Ok(crate::hardware::platform_probe::ProbeSubscription::noop())
+            }
+        }
+
+        let probe = Arc::new(HangThenHealthyProbe {
+            calls: AtomicUsize::new(0),
+            hang_first_ms: 400,
+        });
+        let arbiter = VramArbiter::new_with_probe(Some(probe.clone()));
+        arbiter.set_budget_probe_timeout_ms(50);
+
+        // 1. 首次并发采样：触发超时，无历史快照 => 保守降级 (stale=true, net_vram_bytes=0)，单飞只调用 1 次
+        let (s1, s2) = tokio::join!(arbiter.sample_budget_async(), arbiter.sample_budget_async());
+        assert!(s1.stale && s2.stale, "超时应返回 stale 保守降级快照");
+        assert_eq!(s1.net_vram_bytes, 0, "无历史快照时应视作无空闲显存");
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 1, "并发请求应共享同一单飞探针");
+
+        // 2. 等待超过 3×timeout (150ms)，触发 poisoned 替换探针立即恢复为健康快照
+        tokio::time::sleep(Duration::from_millis(170)).await;
+        let recovered = arbiter.sample_budget_async().await;
+        assert!(!recovered.stale, "3×timeout 后替换探针应成功恢复");
+        assert_eq!(recovered.confidence, ProbeConfidence::High);
+        assert!(recovered.net_vram_bytes > 0);
+        assert_eq!(probe.calls.load(Ordering::SeqCst), 2);
     }
 }

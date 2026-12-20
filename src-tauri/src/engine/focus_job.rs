@@ -229,8 +229,8 @@ impl FocusJobController {
             }
         })?;
 
-        // 准入前检查当前净显存预算
-        let snap = self.arbiter.sample_budget();
+        // 准入前检查当前净显存预算（S4：经异步单飞探针，不阻塞 Tokio worker）
+        let snap = self.arbiter.sample_budget_async().await;
         if !snap.probe_supported {
             return Err(FocusLeaseError::ProbeUnsupported {
                 message: "PlatformProbe 未注册，当前平台拒绝启动 GPU Wave".to_string(),
@@ -294,7 +294,7 @@ impl FocusJobController {
         }
 
         // 回收实证通过后独立校验下一 Wave 所需净显存
-        let snap = self.arbiter.sample_budget();
+        let snap = self.arbiter.sample_budget_async().await;
         if snap.net_vram_mb < next_wave.min_net_vram_mb {
             return Err(FocusLeaseError::VramBusy {
                 message: format!(
@@ -486,6 +486,7 @@ mod tests {
                 free_ram_mb: 16384,
                 pressure: MemoryPressureLevel::Normal,
                 sampled_at_ms: now_unix_ms(),
+                stale: false,
             }
         }
 

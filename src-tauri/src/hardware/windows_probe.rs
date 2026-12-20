@@ -692,6 +692,7 @@ mod win_impl {
                         free_ram_mb,
                         pressure,
                         sampled_at_ms: now_unix_ms(),
+                        stale: false,
                     }
                 }
                 None => MemoryBudgetSnapshot {
@@ -709,6 +710,7 @@ mod win_impl {
                     free_ram_mb,
                     pressure: MemoryPressureLevel::Normal,
                     sampled_at_ms: now_unix_ms(),
+                    stale: false,
                 },
             }
         }

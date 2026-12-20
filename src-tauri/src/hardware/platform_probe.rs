@@ -66,6 +66,9 @@ pub struct MemoryBudgetSnapshot {
     pub free_ram_mb: u64,
     pub pressure: MemoryPressureLevel,
     pub sampled_at_ms: u64,
+    /// S4：异步探测超时回退到历史快照或保守降级值时标 `true`
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 /// 计算独立显卡净可用显存预算：
@@ -105,6 +108,7 @@ pub fn unsupported_budget_snapshot() -> MemoryBudgetSnapshot {
         free_ram_mb: 0,
         pressure: MemoryPressureLevel::Normal,
         sampled_at_ms: now_unix_ms(),
+        stale: false,
     }
 }
 
