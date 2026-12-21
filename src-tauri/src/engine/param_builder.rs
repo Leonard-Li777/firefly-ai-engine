@@ -225,11 +225,20 @@ impl ModelInfo {
 /// Windows DWM、浏览器、其它 Electron 进程与驱动常驻 1~2 GiB，故提高到 1.5 GiB。
 pub const VRAM_SAFETY_RESERVE_GB: f64 = 1.5;
 
-/// 计算缓冲 + CUDA/ROCm context 的经验占用（GB）
+/// 计算缓冲 + CUDA/ROCm context 的经验占用（GB，大模型默认上限）
 ///
 /// llama.cpp 的 compute buffer（graph / KQ 矩阵 / 中间张量）不体现在权重与 KV 里，
-/// 但会随 ctx 与 ubatch 增长。预算公式此前完全未计此项，是 OOM 的第二大成因。
+/// 但会随模型体量、ctx 与 ubatch 增长。小模型（<=2B）实测计算缓冲仅 ~0.3-0.5 GiB，
+/// 若一刀切扣 1.0 GiB 会把 4GB 独显上的 2B 模型误判为显存赤字。
 pub const COMPUTE_BUFFER_GB: f64 = 1.0;
+
+/// 紧凑 KV 模型与 Pre-clamp 梯度降级目标上下文（4096）
+///
+/// 当模型单 token q8_0 KV 开销 <= 64 KiB（如 MiniCPM5-2B 仅 ~22.3 KiB/token，
+/// 4096 ctx 仅占 ~89 MiB，比 2048 仅多 44.6 MiB）时，保底 4096 可避免桌面端长文档分析
+/// 落入 2048 窄窗；同时将 Pre-clamp 触发线统一到 4096，消除 `budget_tokens == 2048` 跳过降级的窄缝。
+pub const COMPACT_KV_CTX_FLOOR: u32 = 4096;
+const COMPACT_KV_MAX_BYTES_PER_TOKEN: u64 = 64 * 1024;
 
 /// 自动推导上下文的产品上限
 ///
@@ -388,15 +397,28 @@ impl ParamBuilder {
 
         let effective_enable_vision = model.is_multimodal && model.enable_vision && model.mmproj_path.is_some();
 
-        // 可用上下文下限（单一事实源）：视觉模型必须容纳得下一次识图请求，
-        // 否则「能加载」但「永远用不了」——宁可多占数十 MB KV，也不把视觉能力降级成摆设。
-        // 不得越过模型自身预训练窗口（老模型 train_ctx 可能只有 2048/4096）。
+        // 可用上下文下限（单一事实源）：
+        // 1. 视觉模型必须容纳得下一次识图请求（保底 4096）；
+        // 2. 紧凑 KV 文本模型（全层 q8_0 KV <= 64 KiB/token，如 MiniCPM5-2B 4096 仅占 ~89 MiB）
+        //    同样保底 4096，避免 4GB 显卡或内存回退时无谓落到 2048 窄窗；
+        // 3. 不得越过模型自身预训练窗口（老模型 train_ctx 可能只有 2048/4096）。
+        let is_compact_kv_model = model
+            .gguf_meta
+            .as_ref()
+            .map(|meta| {
+                Self::compute_kv_cache_bytes_per_token(meta, "q8_0", "q8_0", total_layers)
+                    <= COMPACT_KV_MAX_BYTES_PER_TOKEN
+            })
+            .unwrap_or(false);
         let ctx_floor = if effective_enable_vision {
             VISION_CTX_FLOOR
+        } else if is_compact_kv_model {
+            COMPACT_KV_CTX_FLOOR
         } else {
             AUTO_CTX_FLOOR
         }
         .min(raw_train_ctx);
+        let pre_clamp_min_ctx = COMPACT_KV_CTX_FLOOR.min(raw_train_ctx);
 
         // 固定常驻开销 (Fixed Overhead): 权重 + 草稿权重 + 投影器与视觉激活峰值 + 动态计算缓冲
         let mmproj_gb = if effective_enable_vision {
@@ -494,8 +516,8 @@ impl ParamBuilder {
         };
 
         // 渐进式 Pre-clamp 降级梯度状态机（梯次卸载与混合卸载）
-        // 若可用预算不足 2048（仅在 bytes_per_token > 0 时有效，避免无 GGUF 元数据误触发）或固定开销超标，按物理梯度平滑收缩
-        if (bytes_per_token > 0 && budget_tokens < 2048) || plan.usable_memory_gb < fixed_overhead_gb {
+        // 若可用预算不足 pre_clamp_min_ctx（4096，消除 budget_tokens == 2048 跳过降级的窄缝）或固定开销超标，按物理梯度平滑收缩
+        if (bytes_per_token > 0 && budget_tokens < pre_clamp_min_ctx) || plan.usable_memory_gb < fixed_overhead_gb {
             // Step 0: 精度降级（若当前为 f16 且用户未显式锁定）
             if user_specified_k.is_none() && cache_k == "f16" {
                 cache_k = "q8_0".to_string();
@@ -509,8 +531,8 @@ impl ParamBuilder {
                 };
             }
 
-            // Step A: 关停伴随草稿模型（若仍不足 2048 且草稿处于开启状态）
-            if ((bytes_per_token > 0 && budget_tokens < 2048) || plan.usable_memory_gb < fixed_overhead_gb) && effective_enable_draft {
+            // Step A: 关停伴随草稿模型（若仍不足 pre_clamp_min_ctx 且草稿处于开启状态）
+            if ((bytes_per_token > 0 && budget_tokens < pre_clamp_min_ctx) || plan.usable_memory_gb < fixed_overhead_gb) && effective_enable_draft {
                 effective_enable_draft = false;
                 draft_weights_gb = 0.0;
                 compute_buf = plan.base_compute_buf_gb;
@@ -528,7 +550,7 @@ impl ParamBuilder {
 
             // Step B1 & Step B2: GPU 混合卸载回退 或 切纯 CPU
             let mut cut_to_cpu = false;
-            if ((bytes_per_token > 0 && budget_tokens < 2048) || plan.usable_memory_gb < fixed_overhead_gb) && !is_cpu_pool && model.force_gpu_layers.is_none() {
+            if ((bytes_per_token > 0 && budget_tokens < pre_clamp_min_ctx) || plan.usable_memory_gb < fixed_overhead_gb) && !is_cpu_pool && model.force_gpu_layers.is_none() {
                 let bytes_per_layer = model.gguf_meta.as_ref().map(|meta| {
                     let n_kv_head = if meta.n_kv_head > 0 { meta.n_kv_head } else { 8 };
                     let head_dim = if meta.head_dim > 0 { meta.head_dim } else { 128 };
@@ -821,13 +843,21 @@ impl ParamBuilder {
         let gpu_name = primary_gpu.map(|g| g.name.as_str()).unwrap_or("");
         let supports_fa = crate::hardware::is_flash_attention_supported(backend, gpu_name);
 
+        let base_compute_buf_gb = if model_size_gb <= 2.0 {
+            0.5
+        } else if model_size_gb <= 4.5 {
+            0.75
+        } else {
+            COMPUTE_BUFFER_GB
+        };
+
         let plan = BudgetPlan {
             pool: MemoryPoolKind::Dgpu,
             usable_memory_gb: usable_vram,
             initial_gpu_layers,
             default_batch,
             supports_fa,
-            base_compute_buf_gb: COMPUTE_BUFFER_GB,
+            base_compute_buf_gb,
             description_prefix: format!(
                 "独立显卡 dGPU ({:.1}GB VRAM, 可用 {:.1}GB, 模型 {:.2}GB, {}层)",
                 vram_gb, usable_vram, model_size_gb, total_layers
@@ -1655,5 +1685,80 @@ mod tests {
         });
         let params = ParamBuilder::compute(&resources, &model, "cuda");
         assert_eq!(params.gpu_layers, -1, "极小层数模型在 Step B1 守卫下应保持全量卸载 -1");
+    }
+
+    #[test]
+    fn test_minicpm5_2b_on_4gb_dgpu_gets_at_least_4096_ctx() {
+        // 复现线上 MiniCPM5-2B-Q4_K_M（1.45 GiB, 42 层, 2 KV head, head_dim 128）在 4GB 独显场景：
+        // 此前固定 1.0 GiB compute buffer + 2048 Pre-clamp 阈值会导致被压到 n_ctx=2048；
+        // 按体量缩放计算缓冲（0.5 GiB）且收紧 4096 预算触发线后，应稳定全量卸载并获得 >= 4096 上下文。
+        // 场景 A：3.61 GiB 空闲显存（usable ≈ 2.11 GiB），此前 1.0 GiB 固定缓冲会误判显存赤字；
+        // 按体量缩放至 0.5 GiB 后，稳定全量 GPU 卸载且获得 >= 4096 上下文。
+        let mut resources = make_resources_with_dgpu(4 * 1024);
+        resources.gpus[0].memory_free_mb = Some(3700);
+
+        let mut model = make_model(2.0, 1.45);
+        model.is_minicpm5 = true;
+        model.gguf_meta = Some(crate::engine::gguf_parser::GgufMetadata {
+            arch: "llama".to_string(),
+            n_layer: 42,
+            n_head: Some(16),
+            n_kv_head: 2,
+            head_dim: 128,
+            n_embd: Some(2048),
+            train_ctx: 131072,
+            ..Default::default()
+        });
+
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+        assert_eq!(params.gpu_layers, -1, "MiniCPM5-2B 在 3.61 GiB 空闲显存下应保持全量 GPU 卸载");
+        assert!(
+            params.ctx_size >= 4096,
+            "MiniCPM5-2B 不应被误降级到 2048 上下文，实际 ctx_size={}",
+            params.ctx_size
+        );
+
+        // 场景 B：3.51 GiB 空闲显存（KV 余量仅够 ~3072 tokens），应触发 4096 Pre-clamp 混合卸载而非落入 2048 窄缝
+        resources.gpus[0].memory_free_mb = Some(3600);
+        let params_tight = ParamBuilder::compute(&resources, &model, "cuda");
+        assert!(
+            params_tight.gpu_layers > 0 && !params_tight.is_cpu_mode,
+            "窄余量下应平滑混合卸载而非切纯 CPU，实际 gpu_layers={}",
+            params_tight.gpu_layers
+        );
+        assert!(
+            params_tight.ctx_size >= 4096,
+            "窄余量下必须锁定 >= 4096 上下文，实际 ctx_size={}",
+            params_tight.ctx_size
+        );
+    }
+
+    #[test]
+    fn test_compact_kv_model_cpu_fallback_floors_at_4096_not_2048() {
+        // 极端显存赤字切回纯 CPU 池时，紧凑 KV 小模型（q8_0 <= 64 KiB/token）仍保底 4096 ctx
+        let mut resources = make_resources_with_dgpu(2 * 1024);
+        resources.gpus[0].memory_free_mb = Some(1024);
+        resources.memory.total_mb = 8192;
+        resources.memory.available_mb = 3200; // 扣除 2.5G 预留后内存同样吃紧
+
+        let mut model = make_model(2.0, 1.45);
+        model.is_minicpm5 = true;
+        model.gguf_meta = Some(crate::engine::gguf_parser::GgufMetadata {
+            arch: "llama".to_string(),
+            n_layer: 42,
+            n_head: Some(16),
+            n_kv_head: 2,
+            head_dim: 128,
+            n_embd: Some(2048),
+            train_ctx: 131072,
+            ..Default::default()
+        });
+
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+        assert!(
+            params.ctx_size >= 4096,
+            "紧凑 KV 小模型即便回退 CPU 池也应保底 4096 ctx，实际 ctx_size={}",
+            params.ctx_size
+        );
     }
 }
