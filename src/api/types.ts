@@ -187,6 +187,8 @@ export interface ModelItem {
   recommended?: boolean
   vramNeededGB?: number
   capabilities?: string[]
+  /** 模型特性标签（来自对应语言 model_<lang>.json，如「轻量」「多模态」「支持CPU运行」） */
+  tags?: string[]
   intelligenceLevel?: 1 | 2 | 3 | 4 | number
   customParams?: Partial<RuntimeParams>
   /** 用户自由添加的模型（URL 嗅探来源），非探测值不显示 */

@@ -64,7 +64,17 @@ function normalizeRawModel(raw: any): ModelItem {
     isDownloaded: false,
     recommended: Boolean(raw.recommended),
     intelligenceLevel: raw.intelligenceLevel,
-    capabilities: raw.capabilities
+    capabilities: raw.capabilities,
+    tags: Array.isArray(raw.tags)
+      ? Array.from(
+          new Set(
+            raw.tags
+              .filter((tag: unknown): tag is string => typeof tag === 'string')
+              .map((tag: string) => tag.trim())
+              .filter(Boolean)
+          )
+        )
+      : undefined
   }
 }
 

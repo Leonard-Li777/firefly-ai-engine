@@ -523,8 +523,6 @@ export default  {
     "1669": "Falta el componente de descarga y no se pudo descargar el modelo. Detalles: {detail}",
     "1670": "No se pudo iniciar la herramienta de descarga: {detail}",
     "1671": "El componente de descarga se cerró de forma anormal ({detail}), lo que puede deberse a una versión desactualizada del entorno operativo del sistema. Actualice el software o instale la última versión de la biblioteca de tiempo de ejecución de Microsoft e inténtelo nuevamente.",
-    "1672": "El proceso de descarga no finalizó normalmente ({detail})",
-    "1673": "El programa de descarga informa un error en la descarga",
     "1674": "El archivo del modelo principal no se escribió por completo (no se encontró ningún archivo GGUF que coincida con la cuantización y el nombre esperados)",
     "1675": "No se puede localizar el directorio del modelo",
     "1676": "El directorio de destino no está en el directorio de almacenamiento del modelo o no contiene archivos de modelo y se ha rechazado la eliminación.",
@@ -579,5 +577,11 @@ export default  {
     "1754": "Actualmente hay una tarea de mejora o descarga de modelos que utiliza el directorio de modelos. Espere hasta que esté completo antes de modificarlo.",
     "1755": "Actualmente hay tareas de inferencia o mejora en ejecución y el directorio del modelo no se puede migrar. Inténtelo de nuevo más tarde.",
     "1756": "El nuevo directorio del modelo no puede ser un directorio padre ni un subdirectorio del directorio original. Elige otra ubicación.",
-    "1757": "Error en la migración del archivo de modelo. Verifique el espacio en el disco de destino y los permisos de escritura e inténtelo nuevamente."
+    "1757": "Error en la migración del archivo de modelo. Verifique el espacio en el disco de destino y los permisos de escritura e inténtelo nuevamente.",
+    "1769": "La descarga del modelo falló. Puede deberse a fluctuaciones temporales de la red en la fuente espejo de alta velocidad actual. Se recomienda cambiar a \"ModelScope (China Expressway)\" para buscar modelos similares e intentarlo nuevamente o intentarlo más tarde.",
+    "1770": "La descarga del modelo falló, posiblemente debido a fluctuaciones temporales de la red en la fuente de descarga de ModelScope. Se recomienda cambiar a \"HuggingFace (Oficial internacional)\" para buscar modelos similares e intentarlo nuevamente o intentarlo más tarde.",
+    "1771": "La descarga del modelo falló, posiblemente debido a fluctuaciones temporales de la red en la fuente de descarga actual. Se recomienda cambiar a otras fuentes de descarga para encontrar modelos similares e intentarlo nuevamente o intentarlo más tarde.",
+    "1772": "La descarga del modelo falló (HTTP {status}), lo que puede deberse a fluctuaciones temporales de la red en la fuente espejo de alta velocidad actual. Se recomienda cambiar a \"ModelScope (China Expressway)\" para buscar modelos similares e intentarlo nuevamente o intentarlo más tarde.",
+    "1773": "Error en la descarga del modelo (HTTP {status}), posiblemente debido a fluctuaciones temporales de la red en la fuente de descarga de ModelScope. Se recomienda cambiar a \"HuggingFace (Oficial internacional)\" para buscar modelos similares e intentarlo nuevamente o intentarlo más tarde.",
+    "1774": "Error en la descarga del modelo (HTTP {status}), posiblemente debido a fluctuaciones temporales de la red en la fuente de descarga actual. Se recomienda cambiar a otras fuentes de descarga para encontrar modelos similares e intentarlo nuevamente o intentarlo más tarde."
 }

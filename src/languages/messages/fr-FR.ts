@@ -523,8 +523,6 @@ export default  {
     "1669": "Le composant de téléchargement est manquant et le téléchargement du modèle a échoué. Détails: {detail}",
     "1670": "Échec du démarrage de l'outil de téléchargement : {detail}",
     "1671": "Le composant de téléchargement s'est terminé anormalement ({detail}), ce qui peut être dû à une version obsolète de l'environnement d'exploitation du système. Veuillez mettre à jour le logiciel ou installer la dernière version de la bibliothèque d'exécution Microsoft et réessayer.",
-    "1672": "Le processus de téléchargement ne s'est pas terminé normalement ({detail})",
-    "1673": "Le téléchargeur signale un échec de téléchargement",
     "1674": "Le fichier du modèle principal n'a pas été entièrement écrit (aucun fichier GGUF correspondant à la quantification et au nommage attendus n'a été trouvé)",
     "1675": "Impossible de localiser le répertoire du modèle",
     "1676": "Le répertoire cible ne se trouve pas dans le répertoire de stockage du modèle ou ne contient pas de fichiers de modèle et la suppression a été refusée.",
@@ -579,5 +577,11 @@ export default  {
     "1754": "Il existe actuellement une tâche de téléchargement ou d'amélioration de modèle qui utilise le répertoire de modèles. Veuillez attendre qu'il soit terminé avant de le modifier.",
     "1755": "Des tâches d'inférence ou d'amélioration sont actuellement en cours d'exécution et le répertoire modèle ne peut pas être migré. Veuillez réessayer plus tard.",
     "1756": "Le nouveau répertoire modèle ne peut pas être un répertoire parent ou un sous-répertoire du répertoire d'origine. Veuillez choisir un autre emplacement.",
-    "1757": "La migration du fichier modèle a échoué. Veuillez vérifier l'espace disque cible et les autorisations d'écriture, puis réessayer."
+    "1757": "La migration du fichier modèle a échoué. Veuillez vérifier l'espace disque cible et les autorisations d'écriture, puis réessayer.",
+    "1769": "Le téléchargement du modèle a échoué, probablement en raison de fluctuations temporaires du réseau dans la source miroir à haut débit actuelle. Il est recommandé de passer à « ModelScope (China Expressway) » pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
+    "1770": "Le téléchargement du modèle a échoué, probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement ModelScope. Il est recommandé de passer à « HuggingFace (International Official) » pour trouver des modèles similaires et réessayer, ou réessayer plus tard.",
+    "1771": "Le téléchargement du modèle a échoué, probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement actuelle. Il est recommandé de passer à d'autres sources de téléchargement pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
+    "1772": "Le téléchargement du modèle a échoué (HTTP {status}), ce qui peut être dû à des fluctuations temporaires du réseau dans la source miroir à haut débit actuelle. Il est recommandé de passer à « ModelScope (China Expressway) » pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
+    "1773": "Échec du téléchargement du modèle (HTTP {status}), probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement ModelScope. Il est recommandé de passer à « HuggingFace (International Official) » pour trouver des modèles similaires et réessayer, ou réessayer plus tard.",
+    "1774": "Échec du téléchargement du modèle (HTTP {status}), probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement actuelle. Il est recommandé de passer à d'autres sources de téléchargement pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard."
 }

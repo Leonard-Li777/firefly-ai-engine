@@ -3,6 +3,7 @@ import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ModelRowItem } from '../model-list-panel'
 import { useEngineStore } from '../../../stores/engine-store'
+import { modelMetadataService } from '../../../lib/model-metadata-service'
 import type { HardwareSpec, ModelItem } from '../../../api/types'
 
 const SAMPLE_MODEL: ModelItem = {
@@ -83,5 +84,53 @@ describe('ModelRowItem React.memo + 原子 selector 重渲染隔离（Ticket 07�
     }
 
     expect(renderCount).toBe(initialRenderCount)
+  })
+
+  it('当模型携带 tags 时渲染去重去空后的标签徽章', () => {
+    const onOpenConfig = vi.fn()
+    const onActivate = vi.fn().mockResolvedValue(true)
+
+    const { getByTestId } = render(
+      <ModelRowItem
+        model={{
+          ...SAMPLE_MODEL,
+          tags: ['轻量', ' 多模态 ', '轻量', '', '   ', '支持CPU运行']
+        }}
+        isCurrent={false}
+        isActiveModel={false}
+        isEx={false}
+        onOpenConfig={onOpenConfig}
+        onActivate={onActivate}
+      />
+    )
+
+    const container = getByTestId('model-tags')
+    const renderedTags = Array.from(container.children).map(el => el.textContent)
+    expect(renderedTags).toEqual(['轻量', '多模态', '支持CPU运行'])
+  })
+
+  it('当模型未配置或为空 tags 时不渲染标签容器', () => {
+    const onOpenConfig = vi.fn()
+    const onActivate = vi.fn().mockResolvedValue(true)
+
+    const { queryByTestId } = render(
+      <ModelRowItem
+        model={{ ...SAMPLE_MODEL, tags: undefined }}
+        isCurrent={false}
+        isActiveModel={false}
+        isEx={false}
+        onOpenConfig={onOpenConfig}
+        onActivate={onActivate}
+      />
+    )
+
+    expect(queryByTestId('model-tags')).toBeNull()
+  })
+
+  it('ModelMetadataService 保留并规范化模型 JSON 中的 tags 字段', () => {
+    const models = modelMetadataService.getModelsForLanguage('zh-CN')
+    expect(models.length).toBeGreaterThan(0)
+    const withTags = models.filter(m => Array.isArray(m.tags) && m.tags.length > 0)
+    expect(withTags.length).toBe(models.length)
   })
 })

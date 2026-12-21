@@ -405,7 +405,7 @@ export class HttpEngineApiClient implements IEngineApiClient {
       currentFileName: status.currentFileName,
       fileIndex: status.fileIndex,
       totalFiles: status.totalFiles,
-      error: status.error
+      error: status.error ? formatBackendMessage(status.error) : undefined
     }), onProgress)
 
     if (outcome.kind === 'error') throw new Error(outcome.message)

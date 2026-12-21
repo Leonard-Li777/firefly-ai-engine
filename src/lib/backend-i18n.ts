@@ -324,15 +324,49 @@ export function formatBackendMessage(
         { detail: params.detail || '' }
       )
     case 'DOWNLOAD_PROCESS_ABNORMAL_EXIT':
-      return t('下载进程未正常结束（{detail}）', { detail: params.detail || '' })
-    case 'DOWNLOAD_UPSTREAM_UNAVAILABLE':
-      return params.status
-        ? t('模型下载源暂时不可用（HTTP {status}），请稍后重试或切换其他下载源模型', {
-            status: params.status
-          })
-        : t('模型下载源暂时不可用，请稍后重试或切换其他下载源模型')
     case 'DOWNLOAD_REPORTED_FAILURE':
-      return t('下载器上报下载失败')
+      if (params.source === 'huggingface') {
+        return t(
+          '模型下载失败，可能是当前高速镜像源存在临时网络波动。建议切换至「ModelScope (中国高速)」查找同类模型重试，或稍后再试。'
+        )
+      }
+      if (params.source === 'modelscope') {
+        return t(
+          '模型下载失败，可能是 ModelScope 下载源存在临时网络波动。建议切换至「HuggingFace (国际官方)」查找同类模型重试，或稍后再试。'
+        )
+      }
+      return t(
+        '模型下载失败，可能是当前下载源存在临时网络波动。建议切换其他下载源查找同类模型重试，或稍后再试。'
+      )
+    case 'DOWNLOAD_UPSTREAM_UNAVAILABLE':
+      if (params.source === 'huggingface') {
+        return params.status
+          ? t(
+              '模型下载失败（HTTP {status}），可能是当前高速镜像源存在临时网络波动。建议切换至「ModelScope (中国高速)」查找同类模型重试，或稍后再试。',
+              { status: params.status }
+            )
+          : t(
+              '模型下载失败，可能是当前高速镜像源存在临时网络波动。建议切换至「ModelScope (中国高速)」查找同类模型重试，或稍后再试。'
+            )
+      }
+      if (params.source === 'modelscope') {
+        return params.status
+          ? t(
+              '模型下载失败（HTTP {status}），可能是 ModelScope 下载源存在临时网络波动。建议切换至「HuggingFace (国际官方)」查找同类模型重试，或稍后再试。',
+              { status: params.status }
+            )
+          : t(
+              '模型下载失败，可能是 ModelScope 下载源存在临时网络波动。建议切换至「HuggingFace (国际官方)」查找同类模型重试，或稍后再试。'
+            )
+      }
+      return params.status
+        ? t(
+            '模型下载失败（HTTP {status}），可能是当前下载源存在临时网络波动。建议切换其他下载源查找同类模型重试，或稍后再试。',
+            { status: params.status }
+          )
+        : t(
+            '模型下载失败，可能是当前下载源存在临时网络波动。建议切换其他下载源查找同类模型重试，或稍后再试。'
+          )
     case 'DOWNLOAD_MODEL_INCOMPLETE':
       return t('主模型文件未完整写入（未找到符合目标量化与命名的 GGUF 文件）')
 

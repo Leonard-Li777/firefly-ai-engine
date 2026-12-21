@@ -209,6 +209,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
     const dspark = options.dspark !== undefined ? options.dspark : meta?.dspark
     const draftId = options.draftId !== undefined ? options.draftId : meta?.draftId
 
+    let errorNotified = false
     try {
       const taskSummary = await engineApiClient.startModelDownload(
         modelId,
@@ -265,6 +266,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
           } else if (progress.status === 'error') {
             captureEvent('模型下载失败', { modelId, source })
             const errMsg = progress.error || t('下载失败')
+            errorNotified = true
             options.onDownloadError?.(errMsg)
             toast.error(errMsg)
           }
@@ -314,7 +316,7 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
 
       if (isCanceled) {
         options.onDownloadCancel?.()
-      } else {
+      } else if (!errorNotified) {
         options.onDownloadError?.(errMsg)
         toast.error(errMsg)
       }

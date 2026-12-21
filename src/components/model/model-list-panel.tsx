@@ -428,6 +428,21 @@ const ModelRowItemInner: React.FC<ModelRowProps> = ({
     return list
   }, [model.capabilities, model.isMultiModal, model.custom])
 
+  // 整理模型特性标签（去空、去重，保持元数据声明顺序）
+  const tags = useMemo(() => {
+    if (!Array.isArray(model.tags) || model.tags.length === 0) return []
+    const seen = new Set<string>()
+    const list: string[] = []
+    for (const item of model.tags) {
+      if (typeof item !== 'string') continue
+      const trimmed = item.trim()
+      if (!trimmed || seen.has(trimmed)) continue
+      seen.add(trimmed)
+      list.push(trimmed)
+    }
+    return list
+  }, [model.tags])
+
   // 处理激活/设为生效
   const handleActivate = async () => {
     try {
@@ -571,6 +586,24 @@ const ModelRowItemInner: React.FC<ModelRowProps> = ({
         >
           {model.description}
         </p>
+      )}
+
+      {/* 模型特性标签独占整行（轻量徽章自然换行，不挤压主行 7 列网格） */}
+      {!isDownloadingOrPaused && tags.length > 0 && (
+        <div
+          data-testid="model-tags"
+          className="flex flex-wrap items-center gap-1.5 px-4 pb-2"
+        >
+          {tags.map(tag => (
+            <Badge
+              key={tag}
+              variant="secondary"
+              className="text-[10px] font-medium min-h-5 h-auto py-0.5 px-2 max-w-full break-words rounded-md bg-muted/70 text-muted-foreground border border-border/50"
+            >
+              {tag}
+            </Badge>
+          ))}
+        </div>
       )}
 
       {/* 本地路径独占整行（已下载模型展示相对路径，可换行完整查看） */}

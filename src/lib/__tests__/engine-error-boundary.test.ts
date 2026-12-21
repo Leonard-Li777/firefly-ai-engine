@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatBackendMessage, parseBackendI18nCode } from '../backend-i18n'
 import { resolveEngineErrorView, useEngineStore } from '../../stores/engine-store'
+import { HttpEngineApiClient } from '../../api/client'
 import { i18nScope } from '../../languages'
 
 describe('engine error boundary & i18n single exit', () => {
@@ -112,15 +113,72 @@ describe('engine error boundary & i18n single exit', () => {
     expect(enView.displayError).not.toBe(zhView.displayError)
   })
 
-  it('translates DOWNLOAD_UPSTREAM_UNAVAILABLE cleanly with or without status code', () => {
-    const withStatus = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status=502]')
-    expect(withStatus).toContain('502')
-    expect(withStatus).not.toContain('[I18N:')
-    expect(withStatus).not.toContain('get_repo_commit')
+  it('translates download failures into bidirectional source-switch guidance without raw stderr', () => {
+    const hf502 = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|source=huggingface|status=502]')
+    expect(hf502).toContain('502')
+    expect(hf502).toContain('ModelScope (中国高速)')
+    expect(hf502).not.toContain('[I18N:')
+    expect(hf502).not.toContain('get_repo_commit')
 
-    const withoutStatus = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE]')
-    expect(withoutStatus).not.toContain('502')
-    expect(withoutStatus).not.toContain('[I18N:')
+    const ms502 = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|source=modelscope|status=502]')
+    expect(ms502).toContain('502')
+    expect(ms502).toContain('HuggingFace (国际官方)')
+    expect(ms502).not.toContain('[I18N:')
+
+    const hfAbnormal = formatBackendMessage(
+      '[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|source=huggingface|detail=exit=Some(1); get_repo_commit failed]'
+    )
+    expect(hfAbnormal).toContain('ModelScope (中国高速)')
+    expect(hfAbnormal).not.toContain('exit=Some(1)')
+    expect(hfAbnormal).not.toContain('get_repo_commit')
+
+    const msReported = formatBackendMessage('[I18N:DOWNLOAD_REPORTED_FAILURE|source=modelscope]')
+    expect(msReported).toContain('HuggingFace (国际官方)')
+    expect(msReported).not.toContain('[I18N:')
+
+    const withoutSource = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE]')
+    expect(withoutSource).not.toContain('502')
+    expect(withoutSource).not.toContain('[I18N:')
+  })
+
+  it('startModelDownload formats [I18N:...] error in onProgress callback without leaking raw stderr', async () => {
+    const client = new HttpEngineApiClient('http://127.0.0.1:38400')
+    const ensureReadySpy = vi.spyOn(client, 'ensureReady').mockResolvedValue(undefined)
+    const requestJsonSpy = vi
+      .spyOn(client as any, 'requestJson')
+      .mockImplementation(async (...args: unknown[]) => {
+        const endpoint = String(args[0])
+        if (endpoint === '/api/models/download/start') {
+          return { taskId: 'task-dl-1' }
+        }
+        if (endpoint === '/api/models/download/status/task-dl-1') {
+          return {
+            status: 'error',
+            percent: 0,
+            error: '[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|source=huggingface|detail=exit=Some(1); get_repo_commit failed]'
+          }
+        }
+        throw new Error(`Unexpected endpoint: ${endpoint}`)
+      })
+    const progressEvents: any[] = []
+    try {
+      await expect(
+        client.startModelDownload(
+          'saidutta69/LFM3-VL-2B-heretic:Q4_K_M',
+          { source: 'huggingface' },
+          (ev: any) => progressEvents.push(ev)
+        )
+      ).rejects.toThrow('ModelScope (中国高速)')
+      expect(progressEvents.length).toBeGreaterThan(0)
+      const errEvent = progressEvents.find(ev => ev.status === 'error')
+      expect(errEvent?.error).toContain('ModelScope (中国高速)')
+      expect(errEvent?.error).not.toContain('[I18N:')
+      expect(errEvent?.error).not.toContain('exit=Some(1)')
+      expect(errEvent?.error).not.toContain('get_repo_commit')
+    } finally {
+      ensureReadySpy.mockRestore()
+      requestJsonSpy.mockRestore()
+    }
   })
 
   it('startEngine preflight intercepts when only embedding model is downloaded and no language model exists', async () => {

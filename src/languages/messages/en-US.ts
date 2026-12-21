@@ -523,8 +523,6 @@ export default  {
     "1669": "The download component is missing and the model failed to download. Details: {detail}",
     "1670": "Failed to start download tool: {detail}",
     "1671": "The download component exited abnormally ({detail}), which may be caused by an outdated version of the system operating environment. Please update the software or install the latest version of the Microsoft runtime library and try again.",
-    "1672": "The download process did not end normally ({detail})",
-    "1673": "The downloader reports download failure",
     "1674": "The main model file was not completely written (no GGUF file matching the target quantization and naming was found)",
     "1675": "Unable to locate model directory",
     "1676": "The target directory is not in the model storage directory or does not contain model files, and the deletion has been refused.",
@@ -579,5 +577,11 @@ export default  {
     "1754": "There is currently a model download or enhancement task that is using the model directory. Please wait until it is completed before modifying it.",
     "1755": "There are currently inference or enhancement tasks running, and the model directory cannot be migrated. Please try again later.",
     "1756": "The new model directory cannot be a parent or subdirectory of the original directory. Please choose another location.",
-    "1757": "Model file migration failed. Please check the target disk space and write permissions and try again."
+    "1757": "Model file migration failed. Please check the target disk space and write permissions and try again.",
+    "1769": "The model download failed. It may be due to temporary network fluctuations in the current high-speed mirror source. It is recommended to switch to \"ModelScope (China Expressway)\" to find similar models and try again, or try again later.",
+    "1770": "The model download failed, possibly due to temporary network fluctuations in the ModelScope download source. It is recommended to switch to \"HuggingFace (International Official)\" to find similar models and try again, or try again later.",
+    "1771": "The model download failed, possibly due to temporary network fluctuations in the current download source. It is recommended to switch to other download sources to find similar models and try again, or try again later.",
+    "1772": "The model download failed (HTTP {status}), which may be due to temporary network fluctuations in the current high-speed mirror source. It is recommended to switch to \"ModelScope (China Expressway)\" to find similar models and try again, or try again later.",
+    "1773": "Model download failed (HTTP {status}), possibly due to temporary network fluctuations in the ModelScope download source. It is recommended to switch to \"HuggingFace (International Official)\" to find similar models and try again, or try again later.",
+    "1774": "Model download failed (HTTP {status}), possibly due to temporary network fluctuations in the current download source. It is recommended to switch to other download sources to find similar models and try again, or try again later."
 }

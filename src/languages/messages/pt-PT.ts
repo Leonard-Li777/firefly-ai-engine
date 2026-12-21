@@ -523,8 +523,6 @@ export default  {
     "1669": "O componente de transferência está em falta e não foi possível transferir o modelo. Detalhes: {detail}",
     "1670": "Falha ao iniciar a ferramenta de transferência: {detail}",
     "1671": "O componente de transferência terminou de forma anormal ({detail}), o que pode dever-se a uma versão desatualizada do ambiente de execução do sistema. Atualize o software ou instale a versão mais recente da biblioteca de tempo de execução da Microsoft e tente novamente.",
-    "1672": "O processo de transferência não terminou normalmente ({detail})",
-    "1673": "O gestor de transferências comunicou uma falha na transferência",
     "1674": "O ficheiro do modelo principal não foi gravado por completo (não foi encontrado nenhum ficheiro GGUF correspondente à quantização e nomenclatura pretendidas)",
     "1675": "Não foi possível localizar o diretório do modelo",
     "1676": "O diretório de destino não se encontra no diretório de armazenamento de modelos ou não contém ficheiros de modelo; a eliminação foi recusada.",
@@ -579,5 +577,11 @@ export default  {
     "1754": "Existe atualmente uma tarefa de transferência ou melhoria de modelo a utilizar o diretório de modelos. Aguarde a conclusão antes de o modificar.",
     "1755": "Atualmente há tarefas de inferência ou aprimoramento em execução e o diretório do modelo não pode ser migrado. Por favor, tente novamente mais tarde.",
     "1756": "O novo diretório do modelo não pode ser um diretório pai nem subdiretório do diretório original. Escolha outra localização.",
-    "1757": "Falha na migração dos ficheiros do modelo. Verifique o espaço no disco de destino e as permissões de escrita e tente novamente."
+    "1757": "Falha na migração dos ficheiros do modelo. Verifique o espaço no disco de destino e as permissões de escrita e tente novamente.",
+    "1769": "O download do modelo falhou, possivelmente devido a flutuações temporárias de rede na atual fonte de espelho de alta velocidade. Recomenda-se mudar para \"ModelScope (China Expressway)\" para encontrar modelos semelhantes e tentar novamente ou tentar novamente mais tarde.",
+    "1770": "O download do modelo falhou, possivelmente devido a flutuações temporárias de rede na fonte de download do ModelScope. Recomenda-se mudar para \"HuggingFace (Oficial Internacional)\" para encontrar modelos semelhantes e tentar novamente ou tentar novamente mais tarde.",
+    "1771": "O download do modelo falhou, possivelmente devido a flutuações temporárias de rede na fonte de download atual. Recomenda-se mudar para outras fontes de download para encontrar modelos semelhantes e tentar novamente ou tentar novamente mais tarde.",
+    "1772": "O download do modelo falhou (HTTP {status}), o que pode ser devido a flutuações temporárias de rede na atual origem do espelho de alta velocidade. Recomenda-se mudar para \"ModelScope (China Expressway)\" para encontrar modelos semelhantes e tentar novamente ou tentar novamente mais tarde.",
+    "1773": "Falha no download do modelo (HTTP {status}), possivelmente devido a flutuações temporárias de rede na origem de download do ModelScope. Recomenda-se mudar para \"HuggingFace (Oficial Internacional)\" para encontrar modelos semelhantes e tentar novamente ou tentar novamente mais tarde.",
+    "1774": "Falha no download do modelo (HTTP {status}), possivelmente devido a flutuações temporárias de rede na fonte de download atual. Recomenda-se mudar para outras fontes de download para encontrar modelos semelhantes e tentar novamente ou tentar novamente mais tarde."
 }

@@ -188,6 +188,65 @@ impl GgufMetadata {
             file_size_bytes,
         })
     }
+
+    /// 极速提取 mmproj 视觉/多模态投影器的输出投影维度（`clip.vision.projection_dim`，回退 `clip.audio.projection_dim`）
+    ///
+    /// llama.cpp `mtmd_init_from_file` 启动时会强制校验此维度必须等于文本主模型的 `n_embd`；
+    /// 若不一致会直接触发 `mismatch between text model (n_embd = ...) and mmproj (n_embd = ...)` 并退出。
+    pub fn parse_mmproj_projection_dim_file<P: AsRef<Path>>(path: P) -> Result<Option<u32>> {
+        let file = File::open(path.as_ref())?;
+        let mut reader = BufReader::with_capacity(64 * 1024, file);
+        Self::parse_mmproj_projection_dim_reader(&mut reader)
+    }
+
+    /// 从任意 Read + Seek 流中提取 mmproj 的投影输出维度
+    pub fn parse_mmproj_projection_dim_reader<R: Read + Seek>(reader: &mut R) -> Result<Option<u32>> {
+        let mut magic = [0u8; 4];
+        reader.read_exact(&mut magic)?;
+        if &magic != b"GGUF" {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("非法 GGUF 头部魔数: {:?}", magic),
+            ));
+        }
+
+        let version = read_u32_le(reader)?;
+        if version != 2 && version != 3 {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                format!("不支持的 GGUF 版本: {}", version),
+            ));
+        }
+
+        let _tensor_count = read_u64_le(reader)?;
+        let kv_count = read_u64_le(reader)?;
+
+        let mut audio_proj_dim: Option<u32> = None;
+
+        for _ in 0..kv_count {
+            let key = read_string_limited(reader, 256)?;
+            let val_type = read_u32_le(reader)?;
+
+            if val_type == 9 {
+                skip_array_value(reader)?;
+                continue;
+            }
+
+            if key == "clip.vision.projection_dim" {
+                if let Ok(val) = read_value_u32(reader, val_type) {
+                    return Ok(Some(val));
+                }
+            } else if key == "clip.audio.projection_dim" {
+                if let Ok(val) = read_value_u32(reader, val_type) {
+                    audio_proj_dim = Some(val);
+                }
+            } else {
+                skip_scalar_or_string(reader, val_type)?;
+            }
+        }
+
+        Ok(audio_proj_dim)
+    }
 }
 
 // ---------------------------------------------------------
@@ -440,5 +499,35 @@ mod tests {
         let mut cursor = Cursor::new(data);
         let res = GgufMetadata::parse_reader(&mut cursor, 8);
         assert!(res.is_err());
+    }
+
+    #[test]
+    fn test_parse_mmproj_projection_dim_vision_and_audio() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"GGUF");
+        data.extend_from_slice(&3u32.to_le_bytes());
+        data.extend_from_slice(&10u64.to_le_bytes());
+        data.extend_from_slice(&3u64.to_le_bytes());
+
+        write_kv_str(&mut data, "general.architecture", "clip");
+        write_kv_u32(&mut data, "clip.vision.embedding_length", 768);
+        write_kv_u32(&mut data, "clip.vision.projection_dim", 1024);
+
+        let mut cursor = Cursor::new(data);
+        let dim = GgufMetadata::parse_mmproj_projection_dim_reader(&mut cursor).expect("解析必须成功");
+        assert_eq!(dim, Some(1024), "必须提取 clip.vision.projection_dim 而非 ViT embedding_length");
+
+        // 仅含 audio projection_dim 时回退提取
+        let mut audio_only = Vec::new();
+        audio_only.extend_from_slice(b"GGUF");
+        audio_only.extend_from_slice(&3u32.to_le_bytes());
+        audio_only.extend_from_slice(&5u64.to_le_bytes());
+        audio_only.extend_from_slice(&2u64.to_le_bytes());
+        write_kv_str(&mut audio_only, "general.architecture", "clip");
+        write_kv_u32(&mut audio_only, "clip.audio.projection_dim", 2048);
+
+        let mut cursor2 = Cursor::new(audio_only);
+        let dim2 = GgufMetadata::parse_mmproj_projection_dim_reader(&mut cursor2).expect("解析必须成功");
+        assert_eq!(dim2, Some(2048));
     }
 }

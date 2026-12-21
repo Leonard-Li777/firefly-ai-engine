@@ -523,8 +523,6 @@ export default  {
     "1669": "Die Download-Komponente fehlt und das Modell konnte nicht heruntergeladen werden. Details: {detail}",
     "1670": "Download-Tool konnte nicht gestartet werden: {detail}",
     "1671": "Die Download-Komponente wurde abnormal beendet ({detail}), was möglicherweise an einer veralteten Version der Systembetriebsumgebung liegt. Bitte aktualisieren Sie die Software oder installieren Sie die neueste Version der Microsoft-Laufzeitbibliothek und versuchen Sie es erneut.",
-    "1672": "Der Downloadvorgang wurde nicht normal beendet ({detail})",
-    "1673": "Der Downloader meldet einen Download-Fehler",
     "1674": "Die Hauptmodelldatei wurde nicht vollständig geschrieben (keine GGUF-Datei gefunden, die der Ziel-Quantisierung und Benennung entspricht)",
     "1675": "Das Modellverzeichnis konnte nicht gefunden werden",
     "1676": "Das Zielverzeichnis befindet sich nicht im Modellspeicherverzeichnis oder enthält keine Modelldateien und das Löschen wurde abgelehnt.",
@@ -579,5 +577,11 @@ export default  {
     "1754": "Derzeit gibt es eine Modell-Download- oder Erweiterungsaufgabe, die das Modellverzeichnis verwendet. Bitte warten Sie, bis der Vorgang abgeschlossen ist, bevor Sie ihn ändern.",
     "1755": "Derzeit werden Inferenz- oder Erweiterungsaufgaben ausgeführt und das Modellverzeichnis kann nicht migriert werden. Bitte versuchen Sie es später noch einmal.",
     "1756": "Das neue Modellverzeichnis darf nicht das Ober- oder Unterverzeichnis des ursprünglichen Verzeichnisses sein. Bitte wählen Sie einen anderen Standort.",
-    "1757": "Die Migration der Modelldatei ist fehlgeschlagen. Bitte überprüfen Sie den Speicherplatz und die Schreibberechtigungen auf der Zielfestplatte und versuchen Sie es erneut."
+    "1757": "Die Migration der Modelldatei ist fehlgeschlagen. Bitte überprüfen Sie den Speicherplatz und die Schreibberechtigungen auf der Zielfestplatte und versuchen Sie es erneut.",
+    "1769": "Der Modell-Download ist fehlgeschlagen, möglicherweise aufgrund vorübergehender Netzwerkschwankungen in der aktuellen Hochgeschwindigkeitsspiegelquelle. Es wird empfohlen, zu „ModelScope (China Expressway)“ zu wechseln, um ähnliche Modelle zu finden und es erneut oder später noch einmal zu versuchen.",
+    "1770": "Der Modell-Download ist fehlgeschlagen, möglicherweise aufgrund vorübergehender Netzwerkschwankungen in der ModelScope-Downloadquelle. Es wird empfohlen, zu „HuggingFace (International Official)“ zu wechseln, um ähnliche Modelle zu finden und es erneut oder später noch einmal zu versuchen.",
+    "1771": "Der Modell-Download ist fehlgeschlagen, möglicherweise aufgrund vorübergehender Netzwerkschwankungen in der aktuellen Download-Quelle. Es wird empfohlen, zu anderen Downloadquellen zu wechseln, um ähnliche Modelle zu finden und es erneut oder später noch einmal zu versuchen.",
+    "1772": "Der Modell-Download ist fehlgeschlagen (HTTP {status}), was möglicherweise auf vorübergehende Netzwerkschwankungen in der aktuellen Hochgeschwindigkeitsspiegelquelle zurückzuführen ist. Es wird empfohlen, zu „ModelScope (China Expressway)“ zu wechseln, um ähnliche Modelle zu finden und es erneut oder später noch einmal zu versuchen.",
+    "1773": "Der Modell-Download ist fehlgeschlagen (HTTP {status}), möglicherweise aufgrund vorübergehender Netzwerkschwankungen in der ModelScope-Downloadquelle. Es wird empfohlen, zu „HuggingFace (International Official)“ zu wechseln, um ähnliche Modelle zu finden und es erneut oder später noch einmal zu versuchen.",
+    "1774": "Der Modell-Download ist fehlgeschlagen (HTTP {status}), möglicherweise aufgrund vorübergehender Netzwerkschwankungen in der aktuellen Download-Quelle. Es wird empfohlen, zu anderen Downloadquellen zu wechseln, um ähnliche Modelle zu finden und es erneut oder später noch einmal zu versuchen."
 }

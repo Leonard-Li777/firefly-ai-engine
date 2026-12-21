@@ -894,7 +894,7 @@ fn scan_and_merge_models(
             let parent_dir = p.parent();
             mmproj_path = parent_dir.and_then(|dir| {
                 found_ggufs.iter().find(|(gp, n)| {
-                    n.to_lowercase().contains("mmproj") && (gp.parent() == Some(dir) || gp.parent() == Some(models_dir))
+                    n.to_lowercase().contains("mmproj") && gp.parent() == Some(dir)
                 }).map(|(gp, _)| gp.to_string_lossy().to_string())
             });
             draft_path = parent_dir.and_then(|dir| {
@@ -902,7 +902,7 @@ fn scan_and_merge_models(
                     let nl = n.to_lowercase();
                     (nl.contains("dspark") || nl.contains("draft"))
                         && !nl.contains("mmproj")
-                        && (gp.parent() == Some(dir) || gp.parent() == Some(models_dir))
+                        && gp.parent() == Some(dir)
                 }).map(|(gp, _)| gp.to_string_lossy().to_string())
             });
         }
@@ -994,7 +994,7 @@ fn scan_and_merge_models(
                 let parent_dir = file_path.parent();
                 let mmproj_path = parent_dir.and_then(|dir| {
                     found_ggufs.iter().find(|(p, n)| {
-                        n.to_lowercase().contains("mmproj") && (p.parent() == Some(dir) || p.parent() == Some(models_dir))
+                        n.to_lowercase().contains("mmproj") && p.parent() == Some(dir)
                     }).map(|(p, _)| p.to_string_lossy().to_string())
                 });
                 let draft_path = parent_dir.and_then(|dir| {
@@ -1002,7 +1002,7 @@ fn scan_and_merge_models(
                         let nl = n.to_lowercase();
                         (nl.contains("dspark") || nl.contains("draft"))
                             && !nl.contains("mmproj")
-                            && (p.parent() == Some(dir) || p.parent() == Some(models_dir))
+                            && p.parent() == Some(dir)
                     }).map(|(p, _)| p.to_string_lossy().to_string())
                 });
 
@@ -4283,6 +4283,7 @@ pub(crate) fn is_transient_download_failure(
 
 /// 将模型下载最终失败归类为面向前端的受控 I18N 消息串
 pub(crate) fn format_download_failure_i18n(
+    source: &str,
     exit_code: Option<i32>,
     exit_desc: &str,
     stderr_summary: &str,
@@ -4290,6 +4291,11 @@ pub(crate) fn format_download_failure_i18n(
     process_succeeded: bool,
     stream_error_reported: bool,
 ) -> String {
+    let normalized_source = match source.trim().to_lowercase().as_str() {
+        "huggingface" | "hf" => "huggingface",
+        "modelscope" | "ms" => "modelscope",
+        _ => "unknown",
+    };
     let is_access_violation = exit_code == Some(-1073741819);
     let combined = match stream_error {
         Some(se) if !se.trim().is_empty() => format!("{} {}", stderr_summary, se),
@@ -4310,15 +4316,24 @@ pub(crate) fn format_download_failure_i18n(
         if is_access_violation {
             format!("[I18N:DOWNLOAD_RUNTIME_OUTDATED|detail={}]", detail_with_stderr)
         } else if let Some(status) = upstream_status {
-            format!("[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status={}]", status)
+            format!(
+                "[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|source={}|status={}]",
+                normalized_source, status
+            )
         } else {
-            format!("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail={}]", detail_with_stderr)
+            format!(
+                "[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|source={}|detail={}]",
+                normalized_source, detail_with_stderr
+            )
         }
     } else if stream_error_reported {
         if let Some(status) = upstream_status {
-            format!("[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status={}]", status)
+            format!(
+                "[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|source={}|status={}]",
+                normalized_source, status
+            )
         } else {
-            "[I18N:DOWNLOAD_REPORTED_FAILURE]".to_string()
+            format!("[I18N:DOWNLOAD_REPORTED_FAILURE|source={}]", normalized_source)
         }
     } else {
         "[I18N:DOWNLOAD_MODEL_INCOMPLETE]".to_string()
@@ -4806,6 +4821,7 @@ async fn run_model_download(
         }
 
         let detail = format_download_failure_i18n(
+            &source,
             exit_code,
             &exit_desc,
             &stderr_summary,
@@ -7246,20 +7262,25 @@ mod tests {
         assert_eq!(extract_transient_upstream_http_status(stderr_502), Some(502));
         assert!(is_transient_download_failure(Some(1), stderr_502, None));
         assert_eq!(
-            format_download_failure_i18n(Some(1), "exit=Some(1)", stderr_502, None, false, false),
-            "[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status=502]"
+            format_download_failure_i18n("huggingface", Some(1), "exit=Some(1)", stderr_502, None, false, false),
+            "[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|source=huggingface|status=502]"
+        );
+        assert_eq!(
+            format_download_failure_i18n("modelscope", Some(1), "exit=Some(1)", stderr_502, None, false, false),
+            "[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|source=modelscope|status=502]"
         );
 
         // 404 仓库不存在也会带 failed to resolve commit，必须判定为不可重试
         let stderr_404 = "get_repo_commit: error: GET failed (404):; get_repo_files: failed to resolve commit for foo/bar";
         assert_eq!(extract_transient_upstream_http_status(stderr_404), None);
         assert!(!is_transient_download_failure(Some(1), stderr_404, None));
-        assert!(format_download_failure_i18n(Some(1), "exit=Some(1)", stderr_404, None, false, false)
-            .starts_with("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail="));
+        assert!(format_download_failure_i18n("huggingface", Some(1), "exit=Some(1)", stderr_404, None, false, false)
+            .starts_with("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|source=huggingface|detail="));
 
         // 0xC0000005 运行库不兼容崩溃绝不重试且优先归类 DOWNLOAD_RUNTIME_OUTDATED
         assert!(!is_transient_download_failure(Some(-1073741819), stderr_502, None));
         assert!(format_download_failure_i18n(
+            "huggingface",
             Some(-1073741819),
             "exit=Some(-1073741819)",
             stderr_502,
@@ -7276,8 +7297,8 @@ mod tests {
         // 混合出现 502 与永久 404 时，永久 4xx 优先否决重试，且最终文案不得误报为上游瞬时不可用
         let mixed_502_404 = "mirror GET failed (502); fallback GET failed (404)";
         assert!(!is_transient_download_failure(Some(1), mixed_502_404, None));
-        assert!(format_download_failure_i18n(Some(1), "exit=Some(1)", mixed_502_404, None, false, false)
-            .starts_with("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail="));
+        assert!(format_download_failure_i18n("modelscope", Some(1), "exit=Some(1)", mixed_502_404, None, false, false)
+            .starts_with("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|source=modelscope|detail="));
         // 404 Not Found 英文短语伴随 timeout 字样时同样否决重试
         assert!(!is_transient_download_failure(Some(1), "404 Not Found (after timeout)", None));
         // 普通数字不应误匹配 HTTP 状态码

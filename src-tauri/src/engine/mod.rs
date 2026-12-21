@@ -1607,6 +1607,9 @@ impl EngineCoordinator {
             let enable_vision = user_model_params.as_ref().and_then(|p| p.enable_vision).unwrap_or(true);
             let enable_draft = user_model_params.as_ref().and_then(|p| p.enable_draft).unwrap_or(true);
 
+            let gguf_meta = GgufMetadata::parse_file(&model_path).ok();
+            let expected_n_embd = gguf_meta.as_ref().and_then(|m| m.n_embd);
+
             let declared_multimodal = resolve_model_multimodal_declaration(
                 &model_path,
                 Some(model_id),
@@ -1616,7 +1619,7 @@ impl EngineCoordinator {
             );
 
             let detected_mmproj = if enable_vision && declared_multimodal != Some(false) {
-                scan_mmproj_candidate(&all_ggufs, &model_path, &models_dir)
+                scan_mmproj_candidate(&all_ggufs, &model_path, &models_dir, expected_n_embd)
             } else {
                 None
             };
@@ -1628,7 +1631,7 @@ impl EngineCoordinator {
                     let n_lower = name.to_lowercase();
                     (n_lower.contains("dspark") || n_lower.contains("draft"))
                         && !n_lower.contains("mmproj")
-                        && (p.parent() == parent_dir || p.parent() == Some(&models_dir))
+                        && p.parent() == parent_dir
                 }).or_else(|| {
                     // 跨仓库或子目录伴随模型回溯：
                     // 提取主模型核心家族与版本前缀（精确剥离量化标签如 Q4_K_M / UD-Q4_K_XL，严禁误杀 Qwen / Qwen3.5 等前缀）
@@ -1672,8 +1675,6 @@ impl EngineCoordinator {
             let model_lower = model_str.to_lowercase();
             let is_minicpm5 = model_lower.contains("minicpm5") || model_alias.to_lowercase().contains("minicpm5");
             let is_nanbeige4 = model_lower.contains("nanbeige4") || model_alias.to_lowercase().contains("nanbeige4");
-
-            let gguf_meta = GgufMetadata::parse_file(&model_path).ok();
 
             let tolerant_template_path = if enable_thinking {
                 if let Some(ref meta) = gguf_meta {
@@ -1847,13 +1848,19 @@ pub fn resolve_model_multimodal_declaration(
     }
 
     // 2. 检查预设模型元数据（统一走安全 Locale 候选清单读取，防符号链接逃逸）
+    let path_str_lower = model_path.to_string_lossy().to_lowercase();
     let file_quant = crate::server::api::extract_quant_tag_from_name(&name_lower);
     for val in iter_model_meta_jsons(meta_dirs, None) {
         if let Some(models) = val.get("models").and_then(|m| m.as_array()) {
             for m in models {
                 let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                let (repo_part, id_tag) = match id.split_once(':') {
+                    Some((r, t)) => (r, Some(t)),
+                    None => (id, None),
+                };
                 let id_lower = id.to_lowercase();
-                let expected_quant = m.get("quantization").and_then(|v| v.as_str());
+                let repo_lower = repo_part.to_lowercase();
+                let expected_quant = m.get("quantization").and_then(|v| v.as_str()).or(id_tag);
                 let tag_clean = expected_quant
                     .map(|q| q.trim_start_matches("UD-").to_lowercase());
 
@@ -1863,14 +1870,18 @@ pub fn resolve_model_multimodal_declaration(
                     (None, _) => true,
                 };
 
-                let id_tail = id_lower.split('/').last().unwrap_or(&id_lower);
+                // 与 server/api.rs 对齐：剥离 `:quant` 后缀后再取 repo 尾段，避免 `OpenBMB/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M` 失配
+                let id_tail = repo_lower.split('/').last().unwrap_or(&repo_lower);
+                let id_tail_clean = id_tail.trim_end_matches("-gguf");
                 let id_matched = active_id
                     .map(|aid| {
                         let aid_lower = aid.to_lowercase();
-                        aid_lower == id_lower
-                            || aid_lower.starts_with(&id_lower)
-                            || id_lower.starts_with(&aid_lower)
-                            || aid_lower.contains(id_tail)
+                        let aid_no_src = aid_lower.split('@').next().unwrap_or(&aid_lower);
+                        let aid_repo = aid_no_src.split(':').next().unwrap_or(aid_no_src);
+                        aid_no_src == id_lower
+                            || aid_no_src.starts_with(&id_lower)
+                            || id_lower.starts_with(aid_no_src)
+                            || (tag_ok && (aid_repo == repo_lower || aid_repo == id_tail))
                     })
                     .unwrap_or(false);
 
@@ -1878,12 +1889,14 @@ pub fn resolve_model_multimodal_declaration(
                     .and_then(|an| m.get("name").and_then(|v| v.as_str()).map(|mn| an.eq_ignore_ascii_case(mn)))
                     .unwrap_or(false);
 
-                if id_matched
-                    || name_matched
-                    || (tag_ok
-                        && (name_lower.contains(id_tail)
-                            || name_lower.replace(".gguf", "").contains(&id_tail.replace("-gguf", ""))))
-                {
+                let repo_matched = path_str_lower.contains(&repo_lower)
+                    || path_str_lower.contains(&repo_lower.replace('/', "\\"))
+                    || path_str_lower.contains(&repo_lower.replace('/', "--"));
+
+                let file_matched = name_lower.contains(id_tail)
+                    || name_lower.replace(".gguf", "").contains(id_tail_clean);
+
+                if id_matched || name_matched || (tag_ok && (repo_matched || file_matched)) {
                     return Some(
                         m.get("isMultiModal").and_then(|v| v.as_bool()).unwrap_or(false),
                     );
@@ -1928,32 +1941,35 @@ pub fn detect_model_is_multimodal(
 
 /// 扫描当前模型的多模态投影器（mmproj）物理文件。
 ///
-/// 优先同目录匹配（一个模型配一个投影器，语义确定）；仅当模型存储目录下**唯一**存在
-/// 一个 mmproj 时才跨目录采纳 —— 避免模型目录里其它模型的投影器被误挂到当前模型上。
+/// 1. 优先同目录匹配（一个模型目录配一个投影器，语义确定）；严禁将 `models_dir` 根目录里
+///    其它模型的 mmproj 无条件跨层级挂给子目录模型。
+/// 2. 挂载前校验 GGUF 投影输出维度（`clip.vision.projection_dim`）必须与主模型 `n_embd` 一致，
+///    不一致时打 WARN 并跳过，防止 `llama-server` 触发 `mtmd_init_from_file` 维度错配硬崩。
 pub fn scan_mmproj_candidate(
     all_ggufs: &[(std::path::PathBuf, String)],
     model_path: &std::path::Path,
     models_dir: &std::path::Path,
+    expected_n_embd: Option<u32>,
 ) -> Option<String> {
     let parent_dir = model_path.parent();
     let is_mmproj = |name: &str| name.to_lowercase().contains("mmproj");
 
-    if let Some((p, _)) = all_ggufs
-        .iter()
-        .find(|(p, n)| is_mmproj(n) && p.parent() == parent_dir)
-    {
-        return Some(p.to_string_lossy().to_string());
-    }
+    let is_dim_compatible = |candidate_path: &std::path::Path| -> bool {
+        let Some(expected) = expected_n_embd else {
+            return true;
+        };
+        match GgufMetadata::parse_mmproj_projection_dim_file(candidate_path) {
+            Ok(Some(proj_dim)) if proj_dim != expected => {
+                tracing::warn!(
+                    "[mmproj 维度门禁] 跳过不匹配的视觉投影器 {:?}: mmproj projection_dim={} != text model n_embd={}",
+                    candidate_path, proj_dim, expected
+                );
+                false
+            }
+            _ => true,
+        }
+    };
 
-    let in_models_dir: Vec<&(std::path::PathBuf, String)> = all_ggufs
-        .iter()
-        .filter(|(p, n)| is_mmproj(n) && p.parent() == Some(models_dir))
-        .collect();
-    if in_models_dir.len() == 1 {
-        return Some(in_models_dir[0].0.to_string_lossy().to_string());
-    }
-
-    // 跨仓库/跨目录投影器支持：如果主模型目录没有，但在全量中存在与其模型家族与版本匹配的 mmproj
     let is_quant_tag = |seg: &str| {
         let s = seg.to_uppercase();
         (s.starts_with('Q') && s.chars().nth(1).map_or(false, |c| c.is_ascii_digit()))
@@ -1975,12 +1991,49 @@ pub fn scan_mmproj_candidate(
                 .collect();
             parts.join("-").to_lowercase()
         });
+
+    // 1. 同目录匹配（优先匹配前缀相符且维度兼容的 mmproj）
+    let same_dir_candidates: Vec<&(std::path::PathBuf, String)> = all_ggufs
+        .iter()
+        .filter(|(p, n)| is_mmproj(n) && p.parent() == parent_dir && is_dim_compatible(p))
+        .collect();
+
+    if !same_dir_candidates.is_empty() {
+        if let Some(ref prefix) = stem_prefix {
+            if !prefix.is_empty() {
+                if let Some((p, _)) = same_dir_candidates
+                    .iter()
+                    .find(|(_, n)| n.to_lowercase().contains(prefix))
+                {
+                    return Some(p.to_string_lossy().to_string());
+                }
+            }
+        }
+        // 独立模型子目录内直接采纳首个维度兼容的 mmproj；若主模型平铺在 models_dir 根目录，
+        // 仅在文件名不含其它模型特征（通用名如 mmproj.gguf / mmproj-f16.gguf）时兜底采纳。
+        let in_flat_root = parent_dir == Some(models_dir);
+        if !in_flat_root {
+            return Some(same_dir_candidates[0].0.to_string_lossy().to_string());
+        }
+        if let Some((p, _)) = same_dir_candidates.iter().find(|(_, n)| {
+            let nl = n.to_lowercase();
+            let base = nl.trim_end_matches(".gguf");
+            matches!(
+                base,
+                "mmproj" | "mmproj-f16" | "mmproj-bf16" | "mmproj-f32" | "mmproj-q8_0" | "mmproj-model-f16"
+            )
+        }) {
+            return Some(p.to_string_lossy().to_string());
+        }
+    }
+
+    // 2. 跨仓库/跨目录投影器支持：仅当文件名/快照目录名包含当前模型家族前缀且维度兼容时采纳
     if let Some(prefix) = stem_prefix {
         if !prefix.is_empty() {
             if let Some((p, _)) = all_ggufs.iter().find(|(p, n)| {
                 if !is_mmproj(n) { return false; }
                 let local_scope = format!("{}/{}", p.parent().and_then(|d| d.file_name()).and_then(|x| x.to_str()).unwrap_or(""), n).to_lowercase();
-                local_scope.contains(&prefix)
+                local_scope.contains(&prefix) && is_dim_compatible(p)
             }) {
                 return Some(p.to_string_lossy().to_string());
             }
@@ -2248,18 +2301,22 @@ pub fn resolve_model_name_by_path_for_locale(
         if let Some(models) = val.get("models").and_then(|m| m.as_array()) {
             for m in models {
                 let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                let id_lower = id.to_lowercase();
+                let (repo_part, id_tag) = match id.split_once(':') {
+                    Some((r, t)) => (r, Some(t)),
+                    None => (id, None),
+                };
+                let id_lower = repo_part.to_lowercase();
                 let model_name = m.get("name").and_then(|v| v.as_str());
 
                 // 检查文件路径是否包含 repo id 片段（例如 zensignGG/MiniCPM5-1B...）
                 let id_tail = id_lower.split('/').last().unwrap_or(&id_lower);
-                let id_tail_clean = id_tail.replace("-gguf", "");
+                let id_tail_clean = id_tail.trim_end_matches("-gguf");
                 let repo_match = path_str_lower.contains(&id_lower)
                     || path_str_lower.contains(id_tail)
                     || path_str_lower.contains(&id_lower.replace('/', "\\"))
                     || path_str_lower.contains(&id_lower.replace('/', "--"));
 
-                let expected_quant = m.get("quantization").and_then(|v| v.as_str());
+                let expected_quant = m.get("quantization").and_then(|v| v.as_str()).or(id_tag);
                 let tag_clean = expected_quant
                     .map(|q| q.trim_start_matches("UD-").to_lowercase());
 
@@ -2310,13 +2367,21 @@ mod tests {
 
     #[test]
     fn test_detect_model_is_multimodal_preset_text_only() {
-        // 测试预设文本模型（如 Qwen3.5-0.8B）：必须判定为 false
-        let model_path = PathBuf::from("D:\\models\\hub\\models\\unsloth\\Qwen3.5-0.8B-GGUF\\qwen3.5-0.8b-instruct-ud-q4_k_xl.gguf");
-        let active_id = "unsloth/Qwen3.5-0.8B-GGUF:UD-Q4_K_XL";
+        // 测试预设纯文本模型（OpenBMB/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M，SSOT 声明 isMultiModal: false）：必须判定为 false
+        let model_path = PathBuf::from("D:\\models\\hub\\models\\OpenBMB\\MiniCPM5-15B-A2.5B-GGUF\\MiniCPM5-15B-A2.5B-Q4_K_M.gguf");
+        let active_id = "OpenBMB/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M";
         let meta_dirs = crate::resource_scope::allowed_install_model_meta_dirs(None);
 
         let is_mm = detect_model_is_multimodal(&model_path, Some(active_id), None, &[], &meta_dirs);
         assert!(!is_mm, "预设纯文本模型即使同目录有投影文件，也绝不能被判定为多模态");
+
+        // 预设多模态模型（unsloth/Qwen3.5-0.8B-GGUF:Q4_K_XL，SSOT 声明 isMultiModal: true）必须准确识别为 true
+        let vl_path = PathBuf::from("D:\\models\\hub\\models\\unsloth\\Qwen3.5-0.8B-GGUF\\qwen3.5-0.8b-instruct-ud-q4_k_xl.gguf");
+        let vl_id = "unsloth/Qwen3.5-0.8B-GGUF:UD-Q4_K_XL";
+        assert!(
+            detect_model_is_multimodal(&vl_path, Some(vl_id), None, &[], &meta_dirs),
+            "预设多模态模型（Qwen3.5-0.8B）必须准确匹配 SSOT 声明返回 true"
+        );
     }
 
     #[test]
@@ -2674,6 +2739,113 @@ mod tests {
         assert!(DowngradeReason::CpuInstructionUnsupported.is_engine_incompatibility());
         assert!(!DowngradeReason::GpuOom.is_engine_incompatibility());
         assert!(!DowngradeReason::Unknown.is_engine_incompatibility());
+    }
+
+    #[test]
+    fn test_resolve_model_multimodal_declaration_strips_quant_tag_for_minicpm5_15b() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("model_zh-CN.json"),
+            r#"{"models":[{"id":"OpenBMB/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M","name":"MiniCPM5-15B-A2.5B（最强）","quantization":"Q4_K_M","isMultiModal":false}]}"#,
+        )
+        .unwrap();
+        let meta_dirs = vec![tmp.path().to_path_buf()];
+        let model_path = PathBuf::from(
+            "D:\\llama.cpp\\models\\hub\\models\\OpenBMB\\MiniCPM5-15B-A2.5B-GGUF\\MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+        );
+
+        // 即使 active_id 仅为文件名 stem 或 None，也必须剥离 id 中的 :Q4_K_M 后精准命中 isMultiModal: false
+        assert_eq!(
+            resolve_model_multimodal_declaration(&model_path, Some("MiniCPM5-15B-A2.5B-Q4_K_M"), None, &[], &meta_dirs),
+            Some(false)
+        );
+        assert_eq!(
+            resolve_model_multimodal_declaration(&model_path, None, None, &[], &meta_dirs),
+            Some(false)
+        );
+        assert_eq!(
+            resolve_model_name_by_path(&model_path, None, &[], &meta_dirs),
+            Some("MiniCPM5-15B-A2.5B（最强）".to_string())
+        );
+    }
+
+    #[test]
+    fn test_scan_mmproj_rejects_unrelated_root_mmproj_and_mismatched_dim() {
+        let tmp = tempfile::tempdir().unwrap();
+        let models_dir = tmp.path();
+        let sub_dir = models_dir
+            .join("hub")
+            .join("models")
+            .join("OpenBMB")
+            .join("MiniCPM5-15B-A2.5B-GGUF");
+        std::fs::create_dir_all(&sub_dir).unwrap();
+
+        let model_path = sub_dir.join("MiniCPM5-15B-A2.5B-Q4_K_M.gguf");
+        let root_mmproj = models_dir.join("PaddleOCR-VL-1.8-GGUF-mmproj.gguf");
+
+        let build_mmproj_gguf = |proj_dim: u32| -> Vec<u8> {
+            let mut data = Vec::new();
+            data.extend_from_slice(b"GGUF");
+            data.extend_from_slice(&3u32.to_le_bytes());
+            data.extend_from_slice(&1u64.to_le_bytes());
+            data.extend_from_slice(&2u64.to_le_bytes());
+            let write_str = |buf: &mut Vec<u8>, s: &str| {
+                buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+                buf.extend_from_slice(s.as_bytes());
+            };
+            write_str(&mut data, "general.architecture");
+            data.extend_from_slice(&8u32.to_le_bytes());
+            write_str(&mut data, "clip");
+            write_str(&mut data, "clip.vision.projection_dim");
+            data.extend_from_slice(&4u32.to_le_bytes());
+            data.extend_from_slice(&proj_dim.to_le_bytes());
+            data
+        };
+
+        std::fs::write(&root_mmproj, build_mmproj_gguf(1024)).unwrap();
+
+        // 场景 1：根目录存在唯一无关 mmproj，子目录模型绝不可跨层级盲挂
+        let all_ggufs = vec![
+            (model_path.clone(), "MiniCPM5-15B-A2.5B-Q4_K_M.gguf".to_string()),
+            (root_mmproj.clone(), "PaddleOCR-VL-1.8-GGUF-mmproj.gguf".to_string()),
+        ];
+        assert_eq!(
+            scan_mmproj_candidate(&all_ggufs, &model_path, models_dir, Some(2048)),
+            None,
+            "子目录模型绝不可盲挂根目录无关 mmproj"
+        );
+        assert_eq!(
+            scan_mmproj_candidate(&all_ggufs, &model_path, models_dir, None),
+            None,
+            "即便未解析 n_embd，子目录模型也不得盲挂根目录无关 mmproj"
+        );
+
+        // 场景 2：同目录混入维度不匹配的 mmproj (1024 vs 2048) 必须被维度门禁拒绝
+        let bad_same_dir_mmproj = sub_dir.join("mmproj-wrong-1024.gguf");
+        std::fs::write(&bad_same_dir_mmproj, build_mmproj_gguf(1024)).unwrap();
+        let ggufs_bad = vec![
+            (model_path.clone(), "MiniCPM5-15B-A2.5B-Q4_K_M.gguf".to_string()),
+            (bad_same_dir_mmproj.clone(), "mmproj-wrong-1024.gguf".to_string()),
+        ];
+        assert_eq!(
+            scan_mmproj_candidate(&ggufs_bad, &model_path, models_dir, Some(2048)),
+            None,
+            "projection_dim=1024 与主模型 n_embd=2048 不匹配时必须拒绝挂载"
+        );
+
+        // 场景 3：同目录同时有错误维度 (1024) 与正确维度 (2048) 时，应精准跳过错误的并选中 2048
+        let good_same_dir_mmproj = sub_dir.join("mmproj-right-2048.gguf");
+        std::fs::write(&good_same_dir_mmproj, build_mmproj_gguf(2048)).unwrap();
+        let ggufs_mixed = vec![
+            (model_path.clone(), "MiniCPM5-15B-A2.5B-Q4_K_M.gguf".to_string()),
+            (bad_same_dir_mmproj.clone(), "mmproj-wrong-1024.gguf".to_string()),
+            (good_same_dir_mmproj.clone(), "mmproj-right-2048.gguf".to_string()),
+        ];
+        assert_eq!(
+            scan_mmproj_candidate(&ggufs_mixed, &model_path, models_dir, Some(2048)),
+            Some(good_same_dir_mmproj.to_string_lossy().to_string()),
+            "维度门禁应跳过 1024 并选中匹配的 2048 mmproj"
+        );
     }
 }
 
