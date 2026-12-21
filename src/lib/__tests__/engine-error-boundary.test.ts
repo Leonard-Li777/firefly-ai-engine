@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatBackendMessage, parseBackendI18nCode } from '../backend-i18n'
 import { resolveEngineErrorView, useEngineStore } from '../../stores/engine-store'
+import { useModelDownloadStore } from '../../stores/model-download-store'
 import { HttpEngineApiClient } from '../../api/client'
+import { setEngineApiClient } from '../../api/provider'
 import { i18nScope } from '../../languages'
 
 describe('engine error boundary & i18n single exit', () => {
@@ -139,6 +141,15 @@ describe('engine error boundary & i18n single exit', () => {
     const withoutSource = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE]')
     expect(withoutSource).not.toContain('502')
     expect(withoutSource).not.toContain('[I18N:')
+
+    const unknownSource = formatBackendMessage(
+      '[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|source=unknown|detail=exit=Some(1)]'
+    )
+    expect(unknownSource).not.toContain('unknown')
+    expect(unknownSource).not.toContain('ModelScope')
+    expect(unknownSource).not.toContain('HuggingFace')
+    expect(unknownSource).not.toContain('exit=Some(1)')
+    expect(unknownSource).not.toContain('[I18N:')
   })
 
   it('startModelDownload formats [I18N:...] error in onProgress callback without leaking raw stderr', async () => {
@@ -178,6 +189,48 @@ describe('engine error boundary & i18n single exit', () => {
     } finally {
       ensureReadySpy.mockRestore()
       requestJsonSpy.mockRestore()
+    }
+  })
+
+  it('useModelDownloadStore notifies onDownloadError exactly once when onProgress emits error before reject', async () => {
+    const fakeClient = new HttpEngineApiClient('http://127.0.0.1:38400')
+    const startSpy = vi
+      .spyOn(fakeClient, 'startModelDownload')
+      .mockImplementation(async (_modelId, _opts, onProgress) => {
+        const msg = '模型下载失败，建议切换至「ModelScope (中国高速)」重试。'
+        onProgress?.({
+          taskId: 't-1',
+          modelId: 'm-1',
+          percent: 0,
+          receivedBytes: 0,
+          totalBytes: 0,
+          speedBps: 0,
+          status: 'error',
+          error: msg
+        })
+        onProgress?.({
+          taskId: 't-1',
+          modelId: 'm-1',
+          percent: 0,
+          receivedBytes: 0,
+          totalBytes: 0,
+          speedBps: 0,
+          status: 'error',
+          error: msg
+        })
+        throw new Error(msg)
+      })
+    setEngineApiClient(fakeClient)
+    const onDownloadError = vi.fn()
+    try {
+      await useModelDownloadStore.getState().startDownload('m-1', {
+        source: 'huggingface',
+        onDownloadError
+      })
+      expect(onDownloadError).toHaveBeenCalledTimes(1)
+    } finally {
+      startSpy.mockRestore()
+      setEngineApiClient(null)
     }
   })
 

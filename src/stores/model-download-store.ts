@@ -264,11 +264,13 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
           } else if (progress.status === 'canceled') {
             options.onDownloadCancel?.()
           } else if (progress.status === 'error') {
-            captureEvent('模型下载失败', { modelId, source })
-            const errMsg = progress.error || t('下载失败')
-            errorNotified = true
-            options.onDownloadError?.(errMsg)
-            toast.error(errMsg)
+            if (!errorNotified) {
+              captureEvent('模型下载失败', { modelId, source })
+              const errMsg = progress.error || t('下载失败')
+              errorNotified = true
+              options.onDownloadError?.(errMsg)
+              toast.error(errMsg)
+            }
           }
         }
       )
