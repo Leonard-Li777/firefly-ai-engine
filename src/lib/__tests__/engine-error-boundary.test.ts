@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { parseBackendI18nCode } from '../backend-i18n'
-import { resolveEngineErrorView } from '../../stores/engine-store'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatBackendMessage, parseBackendI18nCode } from '../backend-i18n'
+import { resolveEngineErrorView, useEngineStore } from '../../stores/engine-store'
 import { i18nScope } from '../../languages'
 
 describe('engine error boundary & i18n single exit', () => {
@@ -110,5 +110,54 @@ describe('engine error boundary & i18n single exit', () => {
     expect(enView.displayError).toBeTruthy()
     expect(enView.displayError).not.toContain('[I18N:')
     expect(enView.displayError).not.toBe(zhView.displayError)
+  })
+
+  it('translates DOWNLOAD_UPSTREAM_UNAVAILABLE cleanly with or without status code', () => {
+    const withStatus = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status=502]')
+    expect(withStatus).toContain('502')
+    expect(withStatus).not.toContain('[I18N:')
+    expect(withStatus).not.toContain('get_repo_commit')
+
+    const withoutStatus = formatBackendMessage('[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE]')
+    expect(withoutStatus).not.toContain('502')
+    expect(withoutStatus).not.toContain('[I18N:')
+  })
+
+  it('startEngine preflight intercepts when only embedding model is downloaded and no language model exists', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const prevState = useEngineStore.getState()
+    useEngineStore.setState({
+      models: [
+        {
+          id: 'wemm/embedding',
+          name: 'WeMM Embedding',
+          source: 'modelscope',
+          isEmbedding: true,
+          isDownloaded: true
+        } as any,
+        {
+          id: 'saidutta69/LFM3-VL-2B-heretic:Q4_K_M',
+          name: 'LFM3-VL 2B Heretic',
+          source: 'huggingface',
+          isEmbedding: false,
+          isDownloaded: false
+        } as any
+      ],
+      error: null,
+      ensureRegionDetected: vi.fn().mockResolvedValue(null),
+      checkEngineReadyForStart: vi.fn().mockResolvedValue({ ready: true })
+    })
+    try {
+      const ok = await useEngineStore.getState().startEngine()
+      expect(ok).toBe(false)
+      expect(useEngineStore.getState().error).toBe('[I18N:MODEL_NO_GGUF_IN_DIR]')
+      expect(errorSpy).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalled()
+    } finally {
+      useEngineStore.setState(prevState)
+      warnSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 })

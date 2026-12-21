@@ -325,6 +325,12 @@ export function formatBackendMessage(
       )
     case 'DOWNLOAD_PROCESS_ABNORMAL_EXIT':
       return t('下载进程未正常结束（{detail}）', { detail: params.detail || '' })
+    case 'DOWNLOAD_UPSTREAM_UNAVAILABLE':
+      return params.status
+        ? t('模型下载源暂时不可用（HTTP {status}），请稍后重试或切换其他下载源模型', {
+            status: params.status
+          })
+        : t('模型下载源暂时不可用，请稍后重试或切换其他下载源模型')
     case 'DOWNLOAD_REPORTED_FAILURE':
       return t('下载器上报下载失败')
     case 'DOWNLOAD_MODEL_INCOMPLETE':

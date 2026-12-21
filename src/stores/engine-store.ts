@@ -1104,6 +1104,21 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       const preflight = await get().checkEngineReadyForStart()
       if (!preflight.ready) return false
 
+      // 统一前置守卫（缺模型拦截）：语言模式未显式指定模型且已知本地无任何已下载语言模型时，
+      // 直接写入受控 I18N 码并返回 false，避免向后端发起必然 422 的启动请求并在控制台产生异常堆栈
+      const currentModels = get().models
+      const languageModels = currentModels.filter(m => !m.isEmbedding)
+      if (
+        !options?.modelId &&
+        options?.mode !== 'embedding' &&
+        languageModels.length > 0 &&
+        !languageModels.some(m => m.isDownloaded)
+      ) {
+        console.warn('[engine-store] 未检测到已下载语言模型，已前置拦截引擎启动')
+        set({ error: '[I18N:MODEL_NO_GGUF_IN_DIR]' })
+        return false
+      }
+
       set({ loading: true, error: null })
 
       // 若前端已选定激活语言模型且未显式指定 options，先确保主语言模型同步
@@ -1140,8 +1155,14 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
       set({ error: res.error?.trim() || t('启动服务失败') })
       return false
     } catch (e: unknown) {
-      console.error('启动服务异常:', e)
-      set({ error: extractRawError(e) || t('启动服务异常') })
+      const rawErr = extractRawError(e)
+      const code = parseBackendI18nCode(rawErr)
+      if (code && MODEL_MISSING_CODES.has(code)) {
+        console.warn('启动服务前未找到可用模型:', code)
+      } else {
+        console.error('启动服务异常:', e)
+      }
+      set({ error: rawErr || t('启动服务异常') })
       return false
     } finally {
       set({ loading: false })

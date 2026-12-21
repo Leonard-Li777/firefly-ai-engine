@@ -4161,6 +4161,7 @@ pub(crate) fn resolve_hf_endpoint(
 
 /// 探测本机不经过代理能否直连 huggingface.co（与 cpp-httplib 行为一致）
 /// 与默认共享代理池完全隔离，显式 `.no_proxy()` + `.pool_max_idle_per_host(0)`
+/// 仅 2xx 且最终响应域名仍归属 huggingface.co 视为直连健康，避免透明代理/网关 502/503/403 或 Captive Portal 重定向误判
 async fn probe_huggingface_direct() -> bool {
     let client = match reqwest::Client::builder()
         .no_proxy()
@@ -4172,7 +4173,156 @@ async fn probe_huggingface_direct() -> bool {
         Ok(c) => c,
         Err(_) => return false,
     };
-    client.head(HF_OFFICIAL_PROBE_URL).send().await.is_ok()
+    matches!(
+        client.head(HF_OFFICIAL_PROBE_URL).send().await,
+        Ok(resp)
+            if resp.status().is_success()
+                && resp
+                    .url()
+                    .host_str()
+                    .map(|h| h == "huggingface.co" || h.ends_with(".huggingface.co"))
+                    .unwrap_or(false)
+    )
+}
+
+/// 瞬时上游故障最大自动重试次数（不含首次尝试；共最多 3 次）
+const MAX_TRANSIENT_DOWNLOAD_RETRIES: u32 = 2;
+/// 瞬时上游故障退避等待秒数（按重试轮次递增）
+const TRANSIENT_DOWNLOAD_RETRY_BACKOFF_SECS: [u64; 2] = [2, 5];
+
+/// 从下载器 stderr / 流错误文本中提取瞬时上游 HTTP 状态码（500/502/503/504/429/408/520-524）
+/// 仅匹配明确的 HTTP 错误上下文（如 `failed (502)` / `http 503` / `status 504`），防止误匹配文件体积或端口号
+pub(crate) fn extract_transient_upstream_http_status(text: &str) -> Option<u16> {
+    const TRANSIENT_CODES: &[u16] = &[502, 503, 504, 429, 408, 500, 520, 521, 522, 523, 524];
+    let lower = text.to_lowercase();
+    for &code in TRANSIENT_CODES {
+        let code_str = code.to_string();
+        let patterns = [
+            format!("failed ({})", code_str),
+            format!("http {}", code_str),
+            format!("http/{}", code_str),
+            format!("status {}", code_str),
+            format!("status: {}", code_str),
+            format!("status={}", code_str),
+            format!("{} bad gateway", code_str),
+            format!("{} service unavailable", code_str),
+            format!("{} gateway timeout", code_str),
+            format!("{} too many requests", code_str),
+            format!("{} request timeout", code_str),
+        ];
+        if patterns.iter().any(|p| lower.contains(p)) {
+            return Some(code);
+        }
+    }
+    None
+}
+
+/// 判断下载失败文本中是否包含明确的永久性 4xx 客户端错误（如 400/401/403/404/410/422/451）
+fn has_permanent_http_4xx(text: &str) -> bool {
+    const PERMANENT_CODES: &[u16] = &[400, 401, 403, 404, 410, 422, 451];
+    const PERMANENT_PHRASES: &[&str] = &[
+        "400 bad request",
+        "401 unauthorized",
+        "403 forbidden",
+        "404 not found",
+        "410 gone",
+        "422 unprocessable",
+        "451 unavailable",
+    ];
+    let lower = text.to_lowercase();
+    if PERMANENT_PHRASES.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+    for &code in PERMANENT_CODES {
+        let code_str = code.to_string();
+        if lower.contains(&format!("failed ({})", code_str))
+            || lower.contains(&format!("http {}", code_str))
+            || lower.contains(&format!("status {}", code_str))
+            || lower.contains(&format!("status: {}", code_str))
+            || lower.contains(&format!("status={}", code_str))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// 判断本次下载失败是否属于可自动重试的瞬时上游/网络故障
+pub(crate) fn is_transient_download_failure(
+    exit_code: Option<i32>,
+    stderr_summary: &str,
+    stream_error: Option<&str>,
+) -> bool {
+    // Windows 0xC0000005 运行库不兼容崩溃绝不重试
+    if exit_code == Some(-1073741819) {
+        return false;
+    }
+    let combined = match stream_error {
+        Some(se) if !se.trim().is_empty() => format!("{} {}", stderr_summary, se),
+        _ => stderr_summary.to_string(),
+    };
+    if has_permanent_http_4xx(&combined) {
+        return false;
+    }
+    if extract_transient_upstream_http_status(&combined).is_some() {
+        return true;
+    }
+    let lower = combined.to_lowercase();
+    const TRANSIENT_TRANSPORT_PATTERNS: &[&str] = &[
+        "connection reset",
+        "connection refused",
+        "connection closed",
+        "timed out",
+        "timeout",
+        "broken pipe",
+        "unexpected eof",
+        "ssl_error_syscall",
+    ];
+    TRANSIENT_TRANSPORT_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+/// 将模型下载最终失败归类为面向前端的受控 I18N 消息串
+pub(crate) fn format_download_failure_i18n(
+    exit_code: Option<i32>,
+    exit_desc: &str,
+    stderr_summary: &str,
+    stream_error: Option<&str>,
+    process_succeeded: bool,
+    stream_error_reported: bool,
+) -> String {
+    let is_access_violation = exit_code == Some(-1073741819);
+    let combined = match stream_error {
+        Some(se) if !se.trim().is_empty() => format!("{} {}", stderr_summary, se),
+        _ => stderr_summary.to_string(),
+    };
+    let upstream_status = if has_permanent_http_4xx(&combined) {
+        None
+    } else {
+        extract_transient_upstream_http_status(&combined)
+    };
+    let detail_with_stderr = if stderr_summary.is_empty() {
+        exit_desc.to_string()
+    } else {
+        format!("{}; {}", exit_desc, stderr_summary)
+    };
+
+    if !process_succeeded {
+        if is_access_violation {
+            format!("[I18N:DOWNLOAD_RUNTIME_OUTDATED|detail={}]", detail_with_stderr)
+        } else if let Some(status) = upstream_status {
+            format!("[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status={}]", status)
+        } else {
+            format!("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail={}]", detail_with_stderr)
+        }
+    } else if stream_error_reported {
+        if let Some(status) = upstream_status {
+            format!("[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status={}]", status)
+        } else {
+            "[I18N:DOWNLOAD_REPORTED_FAILURE]".to_string()
+        }
+    } else {
+        "[I18N:DOWNLOAD_MODEL_INCOMPLETE]".to_string()
+    }
 }
 
 /// 实际执行模型下载（spawn llama-model-download --json，移植桌面端完整健壮性逻辑）
@@ -4268,7 +4418,6 @@ async fn run_model_download(
         }
     }
 
-    let mut cmd = tokio::process::Command::new(&downloader_path);
     let downloader_args = build_downloader_args(
         source_flag,
         &download_target_id,
@@ -4278,32 +4427,13 @@ async fn run_model_download(
         dspark.as_deref(),
         draft_id.as_deref(),
     );
-    for arg in &downloader_args {
-        cmd.arg(arg);
-    }
 
-    // 继承系统环境变量并设置 LLAMA_CACHE 模型存储位置
-    cmd.env("LLAMA_CACHE", models_dir.to_string_lossy().as_ref());
-
-    // 诱导变量（对齐 desktop model-download-manager，防止 Windows 管道块缓冲死锁）
-    cmd.env("PYTHONUNBUFFERED", "1")
-        .env("CLICOLOR_FORCE", "1")
-        .env("FORCE_COLOR", "1")
-        .env("TERM", "cygwin")
-        .env("DEBIAN_FRONTEND", "noninteractive")
-        .env("STDBUF_OUT", "0")
-        .env("STDBUF_ERR", "0");
-
-    // 智能代理与镜像端点处理：
+    // 智能代理与镜像端点处理（在重试循环外预先解析，避免重复探测）：
     // - ModelScope (-ms)：配置 NO_PROXY 确保直连阿里 CDN
     // - HuggingFace (-hf)：llama-model-download 底层 cpp-httplib 不支持 HTTP_PROXY/HTTPS_PROXY，
     //   仅读取 HF_ENDPOINT；若未显式设置且直连 huggingface.co 不可达，自动回退到 hf-mirror.com
     let is_modelscope = source_flag == "-ms";
-    if is_modelscope {
-        let domains = "modelscope.cn,*.modelscope.cn,aliyun.com,*.aliyun.com,aliyuncs.com,*.aliyuncs.com,hf-mirror.com";
-        cmd.env("no_proxy", domains);
-        cmd.env("NO_PROXY", domains);
-    } else if source_flag == "-hf" {
+    let resolved_hf_endpoint = if source_flag == "-hf" {
         let existing_hf_endpoint = std::env::var("HF_ENDPOINT").ok();
         let has_custom = existing_hf_endpoint
             .as_deref()
@@ -4314,287 +4444,394 @@ async fn run_model_download(
         } else {
             probe_huggingface_direct().await
         };
-        if let Some(endpoint) = resolve_hf_endpoint(existing_hf_endpoint.as_deref(), direct_reachable) {
+        let endpoint = resolve_hf_endpoint(existing_hf_endpoint.as_deref(), direct_reachable);
+        if let Some(ref ep) = endpoint {
             if has_custom {
-                info!("[模型下载] 使用环境变量指定的 HF_ENDPOINT={}", endpoint);
+                info!("[模型下载] 使用环境变量指定的 HF_ENDPOINT={}", ep);
             } else {
                 info!(
                     "[模型下载] 直连 huggingface.co 不可达（llama-model-download 不走系统代理），自动切换 HF_ENDPOINT={}",
-                    endpoint
+                    ep
                 );
             }
-            cmd.env("HF_ENDPOINT", &endpoint);
         }
-    }
-
-    // 关闭输入，重定向输出
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-
-    // 抑制 llama-model-download 控制台窗口闪烁
-    crate::win_proc::apply_no_window(&mut cmd);
-
-    debug!("启动原生真实下载进程: {:?} 参数: {:?}", downloader_path, downloader_args);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            error!("启动 llama-model-download 进程失败: {}", e);
-            let mut lock = tasks.lock().await;
-            if let Some(task) = lock.get_mut(&task_id) {
-                task.status = DownloadStatus::Error;
-                task.error = Some(format!("[I18N:DOWNLOAD_LAUNCH_TOOL_FAILED|detail={}]", e));
-            }
-            return;
-        }
+        endpoint
+    } else {
+        None
     };
-
-    // 记录子进程 PID 供取消时强制终止，并绑定 Job Object 防孤儿泄漏
-    if let Some(pid) = child.id() {
-        crate::win_proc::assign_pid_to_job(pid);
-        let mut pids = child_pids.lock().await;
-        pids.insert(task_id.clone(), pid);
-    }
-
-    // 取消双检：如果外部在 spawn 期间已请求取消，立即清理并退出
-    {
-        let lock = tasks.lock().await;
-        if let Some(task) = lock.get(&task_id) {
-            if task.status == DownloadStatus::Canceled {
-                let _ = child.kill().await;
-                let mut pids = child_pids.lock().await;
-                pids.remove(&task_id);
-                return;
-            }
-        }
-    }
 
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    // 异步排空并收集 stderr 输出，防止 Windows 匿名管道缓冲区填满导致子进程死锁，同时保留错误诊断信息
-    let stderr_lines = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
-    if let Some(stderr) = child.stderr.take() {
-        let stderr_lines_clone = stderr_lines.clone();
-        tokio::spawn(async move {
-            let reader = BufReader::new(stderr);
-            let mut lines = reader.lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let trimmed = line.trim().to_string();
-                if !trimmed.is_empty() {
-                    let mut lock = stderr_lines_clone.lock().await;
-                    if lock.len() < 50 {
-                        lock.push(trimmed);
-                    }
+    let mut attempt: u32 = 0;
+    loop {
+        // 每次尝试前检查是否已被用户取消
+        {
+            let lock = tasks.lock().await;
+            if let Some(task) = lock.get(&task_id) {
+                if task.status == DownloadStatus::Canceled {
+                    return;
                 }
             }
-        });
-    }
+        }
 
-    // 状态统计闭包变量（用于跨文件累加和速度滑动平均）
-    let mut completed_bytes: u64 = 0;
-    let mut current_file: Option<String> = None;
-    let mut current_file_idx: u32 = 0;
-    let mut speed_prev_bytes: Option<u64> = None;
-    let mut speed_prev_time = std::time::Instant::now();
-    let mut last_speed_bps: f64 = 0.0;
-    // 下载器在 JSON 流中显式上报的错误（即使进程随后以 0 退出，也不得翻转为成功）
-    let mut stream_error_reported = false;
+        let mut cmd = tokio::process::Command::new(&downloader_path);
+        for arg in &downloader_args {
+            cmd.arg(arg);
+        }
 
-    // 读取 stdout 解析 JSON 进度流
-    if let Some(stdout) = child.stdout.take() {
-        let reader = BufReader::new(stdout);
-        let mut lines = reader.lines();
+        // 继承系统环境变量并设置 LLAMA_CACHE 模型存储位置
+        cmd.env("LLAMA_CACHE", models_dir.to_string_lossy().as_ref());
 
-        while let Ok(Some(line)) = lines.next_line().await {
-            let line = line.trim().to_string();
-            if line.is_empty() {
-                continue;
-            }
+        // 诱导变量（对齐 desktop model-download-manager，防止 Windows 管道块缓冲死锁）
+        cmd.env("PYTHONUNBUFFERED", "1")
+            .env("CLICOLOR_FORCE", "1")
+            .env("FORCE_COLOR", "1")
+            .env("TERM", "cygwin")
+            .env("DEBIAN_FRONTEND", "noninteractive")
+            .env("STDBUF_OUT", "0")
+            .env("STDBUF_ERR", "0");
 
-            // 尝试解析 JSON 进度（llama-model-download --json 输出格式）
-            if let Ok(progress) = serde_json::from_str::<serde_json::Value>(&line) {
+        if is_modelscope {
+            let domains = "modelscope.cn,*.modelscope.cn,aliyun.com,*.aliyun.com,aliyuncs.com,*.aliyuncs.com,hf-mirror.com";
+            cmd.env("no_proxy", domains);
+            cmd.env("NO_PROXY", domains);
+        } else if let Some(ref endpoint) = resolved_hf_endpoint {
+            cmd.env("HF_ENDPOINT", endpoint);
+        }
+
+        // 关闭输入，重定向输出
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        // 抑制 llama-model-download 控制台窗口闪烁
+        crate::win_proc::apply_no_window(&mut cmd);
+
+        debug!(
+            "启动原生真实下载进程(attempt={}/{}): {:?} 参数: {:?}",
+            attempt + 1,
+            MAX_TRANSIENT_DOWNLOAD_RETRIES + 1,
+            downloader_path,
+            downloader_args
+        );
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                error!("启动 llama-model-download 进程失败: {}", e);
                 let mut lock = tasks.lock().await;
                 if let Some(task) = lock.get_mut(&task_id) {
-                    // 若外部已取消，跳过更新
-                    if task.status == DownloadStatus::Canceled {
-                        break;
-                    }
+                    task.status = DownloadStatus::Error;
+                    task.error = Some(format!("[I18N:DOWNLOAD_LAUNCH_TOOL_FAILED|detail={}]", e));
+                }
+                return;
+            }
+        };
 
-                    // 1. 跟踪多文件流切换与单调索引流转
-                    if let Some(fname) = progress.get("file").and_then(|v| v.as_str()).or_else(|| progress.get("filename").and_then(|v| v.as_str())) {
-                        let fname_str = fname.to_string();
-                        if !fname_str.is_empty() {
-                            if let Some(ref cur) = current_file {
-                                if cur != &fname_str {
-                                    current_file_idx = (current_file_idx + 1).min(total_files.saturating_sub(1));
-                                    if task.total_bytes > 0 {
-                                        completed_bytes = task.received_bytes;
-                                    }
-                                }
-                            }
-                            current_file = Some(fname_str.clone());
-                            task.current_file_name = Some(fname_str.clone());
-                            task.file_index = current_file_idx;
-                            task.total_files = total_files;
-                        }
-                    }
+        // 记录子进程 PID 供取消时强制终止，并绑定 Job Object 防孤儿泄漏
+        if let Some(pid) = child.id() {
+            crate::win_proc::assign_pid_to_job(pid);
+            let mut pids = child_pids.lock().await;
+            pids.insert(task_id.clone(), pid);
+        }
 
-                    // 2. 进度计算与阶段加权（主模型 70%，伴随模型平分 30%）
-                    let raw_percent = progress.get("percent").and_then(|v| v.as_f64())
-                        .or_else(|| progress.get("progress").and_then(|v| v.as_f64()).map(|p| p * 100.0));
+        // 取消双检：如果外部在 spawn 期间已请求取消，立即清理并退出
+        {
+            let lock = tasks.lock().await;
+            if let Some(task) = lock.get(&task_id) {
+                if task.status == DownloadStatus::Canceled {
+                    let _ = child.kill().await;
+                    let mut pids = child_pids.lock().await;
+                    pids.remove(&task_id);
+                    return;
+                }
+            }
+        }
 
-                    if let Some(pct) = raw_percent {
-                        let weighted_percent = if total_files <= 1 {
-                            pct
-                        } else {
-                            let companion_files = total_files - 1;
-                            let companion_weight = 30.0 / (companion_files as f64);
-                            if current_file_idx == 0 {
-                                pct * 0.7
-                            } else {
-                                let base = 70.0 + ((current_file_idx - 1) as f64) * companion_weight;
-                                base + pct * (companion_weight / 100.0)
-                            }
-                        };
-                        task.percent = (weighted_percent.clamp(0.0, 100.0) * 10.0).round() / 10.0;
-                    }
-
-                    // 3. 字节累加计算
-                    if let Some(downloaded) = progress.get("downloaded").and_then(|v| v.as_u64()) {
-                        task.received_bytes = completed_bytes + downloaded;
-
-                        // 平滑下载速率计算 (瞬时 + 滑动平均加权)
-                        let now = std::time::Instant::now();
-                        let elapsed = now.duration_since(speed_prev_time).as_secs_f64();
-                        if elapsed >= 0.5 {
-                            if let Some(prev) = speed_prev_bytes {
-                                if downloaded >= prev {
-                                    let instant_speed = (downloaded - prev) as f64 / elapsed;
-                                    last_speed_bps = if last_speed_bps > 0.0 {
-                                        last_speed_bps * 0.6 + instant_speed * 0.4
-                                    } else {
-                                        instant_speed
-                                    };
-                                    task.speed_bps = last_speed_bps;
-                                }
-                            }
-                            speed_prev_bytes = Some(downloaded);
-                            speed_prev_time = now;
-                        }
-                    }
-
-                    if let Some(total) = progress.get("total").and_then(|v| v.as_u64()) {
-                        task.total_bytes = completed_bytes + total;
-                    }
-
-                    if let Some(status) = progress.get("status").and_then(|v| v.as_str()) {
-                        match status {
-                            "error" | "failed" => {
-                                stream_error_reported = true;
-                                task.status = DownloadStatus::Error;
-                                task.error = progress.get("error").and_then(|v| v.as_str()).map(|s| s.to_string());
-                            }
-                            _ => {}
+        // 异步排空并收集 stderr 输出，防止 Windows 匿名管道缓冲区填满导致子进程死锁，同时保留错误诊断信息
+        let stderr_lines = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let stderr_task = child.stderr.take().map(|stderr| {
+            let stderr_lines_clone = stderr_lines.clone();
+            tokio::spawn(async move {
+                let reader = BufReader::new(stderr);
+                let mut lines = reader.lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let trimmed = line.trim().to_string();
+                    if !trimmed.is_empty() {
+                        let mut lock = stderr_lines_clone.lock().await;
+                        if lock.len() < 50 {
+                            lock.push(trimmed);
                         }
                     }
                 }
-            } else {
-                debug!("[llama-model-download] {}", line);
+            })
+        });
+
+        // 状态统计闭包变量（用于跨文件累加和速度滑动平均）
+        let mut completed_bytes: u64 = 0;
+        let mut current_file: Option<String> = None;
+        let mut current_file_idx: u32 = 0;
+        let mut speed_prev_bytes: Option<u64> = None;
+        let mut speed_prev_time = std::time::Instant::now();
+        let mut last_speed_bps: f64 = 0.0;
+        // 下载器在 JSON 流中显式上报的错误（即使进程随后以 0 退出，也不得翻转为成功）
+        let mut stream_error_reported = false;
+        let mut stream_error_msg: Option<String> = None;
+
+        // 读取 stdout 解析 JSON 进度流
+        if let Some(stdout) = child.stdout.take() {
+            let reader = BufReader::new(stdout);
+            let mut lines = reader.lines();
+
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = line.trim().to_string();
+                if line.is_empty() {
+                    continue;
+                }
+
+                // 尝试解析 JSON 进度（llama-model-download --json 输出格式）
+                if let Ok(progress) = serde_json::from_str::<serde_json::Value>(&line) {
+                    let mut lock = tasks.lock().await;
+                    if let Some(task) = lock.get_mut(&task_id) {
+                        // 若外部已取消，跳过更新
+                        if task.status == DownloadStatus::Canceled {
+                            break;
+                        }
+
+                        // 1. 跟踪多文件流切换与单调索引流转
+                        if let Some(fname) = progress.get("file").and_then(|v| v.as_str()).or_else(|| progress.get("filename").and_then(|v| v.as_str())) {
+                            let fname_str = fname.to_string();
+                            if !fname_str.is_empty() {
+                                if let Some(ref cur) = current_file {
+                                    if cur != &fname_str {
+                                        current_file_idx = (current_file_idx + 1).min(total_files.saturating_sub(1));
+                                        if task.total_bytes > 0 {
+                                            completed_bytes = task.received_bytes;
+                                        }
+                                    }
+                                }
+                                current_file = Some(fname_str.clone());
+                                task.current_file_name = Some(fname_str.clone());
+                                task.file_index = current_file_idx;
+                                task.total_files = total_files;
+                            }
+                        }
+
+                        // 2. 进度计算与阶段加权（主模型 70%，伴随模型平分 30%）
+                        let raw_percent = progress.get("percent").and_then(|v| v.as_f64())
+                            .or_else(|| progress.get("progress").and_then(|v| v.as_f64()).map(|p| p * 100.0));
+
+                        if let Some(pct) = raw_percent {
+                            let weighted_percent = if total_files <= 1 {
+                                pct
+                            } else {
+                                let companion_files = total_files - 1;
+                                let companion_weight = 30.0 / (companion_files as f64);
+                                if current_file_idx == 0 {
+                                    pct * 0.7
+                                } else {
+                                    let base = 70.0 + ((current_file_idx - 1) as f64) * companion_weight;
+                                    base + pct * (companion_weight / 100.0)
+                                }
+                            };
+                            task.percent = (weighted_percent.clamp(0.0, 100.0) * 10.0).round() / 10.0;
+                        }
+
+                        // 3. 字节累加计算
+                        if let Some(downloaded) = progress.get("downloaded").and_then(|v| v.as_u64()) {
+                            task.received_bytes = completed_bytes + downloaded;
+
+                            // 平滑下载速率计算 (瞬时 + 滑动平均加权)
+                            let now = std::time::Instant::now();
+                            let elapsed = now.duration_since(speed_prev_time).as_secs_f64();
+                            if elapsed >= 0.5 {
+                                if let Some(prev) = speed_prev_bytes {
+                                    if downloaded >= prev {
+                                        let instant_speed = (downloaded - prev) as f64 / elapsed;
+                                        last_speed_bps = if last_speed_bps > 0.0 {
+                                            last_speed_bps * 0.6 + instant_speed * 0.4
+                                        } else {
+                                            instant_speed
+                                        };
+                                        task.speed_bps = last_speed_bps;
+                                    }
+                                }
+                                speed_prev_bytes = Some(downloaded);
+                                speed_prev_time = now;
+                            }
+                        }
+
+                        if let Some(total) = progress.get("total").and_then(|v| v.as_u64()) {
+                            task.total_bytes = completed_bytes + total;
+                        }
+
+                        if let Some(status) = progress.get("status").and_then(|v| v.as_str()) {
+                            match status {
+                                "error" | "failed" => {
+                                    // 仅记录流错误，不提前翻转 task.status=Error，避免可重试的瞬时故障提前终止前端轮询
+                                    stream_error_reported = true;
+                                    stream_error_msg = progress
+                                        .get("error")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string());
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                } else {
+                    debug!("[llama-model-download] {}", line);
+                }
             }
         }
-    }
 
-    // 等待进程结束
-    let exit_status = child.wait().await;
+        // 等待进程结束
+        let exit_status = child.wait().await;
 
-    // 清理 child_pids
-    {
-        let mut pids = child_pids.lock().await;
-        pids.remove(&task_id);
-    }
-
-    // 检查是否已被用户主动取消
-    {
-        let lock = tasks.lock().await;
-        if let Some(task) = lock.get(&task_id) {
-            if task.status == DownloadStatus::Canceled {
-                return;
+        // 限时等待 stderr 读取任务收口，避免末尾诊断行尚未写入即读取；超时显式 abort 防止后台任务与管道 fd 泄漏
+        if let Some(mut handle) = stderr_task {
+            if tokio::time::timeout(std::time::Duration::from_millis(500), &mut handle)
+                .await
+                .is_err()
+            {
+                handle.abort();
             }
         }
-    }
 
-    // 检查主模型落盘状态
-    let (main_exists, mmproj_exists) = verify_model_artifacts(&models_dir, &model_id, is_multimodal);
-
-    // 进程退出状态：只要子进程非 0 退出即视为本次下载失败，绝不因磁盘上残留旧文件而改判成功
-    let process_succeeded = matches!(&exit_status, Ok(status) if status.success());
-    let verdict = judge_model_download_outcome(process_succeeded, stream_error_reported, main_exists);
-
-    if verdict == ModelDownloadVerdict::Completed && is_multimodal && !mmproj_exists {
-        // 伴随投影文件缺失不阻断主模型可用性（历史产品口径），但必须留痕，禁止静默吞掉
-        warn!(
-            "[模型下载] 多模态投影文件未落盘，仅主模型可用: model={} dir={:?}",
-            model_id, models_dir
-        );
-    }
-
-    let mut lock = tasks.lock().await;
-    if let Some(task) = lock.get_mut(&task_id) {
-        if task.status == DownloadStatus::Canceled {
-            return;
+        // 清理 child_pids
+        {
+            let mut pids = child_pids.lock().await;
+            pids.remove(&task_id);
         }
 
-        match verdict {
-            ModelDownloadVerdict::Completed => {
+        // 检查是否已被用户主动取消
+        {
+            let lock = tasks.lock().await;
+            if let Some(task) = lock.get(&task_id) {
+                if task.status == DownloadStatus::Canceled {
+                    return;
+                }
+            }
+        }
+
+        // 检查主模型落盘状态
+        let (main_exists, mmproj_exists) = verify_model_artifacts(&models_dir, &model_id, is_multimodal);
+
+        // 进程退出状态：只要子进程非 0 退出即视为本次下载失败，绝不因磁盘上残留旧文件而改判成功
+        let process_succeeded = matches!(&exit_status, Ok(status) if status.success());
+        let verdict = judge_model_download_outcome(process_succeeded, stream_error_reported, main_exists);
+
+        if verdict == ModelDownloadVerdict::Completed {
+            if is_multimodal && !mmproj_exists {
+                // 伴随投影文件缺失不阻断主模型可用性（历史产品口径），但必须留痕，禁止静默吞掉
+                warn!(
+                    "[模型下载] 多模态投影文件未落盘，仅主模型可用: model={} dir={:?}",
+                    model_id, models_dir
+                );
+            }
+            let mut lock = tasks.lock().await;
+            if let Some(task) = lock.get_mut(&task_id) {
+                if task.status == DownloadStatus::Canceled {
+                    return;
+                }
                 task.status = DownloadStatus::Completed;
                 task.percent = 100.0;
+                task.error = None;
                 task.file_index = total_files.saturating_sub(1);
                 debug!("主模型下载就绪并校验完整: {}", task.model_id);
             }
-            ModelDownloadVerdict::Failed => {
-                let exit_desc = match &exit_status {
-                    Ok(status) => format!("exit={:?}", status.code()),
-                    Err(e) => format!("wait_err={}", e),
-                };
-                let stderr_summary = {
-                    let lock = stderr_lines.lock().await;
-                    if !lock.is_empty() {
-                        // 仅保留末尾 3 行，避免整段 stderr 淹没用户可见提示
-                        let tail: Vec<String> = lock.iter().rev().take(3).rev().cloned().collect();
-                        tail.join("; ")
-                    } else {
-                        String::new()
-                    }
-                };
-                let is_access_violation = matches!(
-                    &exit_status,
-                    Ok(status) if status.code() == Some(-1073741819)
-                );
-                let detail_with_stderr = if stderr_summary.is_empty() {
-                    exit_desc
-                } else {
-                    format!("{}; {}", exit_desc, stderr_summary)
-                };
-                let detail = if !process_succeeded {
-                    if is_access_violation {
-                        format!("[I18N:DOWNLOAD_RUNTIME_OUTDATED|detail={}]", detail_with_stderr)
-                    } else {
-                        format!("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail={}]", detail_with_stderr)
-                    }
-                } else if stream_error_reported {
-                    "[I18N:DOWNLOAD_REPORTED_FAILURE]".to_string()
-                } else {
-                    "[I18N:DOWNLOAD_MODEL_INCOMPLETE]".to_string()
-                };
-                task.status = DownloadStatus::Error;
-                task.error = Some(detail.clone());
-                error!(
-                    "模型下载失败: {} 原因: {} 远程诊断: process_succeeded={} stream_error={} main_exists={}",
-                    task.model_id, detail, process_succeeded, stream_error_reported, main_exists
-                );
-            }
+            return;
         }
+
+        let exit_code = match &exit_status {
+            Ok(status) => status.code(),
+            Err(_) => None,
+        };
+        let exit_desc = match &exit_status {
+            Ok(status) => format!("exit={:?}", status.code()),
+            Err(e) => format!("wait_err={}", e),
+        };
+        let stderr_summary = {
+            let lock = stderr_lines.lock().await;
+            if !lock.is_empty() {
+                // 仅保留末尾 3 行，避免整段 stderr 淹没日志与诊断
+                let tail: Vec<String> = lock.iter().rev().take(3).rev().cloned().collect();
+                tail.join("; ")
+            } else {
+                String::new()
+            }
+        };
+
+        // 瞬时上游/网络故障（如 hf-mirror 502/503/504、429、连接重置）在剩余配额内自动退避重试
+        if attempt < MAX_TRANSIENT_DOWNLOAD_RETRIES
+            && is_transient_download_failure(exit_code, &stderr_summary, stream_error_msg.as_deref())
+        {
+            let delay_secs = TRANSIENT_DOWNLOAD_RETRY_BACKOFF_SECS
+                .get(attempt as usize)
+                .copied()
+                .unwrap_or(5);
+            attempt += 1;
+            warn!(
+                "[模型下载] 上游瞬时故障（{}; stderr={}），{}s 后自动第 {}/{} 次重试: model={}",
+                exit_desc,
+                stderr_summary,
+                delay_secs,
+                attempt,
+                MAX_TRANSIENT_DOWNLOAD_RETRIES,
+                model_id
+            );
+            // 退避前复位瞬时速率与错误字段，避免前端在等待重试期间展示陈旧速率
+            {
+                let mut lock = tasks.lock().await;
+                if let Some(task) = lock.get_mut(&task_id) {
+                    if task.status == DownloadStatus::Canceled {
+                        return;
+                    }
+                    task.speed_bps = 0.0;
+                    task.error = None;
+                }
+            }
+            // 分片休眠（200ms 步进），确保用户在退避期间点击取消能够立即响应
+            let total_slices = delay_secs * 5;
+            for _ in 0..total_slices {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                let lock = tasks.lock().await;
+                if let Some(task) = lock.get(&task_id) {
+                    if task.status == DownloadStatus::Canceled {
+                        return;
+                    }
+                }
+            }
+            continue;
+        }
+
+        let detail = format_download_failure_i18n(
+            exit_code,
+            &exit_desc,
+            &stderr_summary,
+            stream_error_msg.as_deref(),
+            process_succeeded,
+            stream_error_reported,
+        );
+        let mut lock = tasks.lock().await;
+        if let Some(task) = lock.get_mut(&task_id) {
+            if task.status == DownloadStatus::Canceled {
+                return;
+            }
+            task.status = DownloadStatus::Error;
+            task.error = Some(detail.clone());
+            error!(
+                "模型下载失败: {} 原因: {} 原始诊断: exit={} stderr={} stream_error={:?} attempts={} main_exists={}",
+                task.model_id,
+                detail,
+                exit_desc,
+                stderr_summary,
+                stream_error_msg,
+                attempt + 1,
+                main_exists
+            );
+        }
+        return;
     }
 }
 
@@ -7001,6 +7238,50 @@ mod tests {
             resolve_hf_endpoint(None, false),
             Some(HF_MIRROR_ENDPOINT.to_string())
         );
+    }
+
+    #[test]
+    fn transient_download_failure_classifies_upstream_5xx_and_rejects_permanent_4xx() {
+        let stderr_502 = "get_repo_commit: error: GET failed (502):; get_repo_files: failed to resolve commit for saidutta69/LFM3-VL-2B-heretic";
+        assert_eq!(extract_transient_upstream_http_status(stderr_502), Some(502));
+        assert!(is_transient_download_failure(Some(1), stderr_502, None));
+        assert_eq!(
+            format_download_failure_i18n(Some(1), "exit=Some(1)", stderr_502, None, false, false),
+            "[I18N:DOWNLOAD_UPSTREAM_UNAVAILABLE|status=502]"
+        );
+
+        // 404 仓库不存在也会带 failed to resolve commit，必须判定为不可重试
+        let stderr_404 = "get_repo_commit: error: GET failed (404):; get_repo_files: failed to resolve commit for foo/bar";
+        assert_eq!(extract_transient_upstream_http_status(stderr_404), None);
+        assert!(!is_transient_download_failure(Some(1), stderr_404, None));
+        assert!(format_download_failure_i18n(Some(1), "exit=Some(1)", stderr_404, None, false, false)
+            .starts_with("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail="));
+
+        // 0xC0000005 运行库不兼容崩溃绝不重试且优先归类 DOWNLOAD_RUNTIME_OUTDATED
+        assert!(!is_transient_download_failure(Some(-1073741819), stderr_502, None));
+        assert!(format_download_failure_i18n(
+            Some(-1073741819),
+            "exit=Some(-1073741819)",
+            stderr_502,
+            None,
+            false,
+            false
+        )
+        .starts_with("[I18N:DOWNLOAD_RUNTIME_OUTDATED|detail="));
+
+        // 传输层瞬时超时/连接重置可重试
+        assert!(is_transient_download_failure(Some(1), "curl: connection reset by peer", None));
+        assert!(is_transient_download_failure(Some(1), "HTTP 503 Service Unavailable", None));
+        assert!(is_transient_download_failure(Some(1), "GET failed (408): Request Timeout", None));
+        // 混合出现 502 与永久 404 时，永久 4xx 优先否决重试，且最终文案不得误报为上游瞬时不可用
+        let mixed_502_404 = "mirror GET failed (502); fallback GET failed (404)";
+        assert!(!is_transient_download_failure(Some(1), mixed_502_404, None));
+        assert!(format_download_failure_i18n(Some(1), "exit=Some(1)", mixed_502_404, None, false, false)
+            .starts_with("[I18N:DOWNLOAD_PROCESS_ABNORMAL_EXIT|detail="));
+        // 404 Not Found 英文短语伴随 timeout 字样时同样否决重试
+        assert!(!is_transient_download_failure(Some(1), "404 Not Found (after timeout)", None));
+        // 普通数字不应误匹配 HTTP 状态码
+        assert_eq!(extract_transient_upstream_http_status("downloaded 502 bytes from port 503"), None);
     }
 
     /// 零试探 Package Flavor 路由：6 种典型软硬件画像端到端推导 ──
