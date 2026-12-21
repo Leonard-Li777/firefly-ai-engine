@@ -1235,10 +1235,11 @@ impl ProcessGuard {
         #[cfg(not(windows))]
         let wait_res = if matches!(initial_ctrl, MonitorControl::StopGracefully) {
             let graceful_budget = timeout.min(Duration::from_secs(3));
-            match tokio::time::timeout(graceful_budget, exit_rx.wait_for(|opt| opt.is_some())).await
-            {
-                Ok(Ok(guard)) => Some(*guard),
-                Ok(Err(_)) => None,
+            let first_wait = tokio::time::timeout(graceful_budget, exit_rx.wait_for(|opt| opt.is_some()))
+                .await
+                .map(|r| r.ok().map(|g| *g));
+            match first_wait {
+                Ok(res) => res,
                 Err(_) => {
                     warn!("优雅终止超时，升级为强制 KillNow (pid={})", pid);
                     let _ = ctrl_tx.send(MonitorControl::KillNow);
