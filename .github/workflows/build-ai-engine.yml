@@ -33,6 +33,11 @@ on:
         required: false
         type: string
         default: ''
+      publish_hot_engine:
+        description: '是否立即签发并推送线上 hot-engines 热更信封（默认关闭，仅同步 R2 构件包；正式放量请手动开启或在 promote-official 后触发）'
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - release
@@ -505,10 +510,11 @@ jobs:
             --fr "$GITHUB_WORKSPACE/unisource-repo" \
             --force
 
-      - name: Promote firefly-resources release & dispatch hot-engine envelope signing
+      - name: Promote firefly-resources release & sync R2 archives (hot-engine envelope default OFF)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RESOURCES_WRITE_TOKEN || secrets.GH_PAT }}
+          PUBLISH_HOT_ENGINE: ${{ inputs.publish_hot_engine == true && 'true' || 'false' }}
         run: |
           cd "$GITHUB_WORKSPACE/unisource-repo"
           ASSET_SHA=$(git rev-parse HEAD)
@@ -523,5 +529,6 @@ jobs:
             --ref release \
             -f engine_id=firefly-ai-engine \
             -f version="${ENGINE_VER}" \
-            -f asset_sha="${ASSET_SHA}"
-          echo "✅ Promoted release (${ASSET_SHA}) & dispatched sign-hot-engine-envelope.yml (firefly-ai-engine@${ENGINE_VER})"
+            -f asset_sha="${ASSET_SHA}" \
+            -f publish_envelope="${PUBLISH_HOT_ENGINE}"
+          echo "✅ Promoted release (${ASSET_SHA}) & dispatched sign-hot-engine-envelope.yml (firefly-ai-engine@${ENGINE_VER}, publish_envelope=${PUBLISH_HOT_ENGINE})"
