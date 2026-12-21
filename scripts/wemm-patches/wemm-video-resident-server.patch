@@ -594,14 +594,14 @@ index 0000000..98d1c20
 +            ? trim_copy(user_prompt_override)
 +            : (visual_only
 +                ? std::string(
-+                    "请用简体中文客观分析这段视频的画面内容，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
-+                    "{\"summary\":\"1-2句画面内容摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
++                    "请用简体中文客观分析这段视频的画面内容（严禁描述或提及视频叠加字幕，只描写画面本身；允许描写画面内真实存在的路牌、招牌、屏幕界面等文字标识），并严格输出单个 JSON 对象（不要输出多余解释），字段为："
++                    "{\"summary\":\"1-2句画面内容摘要（严禁描述视频字幕）\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
 +                    "\"bgm_description\":\"\",\"speech_text\":\"\",\"spoken_keywords\":[\"关键词\"]}")
 +                : std::string(
-+                    "请用简体中文客观分析这段视频的画面与音频，并严格输出单个 JSON 对象（不要输出多余解释），字段为："
-+                    "{\"summary\":\"1-2句画面与声音摘要\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
++                    "请用简体中文客观分析这段视频的画面内容（严禁描述或提及视频叠加字幕，画面摘要只描写画面本身；允许描写画面内真实存在的路牌、招牌、屏幕界面等文字标识），并严格输出单个 JSON 对象（不要输出多余解释），字段为："
++                    "{\"summary\":\"1-2句画面摘要（严禁描述视频字幕）\",\"camera_movement\":[\"运镜词\"],\"mood_tags\":[\"氛围标签\"],"
 +                    "\"bgm_description\":\"背景音乐或环境音描述\",\"speech_text\":\"清晰人声对白摘要（无则空串，不超过150字）\","
-+                    "\"spoken_keywords\":[\"口语关键词\"]}"));
++                    "\"spoken_keywords\":[\"画面关键词\"]}"));
 +        if (!asr_transcript.empty()) {
 +            user_instruction += "\n参考语音转写文本（由本地 ASR 提取，请结合画面提炼 summary 与 spoken_keywords，speech_text 保持空串即可）：\n" + asr_transcript;
 +        }

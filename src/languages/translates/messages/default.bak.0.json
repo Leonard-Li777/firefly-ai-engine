@@ -20199,7 +20199,18 @@
     "fr-FR": "Le téléchargement du modèle a échoué, probablement en raison de fluctuations temporaires du réseau dans la source miroir à haut débit actuelle. Il est recommandé de passer à « ModelScope (China Expressway) » pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
     "ko-KR": "현재 고속 미러 소스의 일시적인 네트워크 변동으로 인해 모델 다운로드에 실패했습니다. 유사한 모델을 찾아 다시 시도하거나 나중에 다시 시도하려면 \"ModelScope (China Expressway)\"로 전환하는 것이 좋습니다.",
     "$files": ["src/lib/backend-i18n.ts(10161-10241)", "src/lib/backend-i18n.ts(10805-10889)"],
-    "$id": 1769
+    "$id": 1769,
+    "$reviewed": {
+      "ar-EG": "7cd579d5",
+      "de-DE": "953eab40",
+      "en-US": "809206c0",
+      "es-ES": "9084cd6e",
+      "fr-FR": "67f6ebeb",
+      "ja-JP": "15d28b86",
+      "ko-KR": "9ea0f2fc",
+      "pt-PT": "84e2f2b8",
+      "ru-RU": "8d164a2b"
+    }
   },
   "模型下载失败，可能是 ModelScope 下载源存在临时网络波动。建议切换至「HuggingFace (国际官方)」查找同类模型重试，或稍后再试。": {
     "en-US": "The model download failed, possibly due to temporary network fluctuations in the ModelScope download source. It is recommended to switch to \"HuggingFace (International Official)\" to find similar models and try again, or try again later.",
@@ -20212,7 +20223,18 @@
     "fr-FR": "Le téléchargement du modèle a échoué, probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement ModelScope. Il est recommandé de passer à « HuggingFace (International Official) » pour trouver des modèles similaires et réessayer, ou réessayer plus tard.",
     "ko-KR": "ModelScope 다운로드 소스의 일시적인 네트워크 변동으로 인해 모델 다운로드에 실패했습니다. 유사한 모델을 찾아 다시 시도하시거나, 나중에 다시 시도하시려면 \"HuggingFace (국제 공식)\"로 전환하여 시도해 보시기를 권장합니다.",
     "$files": ["src/lib/backend-i18n.ts(10319-10408)", "src/lib/backend-i18n.ts(11173-11266)"],
-    "$id": 1770
+    "$id": 1770,
+    "$reviewed": {
+      "ar-EG": "b63a7516",
+      "de-DE": "cf8b82a1",
+      "en-US": "91398eb3",
+      "es-ES": "75a4d7e0",
+      "fr-FR": "8f300c33",
+      "ja-JP": "634338f8",
+      "ko-KR": "ac76609a",
+      "pt-PT": "8d3e5648",
+      "ru-RU": "326a28b6"
+    }
   },
   "模型下载失败，可能是当前下载源存在临时网络波动。建议切换其他下载源查找同类模型重试，或稍后再试。": {
     "en-US": "The model download failed, possibly due to temporary network fluctuations in the current download source. It is recommended to switch to other download sources to find similar models and try again, or try again later.",
@@ -20225,7 +20247,18 @@
     "fr-FR": "Le téléchargement du modèle a échoué, probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement actuelle. Il est recommandé de passer à d'autres sources de téléchargement pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
     "ko-KR": "현재 다운로드 소스의 일시적인 네트워크 변동으로 인해 모델 다운로드에 실패했습니다. 유사한 모델을 찾아 다시 시도하거나 나중에 다시 시도하려면 다른 다운로드 소스로 전환하는 것이 좋습니다.",
     "$files": ["src/lib/backend-i18n.ts(10440-10501)", "src/lib/backend-i18n.ts(11468-11533)"],
-    "$id": 1771
+    "$id": 1771,
+    "$reviewed": {
+      "ar-EG": "c5a3c03a",
+      "de-DE": "cab3f4ba",
+      "en-US": "2e3cdffa",
+      "es-ES": "bd62c088",
+      "fr-FR": "3b048750",
+      "ja-JP": "fe42c9a7",
+      "ko-KR": "f1b0ba1a",
+      "pt-PT": "c6892914",
+      "ru-RU": "9172c20d"
+    }
   },
   "模型下载失败（HTTP {status}），可能是当前高速镜像源存在临时网络波动。建议切换至「ModelScope (中国高速)」查找同类模型重试，或稍后再试。": {
     "en-US": "The model download failed (HTTP {status}), which may be due to temporary network fluctuations in the current high-speed mirror source. It is recommended to switch to \"ModelScope (China Expressway)\" to find similar models and try again, or try again later.",
@@ -20238,7 +20271,18 @@
     "fr-FR": "Le téléchargement du modèle a échoué (HTTP {status}), ce qui peut être dû à des fluctuations temporaires du réseau dans la source miroir à haut débit actuelle. Il est recommandé de passer à « ModelScope (China Expressway) » pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
     "ko-KR": "모델 다운로드에 실패했습니다(HTTP {status}). 이는 현재 고속 미러 소스의 일시적인 네트워크 변동으로 인한 것일 수 있습니다. 유사한 모델을 찾아 다시 시도하거나 나중에 다시 시도하려면 \"ModelScope (China Expressway)\"로 전환하는 것이 좋습니다.",
     "$files": ["src/lib/backend-i18n.ts(10638-10737)"],
-    "$id": 1772
+    "$id": 1772,
+    "$reviewed": {
+      "ar-EG": "2863b815",
+      "de-DE": "068fab73",
+      "en-US": "aea4e44a",
+      "es-ES": "e61e62e9",
+      "fr-FR": "b1173065",
+      "ja-JP": "a732849c",
+      "ko-KR": "105cdb14",
+      "pt-PT": "828dadab",
+      "ru-RU": "1b99af15"
+    }
   },
   "模型下载失败（HTTP {status}），可能是 ModelScope 下载源存在临时网络波动。建议切换至「HuggingFace (国际官方)」查找同类模型重试，或稍后再试。": {
     "en-US": "Model download failed (HTTP {status}), possibly due to temporary network fluctuations in the ModelScope download source. It is recommended to switch to \"HuggingFace (International Official)\" to find similar models and try again, or try again later.",
@@ -20251,7 +20295,18 @@
     "fr-FR": "Échec du téléchargement du modèle (HTTP {status}), probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement ModelScope. Il est recommandé de passer à « HuggingFace (International Official) » pour trouver des modèles similaires et réessayer, ou réessayer plus tard.",
     "ko-KR": "모델 다운로드에 실패했습니다(HTTP {status}). 아마도 ModelScope 다운로드 소스의 일시적인 네트워크 변동 때문일 수 있습니다. 유사한 모델을 찾아 다시 시도하시거나, 나중에 다시 시도하시려면 \"HuggingFace (국제 공식)\"로 전환하여 시도해 보시기를 권장합니다.",
     "$files": ["src/lib/backend-i18n.ts(10997-11105)"],
-    "$id": 1773
+    "$id": 1773,
+    "$reviewed": {
+      "ar-EG": "3a4c9bc8",
+      "de-DE": "4ac88289",
+      "en-US": "db278e27",
+      "es-ES": "d612758f",
+      "fr-FR": "a0721917",
+      "ja-JP": "dbd05ca4",
+      "ko-KR": "56eccf96",
+      "pt-PT": "b7223d9e",
+      "ru-RU": "f62624fa"
+    }
   },
   "模型下载失败（HTTP {status}），可能是当前下载源存在临时网络波动。建议切换其他下载源查找同类模型重试，或稍后再试。": {
     "en-US": "Model download failed (HTTP {status}), possibly due to temporary network fluctuations in the current download source. It is recommended to switch to other download sources to find similar models and try again, or try again later.",
@@ -20264,6 +20319,17 @@
     "fr-FR": "Échec du téléchargement du modèle (HTTP {status}), probablement en raison de fluctuations temporaires du réseau dans la source de téléchargement actuelle. Il est recommandé de passer à d'autres sources de téléchargement pour trouver des modèles similaires et de réessayer, ou de réessayer plus tard.",
     "ko-KR": "모델 다운로드에 실패했습니다(HTTP {status}). 현재 다운로드 소스의 일시적인 네트워크 변동 때문일 수 있습니다. 유사한 모델을 찾아 다시 시도하거나 나중에 다시 시도하려면 다른 다운로드 소스로 전환하는 것이 좋습니다.",
     "$files": ["src/lib/backend-i18n.ts(11326-11406)"],
-    "$id": 1774
+    "$id": 1774,
+    "$reviewed": {
+      "ar-EG": "e9bcef31",
+      "de-DE": "f0eeffea",
+      "en-US": "633dbf59",
+      "es-ES": "6e4d2c93",
+      "fr-FR": "28288bfe",
+      "ja-JP": "0a832d8c",
+      "ko-KR": "36d686d1",
+      "pt-PT": "e6ffbd2a",
+      "ru-RU": "f035858a"
+    }
   }
 }
