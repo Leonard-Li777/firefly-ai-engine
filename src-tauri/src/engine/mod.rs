@@ -1292,7 +1292,7 @@ impl EngineCoordinator {
                 .await
                 .unwrap_or_else(|| "active_request".to_string());
             return Err(anyhow::anyhow!(
-                "ERR_ENGINE_BUSY: 当前存在活跃模型租约或正在进行的推理请求 (holder={})，拒绝无租约停服驱逐",
+                "ERR_ENGINE_BUSY: active model lease or in-flight inference request (holder={}), refusing unleased stop/eviction",
                 holder
             ));
         }
@@ -2651,7 +2651,7 @@ impl crate::hardware::LanguageWorkerBackend for CoordinatorBrokerBackend {
             .lock()
             .await
             .clone()
-            .ok_or_else(|| "语言 Worker 启动后未记录 running_model".to_string())?;
+            .ok_or_else(|| "ERR_WORKER_STATE: language worker started without recording running_model".to_string())?;
         Ok(actual_running)
     }
 
