@@ -2295,8 +2295,14 @@ pub fn resolve_best_engine_for_hardware(
     }
 }
 
-/// 异步解析当前运行环境的最佳计算引擎及其安装态
-async fn resolve_best_engine_for_state(state: &AppState) -> BestEngineResolution {
+/// 异步解析当前运行环境的最佳计算引擎及其安装态，并返回同一次采样的快照（消除跨 TTL 双读漂移）
+async fn resolve_best_engine_with_snapshot(
+    state: &AppState,
+) -> (
+    BestEngineResolution,
+    crate::engine::EngineStatus,
+    Vec<crate::engine::scheduler::InstalledEngine>,
+) {
     let installed = state.coordinator.scheduler.scan_installed_engines().await;
     let status = state.coordinator.get_status().await;
     let best_tier = status.hardware.best_tier.as_str();
@@ -2365,7 +2371,7 @@ async fn resolve_best_engine_for_state(state: &AppState) -> BestEngineResolution
         None => true,
     };
 
-    resolve_best_engine_for_hardware(
+    let resolution = resolve_best_engine_for_hardware(
         is_darwin,
         best_tier,
         gpu_name,
@@ -2381,7 +2387,13 @@ async fn resolve_best_engine_for_state(state: &AppState) -> BestEngineResolution
         has_vulkan,
         has_cpu,
         has_compatible_cpu,
-    )
+    );
+    (resolution, status, installed)
+}
+
+/// 异步解析当前运行环境的最佳计算引擎及其安装态
+async fn resolve_best_engine_for_state(state: &AppState) -> BestEngineResolution {
+    resolve_best_engine_with_snapshot(state).await.0
 }
 
 /// 原子查重并注册引擎下载任务（单次加锁消除 Check-then-Act TOCTOU 竞态）。
@@ -2484,14 +2496,57 @@ pub(crate) async fn spawn_engine_download_task(
     (task_id, backend, total_bytes)
 }
 
+/// 双显卡笔记本独显临时离线保护：
+/// 当本次启动仅探测到核显或无显卡（如拔电切纯集显/Eco 模式、休眠唤醒 D3Cold），
+/// 但本机磁盘已安装更高优先级的独显引擎（例如 CUDA）时，跳过后台自动下载核显/保底引擎，
+/// 避免误下 ROCm/HIP 造成「核显下载 + CUDA 首选」状态分裂。
+pub(crate) fn should_skip_startup_download_for_dgpu_offline(
+    is_integrated: bool,
+    gpu_name: &str,
+    best_tier: &str,
+    target_backend: &str,
+    preferred_backend: Option<&str>,
+    installed: &[crate::engine::scheduler::InstalledEngine],
+) -> bool {
+    let detected_is_igpu_or_cpu =
+        is_integrated || gpu_name.trim().is_empty() || best_tier.eq_ignore_ascii_case("cpu");
+    if !detected_is_igpu_or_cpu {
+        return false;
+    }
+
+    let target_tier = crate::hardware::gpu_info::AccelerationTier::from_str(target_backend);
+
+    // 1. 用户配置的首选引擎已在磁盘精确安装，且层级高于本次探测到的目标引擎（如 cuda134 > hip/vulkan/cpu）
+    if let Some(pref) = preferred_backend {
+        if crate::engine::scheduler::is_exact_backend_installed(installed, pref) {
+            let pref_tier = crate::hardware::gpu_info::AccelerationTier::from_str(pref);
+            if pref_tier.is_higher_than(&target_tier) {
+                return true;
+            }
+        }
+    }
+
+    // 2. 即使未显式保存 preferred_backend，只要本机已安装 CUDA 独显引擎且本次降级为核显/CPU，
+    //    大概率是双显卡本独显临时离线，绝不静默拉起核显引擎下载
+    let has_installed_cuda = installed
+        .iter()
+        .any(|e| e.tier == crate::hardware::gpu_info::AccelerationTier::Cuda);
+    if has_installed_cuda
+        && crate::hardware::gpu_info::AccelerationTier::Cuda.is_higher_than(&target_tier)
+    {
+        return true;
+    }
+
+    false
+}
+
 /// 引擎启动时主动自检：无论是否下载模型，只要当前硬件的最佳引擎未安装（含上次中途中断），
 /// 立即在后台触发最佳引擎下载（底层支持 HTTP Range 断点续传）。
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) async fn ensure_best_engine_on_startup(state: AppState) -> Option<String> {
-    let resolution = resolve_best_engine_for_state(&state).await;
+    let (resolution, status, installed) = resolve_best_engine_with_snapshot(&state).await;
     if resolution.is_installed {
         // 若配置的首选后端为空或指向未安装的旧引擎，主动对齐到已安装的硬件最佳引擎
-        let installed = state.coordinator.scheduler.scan_installed_engines().await;
         let should_align = {
             let config = state.coordinator.config.lock().await;
             config
@@ -2519,6 +2574,29 @@ pub(crate) async fn ensure_best_engine_on_startup(state: AppState) -> Option<Str
                 resolution.backend
             );
         }
+        return None;
+    }
+
+    let preferred_backend = {
+        let config = state.coordinator.config.lock().await;
+        config.preferred_backend.clone()
+    };
+    if should_skip_startup_download_for_dgpu_offline(
+        status.hardware.is_integrated,
+        &status.hardware.gpu_name,
+        &status.hardware.best_tier,
+        &resolution.backend,
+        preferred_backend.as_deref(),
+        &installed,
+    ) {
+        warn!(
+            "[启动引擎自检] 当前仅探测到核显/无独显 (gpu={}, is_integrated={}, best_tier={})，但本机已安装更高优先级独显引擎 (preferred={:?})；疑似双显卡笔记本处于省电/纯集显模式或独显休眠，跳过自动下载 {}",
+            status.hardware.gpu_name,
+            status.hardware.is_integrated,
+            status.hardware.best_tier,
+            preferred_backend,
+            resolution.backend
+        );
         return None;
     }
 
@@ -9386,6 +9464,92 @@ mod tests {
         let err2 = extract_engine_archive(&ancestor_archive, &dest_dir2)
             .expect_err("经由祖先软链接写入文件必须被拒绝");
         assert!(err2.contains("symlink or non-dir ancestor"), "实际错误: {}", err2);
+    }
+
+    /// 双显卡笔记本独显临时离线（切 Eco/纯集显或休眠未唤醒）启动自检保护：
+    /// 1. 仅扫到 AMD 780M 核显 + 已装 CUDA 13.4 → 跳过自动下载 hip；
+    /// 2. 仅扫到核显但本机未装任何独显引擎 → 允许正常下载 hip；
+    /// 3. Pascal 独显（GTX 1060）主动路由到 vulkan → 非核显降级，不拦截；
+    /// 4. 已装 cpu 但新识别到独显 cuda134 → 升级方向，不拦截。
+    #[test]
+    fn test_should_skip_startup_download_for_dgpu_offline() {
+        let cuda134_installed = vec![crate::engine::scheduler::InstalledEngine {
+            dir_name: "llama-b8500-bin-win-cuda-13.4-x64".to_string(),
+            binary_path: PathBuf::from("llama-server.exe"),
+            tier: crate::hardware::gpu_info::AccelerationTier::Cuda,
+            build_num: Some("b8500".to_string()),
+        }];
+
+        // 1. 典型双显卡本（RTX 4060 掉线仅剩 AMD 780M）且已装 CUDA 13.4：必须跳过自动下 hip
+        assert!(
+            should_skip_startup_download_for_dgpu_offline(
+                true,
+                "AMD Radeon 780M Graphics",
+                "hip",
+                "hip",
+                Some("cuda134"),
+                &cuda134_installed,
+            ),
+            "已装 CUDA 13.4 时探测到核显必须跳过自动下载 ROCm/HIP"
+        );
+
+        // 即使 preferred_backend 为 None，只要磁盘已装 CUDA 引擎也应拦截
+        assert!(
+            should_skip_startup_download_for_dgpu_offline(
+                true,
+                "AMD Radeon 780M Graphics",
+                "hip",
+                "hip",
+                None,
+                &cuda134_installed,
+            ),
+            "磁盘已有 CUDA 引擎时核显降级也应跳过自动下载"
+        );
+
+        // 2. 纯 AMD 核显机器（未装任何独显引擎）：必须允许正常自动下载 hip
+        assert!(
+            !should_skip_startup_download_for_dgpu_offline(
+                true,
+                "AMD Radeon 780M Graphics",
+                "hip",
+                "hip",
+                None,
+                &[],
+            ),
+            "纯核显机器首次启动必须允许正常下载 hip"
+        );
+
+        // 3. Pascal 独显（GTX 1060）在线但主动路由到 vulkan：is_integrated=false，不应拦截
+        assert!(
+            !should_skip_startup_download_for_dgpu_offline(
+                false,
+                "NVIDIA GeForce GTX 1060 6GB",
+                "vulkan",
+                "vulkan",
+                Some("cuda134"),
+                &cuda134_installed,
+            ),
+            "独显在线但路由到兼容引擎（如 Pascal→Vulkan）不应被误拦截"
+        );
+
+        // 4. 已装 cpu 但新识别到独显 cuda134：属于升级方向，不应拦截
+        let cpu_installed = vec![crate::engine::scheduler::InstalledEngine {
+            dir_name: "llama-b8500-bin-win-cpu-x64".to_string(),
+            binary_path: PathBuf::from("llama-server.exe"),
+            tier: crate::hardware::gpu_info::AccelerationTier::Cpu,
+            build_num: Some("b8500".to_string()),
+        }];
+        assert!(
+            !should_skip_startup_download_for_dgpu_offline(
+                false,
+                "NVIDIA GeForce RTX 4060 Laptop GPU",
+                "cuda",
+                "cuda134",
+                Some("cpu"),
+                &cpu_installed,
+            ),
+            "已装 cpu 但新探测到独显 cuda134 属于升级方向，不应被拦截"
+        );
     }
 }
 

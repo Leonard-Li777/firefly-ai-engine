@@ -21,6 +21,8 @@ const POSITIVE_CACHE_TTL: Duration = Duration::from_secs(300);
 const NEGATIVE_CACHE_TTL: Duration = Duration::from_secs(30);
 /// fastfetch 子进程硬超时（10 秒）
 const FASTFETCH_TIMEOUT: Duration = Duration::from_secs(10);
+/// 双显卡笔记本 dGPU 休眠/D3Cold 唤醒补探超时（3 秒）
+const NVIDIA_SMI_FALLBACK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// fastfetch 裁剪后的最小参数列表（仅采集 CPU/GPU/Memory，避免全量模块探测拖慢冷启动）
 pub(crate) fn fastfetch_args() -> &'static [&'static str] {
@@ -249,11 +251,15 @@ impl HardwareDetector {
     /// - `force_refresh == true`：显式绕过 30 秒负缓存与正常缓存重新探测；
     /// - 同批次并发调用通过 `refresh_mutex` + `refresh_gen` 合并为单次探测，成功或失败结果均由同批等待者共享。
     pub async fn detect(&self, force_refresh: bool) -> Result<SystemResources> {
-        self.detect_with_probe(force_refresh, || self.run_fastfetch())
-            .await
+        self.detect_with_probes(
+            force_refresh,
+            || self.run_fastfetch(),
+            || Self::probe_nvidia_smi_gpus(),
+        )
+        .await
     }
 
-    /// 内部可注入探针的 Singleflight 核心实现（供生产与单元测试复用）
+    /// 内部可注入探针的 Singleflight 核心实现（供单元测试复用，不触发真实 nvidia-smi）
     async fn detect_with_probe<F, Fut>(
         &self,
         force_refresh: bool,
@@ -262,6 +268,23 @@ impl HardwareDetector {
     where
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<Vec<Value>>>,
+    {
+        self.detect_with_probes(force_refresh, probe, || async { Vec::new() })
+            .await
+    }
+
+    /// 内部可注入双探针（fastfetch + NVIDIA 独显补探）的 Singleflight 核心实现
+    async fn detect_with_probes<F, Fut, N, NFut>(
+        &self,
+        force_refresh: bool,
+        probe: F,
+        nvidia_fallback: N,
+    ) -> Result<SystemResources>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<Value>>>,
+        N: FnOnce() -> NFut,
+        NFut: std::future::Future<Output = Vec<GpuInfo>>,
     {
         // 快路径：非强制刷新时，命中未过期的正缓存或 30s 负缓存直接返回
         if !force_refresh {
@@ -334,7 +357,22 @@ impl HardwareDetector {
 
         let cpu = self.parse_cpu(&fastfetch_data);
         let memory = self.parse_memory(&fastfetch_data);
-        let gpus = self.parse_gpus(&fastfetch_data, &memory);
+        let mut gpus = self.parse_gpus(&fastfetch_data, &memory);
+
+        // 双显卡笔记本休眠唤醒 / D3Cold 补探：
+        // 若 fastfetch 未返回任何独立显卡（仅返回核显或空列表），补探一次 nvidia-smi 以唤醒并识别
+        // 处于节能/休眠态的 NVIDIA 独显，避免将双显卡本误锁进 5 分钟核显正缓存。
+        if gpus.iter().all(|g| g.is_integrated) {
+            let smi_gpus = nvidia_fallback().await;
+            if !smi_gpus.is_empty() {
+                info!(
+                    "[硬件探测] fastfetch 未枚举到独显，通过 nvidia-smi 补探找回 {} 张 NVIDIA 独立显卡: {:?}",
+                    smi_gpus.len(),
+                    smi_gpus.iter().map(|g| g.name.as_str()).collect::<Vec<_>>()
+                );
+                Self::merge_supplemental_gpus(&mut gpus, smi_gpus);
+            }
+        }
 
         // 计算最佳加速层级
         let best_acceleration_tier = self.compute_best_tier(&gpus).await;
@@ -820,6 +858,119 @@ impl HardwareDetector {
         let mut cache = self.cache.lock().await;
         cache.clear();
     }
+
+    /// 解析 `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits` 输出
+    pub(crate) fn parse_nvidia_smi_gpu_csv(stdout: &str, system_vulkan_ok: bool) -> Vec<GpuInfo> {
+        let mut gpus = Vec::new();
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some((raw_name, raw_mem)) = trimmed.rsplit_once(',') else {
+                continue;
+            };
+            let name = raw_name.trim();
+            let lower = name.to_lowercase();
+            if name.is_empty() || lower.contains("failed") || lower.contains("error") {
+                continue;
+            }
+            let mem_str = raw_mem.trim();
+            let mem_lower = mem_str.to_lowercase();
+            // 严格校验显存列：仅接受有限非负数值，或 nvidia-smi 标准的 N/A / Not Supported 哨兵；
+            // 拒绝含逗号的异常提示行，避免伪造 memory_mb=0 的虚假 NVIDIA 独显。
+            let memory_mb = if let Some(val) = mem_str
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+            {
+                val.round() as u64
+            } else if matches!(
+                mem_lower.as_str(),
+                "n/a" | "[n/a]" | "not supported" | "[not supported]"
+            ) {
+                0
+            } else {
+                continue;
+            };
+
+            gpus.push(GpuInfo {
+                name: name.to_string(),
+                memory_mb,
+                memory_free_mb: None,
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: system_vulkan_ok,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            });
+        }
+        gpus
+    }
+
+    /// 将补探到的 GPU 列表去重合并并按既有优先级重排（独显优先）
+    /// 仅与合并前已有条目查重，避免多张同型号独显（如 2× RTX 4090）被互相误去重。
+    pub(crate) fn merge_supplemental_gpus(gpus: &mut Vec<GpuInfo>, extra: Vec<GpuInfo>) {
+        let existing_len = gpus.len();
+        for gpu in extra {
+            let is_dup = gpus[..existing_len].iter().any(|existing| {
+                existing.name.eq_ignore_ascii_case(&gpu.name)
+                    || (existing.vendor == gpu.vendor
+                        && existing.memory_mb > 0
+                        && gpu.memory_mb > 0
+                        && (existing.memory_mb as i64 - gpu.memory_mb as i64).unsigned_abs() < 10)
+            });
+            if !is_dup {
+                gpus.push(gpu);
+            }
+        }
+        Self::sort_gpus(gpus);
+    }
+
+    /// 通过 `nvidia-smi` 补探休眠/D3Cold 态 NVIDIA 独显（仅 Windows / Linux，无 N 卡驱动时秒级返回空）
+    async fn probe_nvidia_smi_gpus() -> Vec<GpuInfo> {
+        if !cfg!(windows) && !cfg!(target_os = "linux") {
+            return Vec::new();
+        }
+
+        let mut cmd = Command::new("nvidia-smi");
+        cmd.args([
+            "--query-gpu=name,memory.total",
+            "--format=csv,noheader,nounits",
+        ])
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+        crate::win_proc::apply_no_window(&mut cmd);
+
+        let output = match tokio::time::timeout(NVIDIA_SMI_FALLBACK_TIMEOUT, cmd.output()).await {
+            Ok(Ok(out)) if out.status.success() => out,
+            Ok(Ok(out)) => {
+                debug!(
+                    "[硬件探测] nvidia-smi 补探返回非零退出码: {:?} (可能处于纯集显/Eco 模式或无 N 卡)",
+                    out.status.code()
+                );
+                return Vec::new();
+            }
+            Ok(Err(e)) => {
+                // 系统未安装 nvidia-smi（NotFound）属非 NVIDIA 机器常规路径；其余 IO 异常记 debug 便于排障
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    debug!("[硬件探测] nvidia-smi 补探启动失败: {}", e);
+                }
+                return Vec::new();
+            }
+            Err(_) => {
+                warn!("[硬件探测] nvidia-smi 补探超时（3 秒），放弃本次补探");
+                return Vec::new();
+            }
+        };
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let system_vulkan_ok = Self::probe_vulkan_runtime_available();
+        Self::parse_nvidia_smi_gpu_csv(&stdout, system_vulkan_ok)
+    }
 }
 
 #[cfg(test)]
@@ -1118,6 +1269,136 @@ mod tests {
             fail_calls.load(Ordering::SeqCst),
             2,
             "force_refresh == true 必须绕过 30s 负缓存并重新探测"
+        );
+    }
+
+    /// 双显卡笔记本 D3Cold 补探：fastfetch 漏掉 RTX 4060 仅返回 AMD 780M 时，
+    /// nvidia-smi CSV 解析与合并应找回 NVIDIA 独显并排在首位。
+    #[test]
+    fn test_parse_nvidia_smi_gpu_csv_and_merge_recovers_dgpu() {
+        let parsed = HardwareDetector::parse_nvidia_smi_gpu_csv(
+            "NVIDIA GeForce RTX 4060 Laptop GPU, 8188\n",
+            true,
+        );
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+        assert_eq!(parsed[0].memory_mb, 8188);
+        assert!(!parsed[0].is_integrated);
+        assert!(parsed[0].supports_cuda);
+
+        let mut gpus = vec![GpuInfo {
+            name: "AMD Radeon 780M Graphics".to_string(),
+            memory_mb: 512,
+            memory_free_mb: None,
+            vendor: GpuVendor::Amd,
+            is_integrated: true,
+            supports_cuda: false,
+            supports_vulkan: true,
+            supports_hip: true,
+            supports_metal: false,
+            supports_sycl: false,
+        }];
+
+        HardwareDetector::merge_supplemental_gpus(&mut gpus, parsed);
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+        assert!(!gpus[0].is_integrated, "补探合并后主显卡必须恢复为 NVIDIA 独显");
+
+        // 含逗号的脏提示行必须被拒绝；同型号双卡必须全部保留不被互相误去重
+        let mixed = HardwareDetector::parse_nvidia_smi_gpu_csv(
+            "Warning: GPU driver busy, please retry later\nNVIDIA GeForce RTX 4090, 24564\nNVIDIA GeForce RTX 4090, 24564\n",
+            true,
+        );
+        assert_eq!(mixed.len(), 2, "脏 CSV 行应被过滤，两张同型号 RTX 4090 应全部解析");
+        let mut dual_gpus = Vec::new();
+        HardwareDetector::merge_supplemental_gpus(&mut dual_gpus, mixed);
+        assert_eq!(dual_gpus.len(), 2, "同型号双卡合并时不得被互相误去重");
+    }
+
+    /// 双显卡笔记本休眠唤醒：fastfetch 仅返回 AMD 780M 核显时触发 nvidia_fallback 补探，
+    /// 找回 RTX 4060 Laptop GPU；若 fastfetch 已返回独显则不触发补探。
+    #[tokio::test]
+    async fn test_detect_with_probes_recovers_d3cold_nvidia_dgpu() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+
+        let detector = HardwareDetector::new(vec![]);
+        let fallback_calls = Arc::new(AtomicUsize::new(0));
+        let fc = fallback_calls.clone();
+
+        let res = detector
+            .detect_with_probes(
+                true,
+                || async {
+                    Ok(vec![
+                        serde_json::json!({
+                            "type": "CPU",
+                            "result": {
+                                "cpu": "AMD Ryzen 7 8845H",
+                                "cores": { "physical": 8, "logical": 16 },
+                                "frequency": { "base": 3800 }
+                            }
+                        }),
+                        serde_json::json!({
+                            "type": "GPU",
+                            "result": [{
+                                "name": "AMD Radeon 780M Graphics",
+                                "vendor": "AMD",
+                                "type": "Integrated",
+                                "memory": { "dedicated": { "total": 429496729_u64 } }
+                            }]
+                        }),
+                    ])
+                },
+                || async move {
+                    fc.fetch_add(1, Ordering::SeqCst);
+                    HardwareDetector::parse_nvidia_smi_gpu_csv(
+                        "NVIDIA GeForce RTX 4060 Laptop GPU, 8188",
+                        true,
+                    )
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(fallback_calls.load(Ordering::SeqCst), 1, "仅扫到核显时必须触发一次 nvidia-smi 补探");
+        let primary = res.primary_gpu().expect("应存在主显卡");
+        assert_eq!(primary.name, "NVIDIA GeForce RTX 4060 Laptop GPU");
+        assert!(!primary.is_integrated);
+        assert_eq!(res.gpus.len(), 2);
+
+        // 若 fastfetch 已直接返回独显，不得触发 nvidia-smi 补探
+        let dgpu_fallback_calls = Arc::new(AtomicUsize::new(0));
+        let dfc = dgpu_fallback_calls.clone();
+        let res_with_dgpu = detector
+            .detect_with_probes(
+                true,
+                || async {
+                    Ok(vec![serde_json::json!({
+                        "type": "GPU",
+                        "result": [{
+                            "name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+                            "vendor": "NVIDIA",
+                            "type": "Discrete",
+                            "memory": { "dedicated": { "total": 8589934592_u64 } }
+                        }]
+                    })])
+                },
+                || async move {
+                    dfc.fetch_add(1, Ordering::SeqCst);
+                    Vec::new()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            dgpu_fallback_calls.load(Ordering::SeqCst),
+            0,
+            "fastfetch 已返回独显时不得触发 nvidia-smi 补探"
+        );
+        assert_eq!(
+            res_with_dgpu.primary_gpu().map(|g| g.name.as_str()),
+            Some("NVIDIA GeForce RTX 4060 Laptop GPU")
         );
     }
 }
