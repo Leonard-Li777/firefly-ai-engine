@@ -1,11 +1,34 @@
-# Firefly AI Engine (萤火虫端侧推理引擎)
+<div align="center">
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![React 19](https://img.shields.io/badge/React-19.2-61dafb.svg)](https://react.dev/)
-[![Tauri 2](https://img.shields.io/badge/Tauri-2.0-FFC131.svg)](https://tauri.app/)
-[![llama.cpp](https://img.shields.io/badge/Engine-llama.cpp-orange.svg)](https://github.com/ggerganov/llama.cpp)
+<img src="https://raw.githubusercontent.com/Leonard-Li777/firefly-ai-folder-desktop/master/assets/icon.webp" width="88" alt="Firefly AI Folder Logo" />
 
-**Firefly AI Engine** 是专为 **Firefly AI Folder** 设计的独立外置、高可用端侧 AI 推理与模型管理平台（Tier 2 分级架构）。项目采用 **Tauri 2 (Rust Core) + React 19 + Tailwind CSS v4 + shadcn UI** 构建，旨在以超低资源占用（~15MB 独立应用包体、~25MB 闲置内存）提供生产级端侧大语言模型与多模态视觉模型的调度、推理与下载生命周期管理。
+# Firefly AI Engine
+
+### **萤核端侧 AI 推理宿主与显存自适应调度中心**
+*Lightweight Standalone Local AI Inference Host & VRAM Scheduler*
+
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square" alt="License" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19.2-61dafb.svg?style=flat-square" alt="React 19" /></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2.0-FFC131.svg?style=flat-square" alt="Tauri 2" /></a>
+  <a href="https://github.com/ggerganov/llama.cpp"><img src="https://img.shields.io/badge/Engine-llama.cpp-orange.svg?style=flat-square" alt="llama.cpp" /></a>
+  <a href="https://www.aifolder.net"><img src="https://img.shields.io/badge/Global-www.aifolder.net-6366f1?style=flat-square" alt="Global Website" /></a>
+  <a href="https://aifolder.iocn.cn"><img src="https://img.shields.io/badge/官网-aifolder.iocn.cn-0ea5e9?style=flat-square" alt="国内官网" /></a>
+  <a href="https://t.me/Firefly_AI_Folder_INTL"><img src="https://img.shields.io/badge/Telegram-Community-26A5E4?style=flat-square&logo=telegram" alt="Telegram" /></a>
+</p>
+
+<p>
+  <a href="https://github.com/Leonard-Li777/firefly-ai-folder-desktop"><b>🖥️ Desktop Client</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Leonard-Li777/firefly-omni"><b>🦀 Omni Engine</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Leonard-Li777/ai-folder-organize"><b>🤖 Agent Skill</b></a> &nbsp;·&nbsp;
+  <a href="https://apps.microsoft.com/detail/9PNFBHMK00BX"><b>🪟 Microsoft Store</b></a>
+</p>
+
+</div>
+
+---
+
+**Firefly AI Engine** 是专为 **[萤核智能文件夹 (Firefly AI Folder)](https://aifolder.iocn.cn)**（国际版：[www.aifolder.net](https://www.aifolder.net)）设计的独立外置、高可用端侧 AI 推理与模型管理平台（Tier 2 分级架构）。项目采用 **Tauri 2 (Rust Core) + React 19 + Tailwind CSS v4 + shadcn UI** 构建，旨在以超低资源占用（~15MB 独立应用包体、~25MB 闲置内存）提供生产级端侧大语言模型与多模态视觉模型的调度、推理与下载生命周期管理。
 
 ---
 
