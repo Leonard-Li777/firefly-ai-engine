@@ -134,13 +134,34 @@ function getTaskKey(modelId: string, source?: string): string {
   return source ? `${modelId}@${source}` : modelId
 }
 
-/** 提取模型的核心指纹（例如从仓库名与量化提取），便于跨源匹配同一模型 */
-function extractModelFingerprint(modelId: string): string {
-  if (!modelId) return ''
-  const lower = modelId.toLowerCase().replace(/\\/g, '/')
-  const lastSegment = lower.split('/').pop() || lower
-  // 去除通用后缀
-  return lastSegment.replace(/-uncensored|-heretic|-instruct/g, '')
+/** 规范化模型 ID 为 (owner/repo, quant)，完整保留命名空间与变体后缀（如 heretic/uncensored） */
+function parseNormalizedModelId(modelId: string): { repo: string; quant: string } | null {
+  if (!modelId) return null
+  const cleaned = modelId
+    .trim()
+    .toLowerCase()
+    .replace(/\\/g, '/')
+    .replace(/@(modelscope|huggingface)$/, '')
+    .trim()
+  if (!cleaned) return null
+  const colonIdx = cleaned.lastIndexOf(':')
+  if (colonIdx >= 0 && !cleaned.slice(colonIdx + 1).includes('/')) {
+    const repo = cleaned.slice(0, colonIdx).trim()
+    const quant = cleaned.slice(colonIdx + 1).trim()
+    if (!repo) return null
+    return { repo, quant }
+  }
+  return { repo: cleaned, quant: '' }
+}
+
+/** 严格判断两个下载模型 ID 是否指向同一模型（要求 owner/repo 一致，且量化标签兼容） */
+function isSameDownloadModelId(a: string, b: string): boolean {
+  const pa = parseNormalizedModelId(a)
+  const pb = parseNormalizedModelId(b)
+  if (!pa || !pb) return false
+  if (pa.repo !== pb.repo) return false
+  if (pa.quant && pb.quant && pa.quant !== pb.quant) return false
+  return true
 }
 
 export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) => ({
@@ -150,24 +171,22 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
   getDownloadState: (modelId: string, source?: ModelSource) => {
     if (!modelId) return undefined
     const { tasks } = get()
-    // 1. 精确匹配 modelId
-    if (tasks[modelId]) {
-      return tasks[modelId]
-    }
-    // 2. 匹配 modelId@source
+    // 1. 优先精确匹配 modelId@source
     if (source) {
       const key = getTaskKey(modelId, source)
       if (tasks[key]) return tasks[key]
     }
-    // 3. 遍历匹配：若同一个任务在进行中，检查 ID 包含性或跨源指纹匹配
-    const fp = extractModelFingerprint(modelId)
-    if (fp) {
-      for (const t of Object.values(tasks)) {
-        if (t.isDownloading || t.status === 'downloading' || t.status === 'pending') {
-          const taskFp = extractModelFingerprint(t.modelId)
-          if (taskFp && (taskFp === fp || taskFp.includes(fp) || fp.includes(taskFp))) {
-            return t
-          }
+    // 2. 精确匹配 modelId（若双方均指定了 source，需保持同源）
+    const direct = tasks[modelId]
+    if (direct && (!source || !direct.source || direct.source === source)) {
+      return direct
+    }
+    // 3. 活跃任务兜底匹配：严格要求同 owner/repo、同源且量化兼容，禁止跨 owner 或剥离 heretic/uncensored 误匹配
+    for (const t of Object.values(tasks)) {
+      if (t.isDownloading || t.status === 'downloading' || t.status === 'pending') {
+        if (source && t.source && t.source !== source) continue
+        if (isSameDownloadModelId(modelId, t.modelId)) {
+          return t
         }
       }
     }
