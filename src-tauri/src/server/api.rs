@@ -5342,8 +5342,31 @@ async fn switch_model(
         None
     };
 
-    // 更新活跃模型内存锁（短持锁原子替换）
-    {
+    // 判断是否为嵌入向量模型（如 WeMM）
+    let is_embedding = payload.is_embedding.unwrap_or_else(|| {
+        let id_lower = payload.model_id.to_lowercase();
+        let name_lower = payload.model_name.as_deref().unwrap_or("").to_lowercase();
+        id_lower.contains("wemm") || id_lower.contains("embedding") || name_lower.contains("wemm") || name_lower.contains("embedding")
+    });
+
+    // 若当前存在活跃临时模型租约（如实时字幕 Hy-MT3-1.8B）且用户正在变更主语言默认模型，
+    // 仅持久化 active_language_model 并刷新 restore_baseline 待租约释放后恢复，绝不打断活跃租约。
+    let refreshed_restore_baseline = if !is_embedding {
+        state
+            .coordinator
+            .arbiter
+            .model_broker()
+            .update_restore_baseline_if_temporary(
+                current_model.clone(),
+                crate::engine::LaunchProfile::default(),
+            )
+            .await
+    } else {
+        false
+    };
+
+    if !refreshed_restore_baseline {
+        // 更新活跃模型内存锁（短持锁原子替换）
         let mut active_model = state.coordinator.active_model.lock().await;
         *active_model = model_path.clone();
 
@@ -5353,13 +5376,6 @@ async fn switch_model(
         let mut active_model_names = state.coordinator.active_model_names.lock().await;
         *active_model_names = precomputed_snapshot;
     }
-
-    // 判断是否为嵌入向量模型（如 WeMM）
-    let is_embedding = payload.is_embedding.unwrap_or_else(|| {
-        let id_lower = payload.model_id.to_lowercase();
-        let name_lower = payload.model_name.as_deref().unwrap_or("").to_lowercase();
-        id_lower.contains("wemm") || id_lower.contains("embedding") || name_lower.contains("wemm") || name_lower.contains("embedding")
-    });
 
     let model_key = match &payload.source {
         Some(src) => format!("{}@{}", payload.model_id, src),
@@ -7279,6 +7295,17 @@ fn map_worker_start_error(mode: &str, e: anyhow::Error) -> (StatusCode, Json<ser
                 "error": e.to_string()
             })),
         )
+    } else if e.to_string().contains("model_aux_file_missing") {
+        error!("启动 {} Worker 失败（附属文件缺失/损坏）: {}", mode, e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "success": false,
+                "code": "model_aux_file_missing",
+                "mode": mode,
+                "error": e.to_string()
+            })),
+        )
     } else {
         let worker_label = if mode == "embedding" { "Embedding" } else { "Language" };
         error!("启动 {} Worker 失败: {}", worker_label, e);
@@ -7382,15 +7409,115 @@ async fn stop_engine_service(State(state): State<AppState>) -> impl IntoResponse
     let res = match state.coordinator.stop_service().await {
         Ok(_) => (StatusCode::OK, Json(json!({ "success": true, "message": "[I18N:SERVICE_STOPPED]" }))),
         Err(e) => {
-            error!("停止服务失败: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "error": e.to_string() })),
-            )
+            let err_str = e.to_string();
+            if err_str.contains("ERR_ENGINE_BUSY") {
+                warn!("拒绝无租约停服请求（存在活跃模型租约或推理请求）: {}", err_str);
+                (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "ERR_ENGINE_BUSY",
+                        "error": err_str
+                    })),
+                )
+            } else {
+                error!("停止服务失败: {}", err_str);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "success": false, "error": err_str })),
+                )
+            }
         }
     };
     state.coordinator.notify_status_changed().await;
     res
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokerHolderReq {
+    holder: String,
+}
+
+fn map_model_broker_error(err: crate::hardware::ModelBrokerError) -> (StatusCode, Json<serde_json::Value>) {
+    let status = StatusCode::from_u16(err.http_status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let code = err.code();
+    let msg = err.to_string();
+    (
+        status,
+        Json(json!({
+            "success": false,
+            "code": code,
+            "error": msg,
+        })),
+    )
+}
+
+/// POST /api/engine/broker/acquire
+/// 通过 Named Model Broker 申请命名模型槽位并执行事务性切换
+async fn broker_acquire_model_slot(
+    State(state): State<AppState>,
+    Json(req): Json<crate::hardware::AcquireModelSlotRequest>,
+) -> impl IntoResponse {
+    match state.coordinator.acquire_named_model_slot(req).await {
+        Ok(grant) => (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "grant": grant,
+            })),
+        ),
+        Err(err) => map_model_broker_error(err),
+    }
+}
+
+/// POST /api/engine/broker/heartbeat
+/// 续期活跃模型槽位租约心跳
+async fn broker_heartbeat_model_slot(
+    State(state): State<AppState>,
+    Json(req): Json<BrokerHolderReq>,
+) -> impl IntoResponse {
+    match state.coordinator.heartbeat_named_model_slot(&req.holder).await {
+        Ok(lease) => (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "lease": lease,
+            })),
+        ),
+        Err(err) => map_model_broker_error(err),
+    }
+}
+
+/// POST /api/engine/broker/release
+/// 释放命名模型槽位租约（ref_count == 0 时自动成对恢复 restore_baseline）
+async fn broker_release_model_slot(
+    State(state): State<AppState>,
+    Json(req): Json<BrokerHolderReq>,
+) -> impl IntoResponse {
+    match state.coordinator.release_named_model_slot(&req.holder).await {
+        Ok(outcome) => (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "outcome": outcome,
+            })),
+        ),
+        Err(err) => map_model_broker_error(err),
+    }
+}
+
+/// GET /api/engine/broker/status
+/// 查询当前 Named Model Broker 槽位租约状态快照
+async fn broker_get_status(State(state): State<AppState>) -> impl IntoResponse {
+    let lease = state.coordinator.broker_status().await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true,
+            "lease": lease,
+        })),
+    )
 }
 
 /// `GET /api/engine/logs` 查询参数（S6 增量日志协议）
@@ -7533,6 +7660,10 @@ pub fn management_routes() -> Router<AppState> {
         .route("/api/engine/events", get(engine_status_events))
         .route("/api/engine/start", post(start_engine_service))
         .route("/api/engine/stop", post(stop_engine_service))
+        .route("/api/engine/broker/acquire", post(broker_acquire_model_slot))
+        .route("/api/engine/broker/heartbeat", post(broker_heartbeat_model_slot))
+        .route("/api/engine/broker/release", post(broker_release_model_slot))
+        .route("/api/engine/broker/status", get(broker_get_status))
         .route("/api/engine/logs", get(get_engine_logs))
         .route("/api/engine/logs/clear", post(clear_engine_logs))
         .route("/api/engine/list", get(engine_list))

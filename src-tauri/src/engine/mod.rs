@@ -2,6 +2,7 @@ pub mod flag_detector;
 pub mod focus_job;
 pub mod gguf_parser;
 pub mod log_store;
+pub mod p0_gate;
 pub mod param_builder;
 pub mod process_guard;
 pub mod scheduler;
@@ -9,13 +10,17 @@ pub mod wemm_discovery;
 pub mod wemm_migration;
 pub mod wemm_runner;
 
+use std::sync::atomic::AtomicBool;
+
 pub use flag_detector::{FlagDetector, ServerFeatureFlags};
 pub use focus_job::{
     CancelToken, FocusJob, FocusJobController, FocusJobProfile, FocusJobRegistry, WaveSpec,
 };
 pub use gguf_parser::GgufMetadata;
 pub use log_store::RuntimeLogStore;
-pub use param_builder::{EngineParams, ModelInfo, ParamBuilder};
+pub use param_builder::{
+    AuxFileSpec, AuxFileValidationError, EngineParams, LaunchProfile, ModelInfo, ParamBuilder,
+};
 pub use process_guard::{
     LogEntry, LogSnapshot, ProcessError, ProcessEvent, ProcessGuard, ProcessStatus, StopOutcome,
 };
@@ -56,6 +61,7 @@ impl Drop for RequestGuard {
         let prev = self.active_requests.fetch_sub(1, Ordering::SeqCst);
         if prev == 1 {
             if let Some(coord) = self.coordinator.upgrade() {
+                coord.in_flight_notify.notify_waiters();
                 tokio::spawn(async move {
                     coord.notify_status_changed().await;
                 });
@@ -278,6 +284,14 @@ pub struct EngineCoordinator {
     pub user_data_dir: String,
     /// 优雅停机广播信号（`false` -> `true` 时通知 SSE 端点立即下发 stopping 终帧并断流，释放 axum::serve）
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
+    /// 在途 `/v1/*` 推理请求归零通知器（供 Named Model Broker 事务排空等待）
+    pub in_flight_notify: Arc<tokio::sync::Notify>,
+    /// 当前语言 Worker 反代请求的取消令牌（模型事务切换时立即触发中止旧 Worker 在途请求）
+    language_cancel_token: Arc<tokio::sync::RwLock<tokio_util::sync::CancellationToken>>,
+    /// 当前语言 Worker 实际生效的 LaunchProfile 快照（供 `restore_baseline` 成对捕获）
+    pub active_launch_profile: Arc<Mutex<LaunchProfile>>,
+    /// Named Model Broker 过期租约后台回收守护是否已启动（惰性单次启动）
+    broker_reaper_started: Arc<AtomicBool>,
 }
 
 impl EngineCoordinator {
@@ -352,6 +366,12 @@ impl EngineCoordinator {
             revision: Arc::new(AtomicU64::new(1)),
             user_data_dir,
             shutdown_tx,
+            in_flight_notify: Arc::new(tokio::sync::Notify::new()),
+            language_cancel_token: Arc::new(tokio::sync::RwLock::new(
+                tokio_util::sync::CancellationToken::new(),
+            )),
+            active_launch_profile: Arc::new(Mutex::new(LaunchProfile::default())),
+            broker_reaper_started: Arc::new(AtomicBool::new(false)),
         });
 
         coordinator
@@ -385,6 +405,45 @@ impl EngineCoordinator {
     pub fn trigger_shutdown(&self) {
         self.revision.fetch_add(1, Ordering::SeqCst);
         let _ = self.shutdown_tx.send(true);
+        if let Ok(token) = self.language_cancel_token.try_read() {
+            token.cancel();
+        }
+    }
+
+    /// 惰性启动 Named Model Broker 过期租约后台回收守护（仅在 async 上下文启动一次，随 `shutdown_tx` 优雅退出）
+    fn ensure_broker_lease_reaper(self: &Arc<Self>) {
+        if self.broker_reaper_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let weak_coord = Arc::downgrade(self);
+        let mut shutdown_rx = self.subscribe_shutdown();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(5));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        let Some(coord) = weak_coord.upgrade() else {
+                            break;
+                        };
+                        let backend = CoordinatorBrokerBackend(coord.clone());
+                        if let Err(err) = coord
+                            .arbiter
+                            .model_broker()
+                            .reap_expired_lease_if_idle(&backend)
+                            .await
+                        {
+                            tracing::warn!(error = %err, "[ModelBroker] 后台回收过期租约并恢复基线失败");
+                        }
+                    }
+                }
+            }
+        });
     }
 
     /// 惰性启动崩溃自愈守护。
@@ -639,6 +698,9 @@ impl EngineCoordinator {
         let proc_status = self.guard.status().await;
         let status_str = if self.is_shutting_down() {
             "stopping"
+        } else if self.arbiter.model_broker().is_reloading() {
+            // AC-3: 模型重载事务窗口内对外状态强制呈现 "starting"，屏蔽中间瞬态
+            "starting"
         } else {
             match proc_status {
                 ProcessStatus::Starting => "starting",
@@ -893,6 +955,20 @@ impl EngineCoordinator {
 
     /// `start_service` 的实际实现；错误由调用方统一落库
     async fn start_service_inner(&self) -> anyhow::Result<()> {
+        self.start_service_inner_with_profile(None, None, false).await
+    }
+
+    /// 带显式 `LaunchProfile` 的语言 Worker 启动实现；当 `is_temporary == true` 时绝不改写全局 `active_model` / `active_language_model`
+    async fn start_service_inner_with_profile(
+        &self,
+        target_model_override: Option<&str>,
+        launch_profile: Option<&LaunchProfile>,
+        is_temporary: bool,
+    ) -> anyhow::Result<()> {
+        if let Some(profile) = launch_profile {
+            crate::engine::param_builder::verify_launch_profile_aux_files(profile)
+                .map_err(|e| anyhow::anyhow!("{}: {}", e.error_code(), e))?;
+        }
         let current_status = self.guard.status().await;
         if current_status == ProcessStatus::Running || current_status == ProcessStatus::Starting {
             tracing::debug!("引擎服务已经在运行或启动中，无需重复启动");
@@ -942,8 +1018,11 @@ impl EngineCoordinator {
             }
         }
 
-        // 2. 确定模型文件（优先使用当前运行指定或持久化的主语言模型）
-        let active_model_lock = self.active_model.lock().await.clone()
+        // 2. 确定模型文件（优先使用本次显式 target_model_override，其次内存 active_model，最后持久化主语言模型）
+        let active_model_lock = target_model_override
+            .map(str::to_string)
+            .or_else(|| None)
+            .or(self.active_model.lock().await.clone())
             .or(active_lang_pref);
         let scan_dir = models_dir.clone();
         let all_ggufs = tokio::task::spawn_blocking(move || {
@@ -974,7 +1053,9 @@ impl EngineCoordinator {
         }
 
         let model_str = model_path.to_string_lossy().to_string();
-        *self.active_model.lock().await = Some(model_str.clone());
+        if !is_temporary {
+            *self.active_model.lock().await = Some(model_str.clone());
+        }
 
         // 提取模型专属参数（若用户在前端配置并保存）
         let active_name_lock = self.active_model_name.lock().await.clone();
@@ -1058,7 +1139,14 @@ impl EngineCoordinator {
             let gateway_port = self.active_port.lock().await.unwrap_or(38400);
             let llama_internal_port = find_available_port(gateway_port + 1).await;
 
-            let args = ParamBuilder::to_args(&params, llama_internal_port, &model_str, &model_alias, Some(&model_info));
+            let args = ParamBuilder::to_args_with_profile(
+                &params,
+                llama_internal_port,
+                &model_str,
+                &model_alias,
+                Some(&model_info),
+                launch_profile,
+            );
 
             // 记录活跃引擎
             *self.active_engine.lock().await = Some(selected_engine.clone());
@@ -1072,12 +1160,15 @@ impl EngineCoordinator {
                         self.guard.mark_running().await;
                         *self.running_model.lock().await = Some(model_str.clone());
                         *self.last_runtime_params.lock().await = Some(params.clone());
+                        *self.active_launch_profile.lock().await =
+                            launch_profile.cloned().unwrap_or_default();
                         tracing::info!(
-                            "引擎服务启动并反代就绪: backend={}, dir={}, internal_port={}, gateway_port={}",
+                            "引擎服务启动并反代就绪: backend={}, dir={}, internal_port={}, gateway_port={}, temporary={}",
                             selected_engine.backend_id(),
                             selected_engine.dir_name,
                             llama_internal_port,
-                            gateway_port
+                            gateway_port,
+                            is_temporary
                         );
                         return Ok(());
                     }
@@ -1143,9 +1234,78 @@ impl EngineCoordinator {
         Err(anyhow::anyhow!("[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]"))
     }
 
-    /// 停止引擎子进程服务
+    /// 获取当前语言反代请求的取消令牌（供 `proxy_handler` 在上游转发期间监听事务切模中断）
+    pub async fn current_language_cancel_token(&self) -> tokio_util::sync::CancellationToken {
+        self.language_cancel_token.read().await.clone()
+    }
+
+    /// 排空并中止旧语言 Worker 上的在途 `/v1/*` 推理请求
+    pub async fn drain_language_requests(&self, timeout: Duration) {
+        // 1. 立即取消旧令牌并换入新令牌，确保旧请求迅速中断而新请求不受影响
+        {
+            let mut token_guard = self.language_cancel_token.write().await;
+            token_guard.cancel();
+            *token_guard = tokio_util::sync::CancellationToken::new();
+        }
+        // 2. 等待活跃推理计数归零（先注册 notified 再复检，杜绝丢失唤醒）
+        let deadline = Instant::now() + timeout;
+        loop {
+            let notified = self.in_flight_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.active_requests.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                tracing::warn!(
+                    in_flight = self.active_requests.load(Ordering::SeqCst),
+                    "[EngineCoordinator] 排空在途语言推理请求超时，继续执行旧 Worker 停服"
+                );
+                return;
+            };
+            let _ = tokio::time::timeout(remaining, notified).await;
+        }
+    }
+
+    /// 仅停止语言 Worker 子进程（不触碰 Embedding Worker，供 Named Model Broker 事务切模使用）
+    pub async fn stop_language_worker_only(&self) -> anyhow::Result<()> {
+        let _op_lock = self.operation_lock.lock().await;
+        self.proxy_state
+            .unregister_worker(crate::server::proxy::Capability::Language)
+            .await;
+        self.guard.stop().await?;
+        *self.running_model.lock().await = None;
+        *self.active_model_names.lock().await = None;
+        Ok(())
+    }
+
+    /// 停止引擎子进程服务（带原子租约门禁：持 `operation_lock` 内检查活跃 `LlmModelSlotHeld` 租约或在途请求，杜绝 TOCTOU）
     pub async fn stop_service(&self) -> anyhow::Result<()> {
         let _op_lock = self.operation_lock.lock().await;
+        if self.arbiter.model_broker().has_active_lease().await
+            || self.active_requests.load(Ordering::SeqCst) > 0
+        {
+            let holder = self
+                .arbiter
+                .model_broker()
+                .active_holder()
+                .await
+                .unwrap_or_else(|| "active_request".to_string());
+            return Err(anyhow::anyhow!(
+                "ERR_ENGINE_BUSY: 当前存在活跃模型租约或正在进行的推理请求 (holder={})，拒绝无租约停服驱逐",
+                holder
+            ));
+        }
+        self.force_stop_service_locked().await
+    }
+
+    /// 强制停止全部引擎子进程服务（仅限优雅停机/显式系统级重置路径使用）
+    pub async fn force_stop_service(&self) -> anyhow::Result<()> {
+        let _op_lock = self.operation_lock.lock().await;
+        self.force_stop_service_locked().await
+    }
+
+    async fn force_stop_service_locked(&self) -> anyhow::Result<()> {
         self.guard.stop().await?;
         *self.running_model.lock().await = None;
         *self.active_model_names.lock().await = None;
@@ -1156,32 +1316,85 @@ impl EngineCoordinator {
         Ok(())
     }
 
-
-    /// 确保主语言模型 Worker 运行且加载指定目标模型（不干扰 Embedding Worker）
-    pub async fn ensure_language_worker(self: &Arc<Self>, target_model: Option<String>) -> anyhow::Result<()> {
+    /// 确保主语言模型 Worker 运行且加载指定目标模型与显式 `LaunchProfile`（不干扰 Embedding Worker）
+    pub async fn ensure_language_worker_with_profile(
+        self: &Arc<Self>,
+        target_model: Option<String>,
+        launch_profile: Option<&LaunchProfile>,
+        is_temporary: bool,
+    ) -> anyhow::Result<()> {
         let _op_lock = self.operation_lock.lock().await;
-        if let Some(ref m) = target_model {
-            *self.active_model.lock().await = Some(m.clone());
-        }
         let current_status = self.guard.status().await;
         let running_m = self.running_model.lock().await.clone();
+        let current_profile = self.active_launch_profile.lock().await.clone();
+        let target_profile = launch_profile.cloned().unwrap_or_default();
 
         if current_status == ProcessStatus::Running {
-            if let (Some(target), Some(running)) = (&target_model, &running_m) {
-                if crate::server::api::is_same_model(target, running) {
-                    return Ok(());
-                }
-            } else if target_model.is_none() && running_m.is_some() {
+            let same_model = match (&target_model, &running_m) {
+                (Some(target), Some(running)) => crate::server::api::is_same_model(target, running),
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if same_model && current_profile == target_profile {
                 return Ok(());
             }
-            // 模型不一致需要切换，仅停止语言 Worker，绝对不触碰 Embedding Worker
+            // 模型或启动参数不一致需要切换，仅停止语言 Worker，绝对不触碰 Embedding Worker
             let _ = self.guard.stop().await;
             *self.running_model.lock().await = None;
             *self.active_model_names.lock().await = None;
         }
 
         self.ensure_crash_watchdog();
-        self.start_service_inner().await
+        self.start_service_inner_with_profile(
+            target_model.as_deref(),
+            launch_profile,
+            is_temporary,
+        )
+        .await
+    }
+
+    /// 确保主语言模型 Worker 运行且加载指定目标模型（不干扰 Embedding Worker）
+    pub async fn ensure_language_worker(self: &Arc<Self>, target_model: Option<String>) -> anyhow::Result<()> {
+        self.ensure_language_worker_with_profile(target_model, None, false)
+            .await
+    }
+
+    /// 通过 Named Model Broker 申请命名模型槽位并执行事务性切换
+    pub async fn acquire_named_model_slot(
+        self: &Arc<Self>,
+        req: crate::hardware::AcquireModelSlotRequest,
+    ) -> Result<crate::hardware::AcquireModelSlotGrant, crate::hardware::ModelBrokerError> {
+        self.ensure_broker_lease_reaper();
+        let backend = CoordinatorBrokerBackend(self.clone());
+        self.arbiter
+            .model_broker()
+            .acquire_model_slot(req, &backend)
+            .await
+    }
+
+    /// 续期 Named Model Broker 活跃租约心跳
+    pub async fn heartbeat_named_model_slot(
+        &self,
+        holder: &str,
+    ) -> Result<crate::hardware::LlmModelSlotHeld, crate::hardware::ModelBrokerError> {
+        self.arbiter.model_broker().heartbeat_lease(holder).await
+    }
+
+    /// 释放 Named Model Broker 租约；`ref_count == 0` 时自动成对恢复 `restore_baseline`
+    pub async fn release_named_model_slot(
+        self: &Arc<Self>,
+        holder: &str,
+    ) -> Result<crate::hardware::ReleaseModelSlotOutcome, crate::hardware::ModelBrokerError> {
+        let backend = CoordinatorBrokerBackend(self.clone());
+        self.arbiter
+            .model_broker()
+            .release_model_slot(holder, &backend)
+            .await
+    }
+
+    /// 获取 Named Model Broker 当前槽位租约状态快照
+    pub async fn broker_status(&self) -> Option<crate::hardware::LlmModelSlotHeld> {
+        self.arbiter.model_broker().snapshot().await
     }
 
     /// 停止向量嵌入 Worker 子进程
@@ -2358,6 +2571,93 @@ pub fn resolve_model_name_by_path_for_locale(
         }
     }
     None
+}
+
+/// `EngineCoordinator` 对 `LanguageWorkerBackend` 接缝的生产实现
+struct CoordinatorBrokerBackend(Arc<EngineCoordinator>);
+
+impl crate::hardware::LanguageWorkerBackend for CoordinatorBrokerBackend {
+    async fn resolve_model_identity(&self, model_id: &str) -> String {
+        let models_dir = self.0.config.lock().await.models_dir.clone();
+        let all_ggufs = crate::server::api::collect_all_ggufs(&models_dir);
+        crate::server::api::find_model_file(model_id, &models_dir, &all_ggufs)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| model_id.to_string())
+    }
+
+    async fn current_running_baseline(&self) -> Option<crate::hardware::RestoreBaseline> {
+        if self.0.guard.status().await != ProcessStatus::Running {
+            return None;
+        }
+        let running = self.0.running_model.lock().await.clone()?;
+        let profile = self.0.active_launch_profile.lock().await.clone();
+        Some(crate::hardware::RestoreBaseline {
+            model_id: running,
+            launch_profile: profile,
+        })
+    }
+
+    async fn default_general_baseline(&self) -> Option<crate::hardware::RestoreBaseline> {
+        let model_id = {
+            let cfg = self.0.config.lock().await;
+            cfg.active_language_model.clone()
+        }?;
+        Some(crate::hardware::RestoreBaseline {
+            model_id,
+            launch_profile: LaunchProfile::default(),
+        })
+    }
+
+    fn in_flight_request_count(&self) -> usize {
+        self.0.active_requests.load(Ordering::SeqCst)
+    }
+
+    async fn drain_in_flight_requests(&self, timeout: Duration) {
+        self.0.drain_language_requests(timeout).await;
+    }
+
+    async fn stop_language_worker(&self) -> anyhow::Result<()> {
+        self.0.stop_language_worker_only().await
+    }
+
+    async fn start_and_verify_language_worker(
+        &self,
+        target_model: &str,
+        launch_profile: &LaunchProfile,
+        is_temporary: bool,
+    ) -> Result<String, String> {
+        // 先解析目标模型绝对路径，确保临时切换不改写全局 config.active_language_model
+        let resolved_target = {
+            let models_dir = self.0.config.lock().await.models_dir.clone();
+            let all_ggufs = crate::server::api::collect_all_ggufs(&models_dir);
+            crate::server::api::find_model_file(target_model, &models_dir, &all_ggufs)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| target_model.to_string())
+        };
+
+        self.0
+            .ensure_language_worker_with_profile(
+                Some(resolved_target.clone()),
+                Some(launch_profile),
+                is_temporary,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        // 核验实际运行模型与目标一致
+        let actual_running = self
+            .0
+            .running_model
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| "语言 Worker 启动后未记录 running_model".to_string())?;
+        Ok(actual_running)
+    }
+
+    async fn notify_status_changed(&self) {
+        self.0.notify_status_changed().await;
+    }
 }
 
 #[cfg(test)]

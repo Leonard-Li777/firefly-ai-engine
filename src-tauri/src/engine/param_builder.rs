@@ -4,9 +4,206 @@
 // 关键安全约束：ubatchSize <= batchSize（防止 llama.cpp 0xC0000005 崩溃）
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
 use tracing::{debug, info, warn};
 
 use crate::hardware::gpu_info::SystemResources;
+
+/// 辅助模型文件校验规格（如 chat_template.jinja、tokenizer.json 等）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuxFileSpec {
+    /// 辅助文件本地绝对路径
+    pub path: String,
+    /// 预期 SHA-256 十六进制摘要（小写/大写不敏感；提供时必须严格匹配）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_sha256: Option<String>,
+    /// 角色标签（如 "chat_template" / "tokenizer"）
+    #[serde(default = "default_aux_role")]
+    pub role: String,
+}
+
+fn default_aux_role() -> String {
+    "aux".to_string()
+}
+
+/// 辅助文件校验错误：仅模板或分词器缺失/校验失败时必须映射为 `model_aux_file_missing`（绝不误报整包 `model_corrupted`）
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AuxFileValidationError {
+    #[error("model_aux_file_missing ({role}): {path} — {reason}")]
+    ModelAuxFileMissing {
+        path: String,
+        role: String,
+        reason: String,
+    },
+}
+
+impl AuxFileValidationError {
+    pub fn error_code(&self) -> &'static str {
+        match self {
+            AuxFileValidationError::ModelAuxFileMissing { .. } => "model_aux_file_missing",
+        }
+    }
+}
+
+/// 语言 Worker 单一来源参数覆盖档案（严禁在 CLI 数组末尾并列追加冲突参数）
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchProfile {
+    /// 可选档案名称（如 "general_llm" / "subtitle_mt_hymt3"）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_name: Option<String>,
+    /// 并发槽位覆盖（--parallel）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallel: Option<u32>,
+    /// 上下文窗口覆盖（--ctx-size）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx_size: Option<u32>,
+    /// 重复惩罚覆盖（--repeat-penalty）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_penalty: Option<f64>,
+    /// 是否显式开启 Jinja 模板渲染（--jinja）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jinja: Option<bool>,
+    /// 随包分发的 Jinja 聊天模板路径（--chat-template-file；设置后互斥关闭内联 --chat-template）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_template_file: Option<String>,
+    /// 聊天模板文件预期 SHA-256 摘要（纳入启动前校验）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_template_sha256: Option<String>,
+    /// 额外伴随辅助文件校验清单（如 tokenizer.json / tokenizer_config.json）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aux_files: Vec<AuxFileSpec>,
+    /// 可选温度覆盖（--temp）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp: Option<f64>,
+    /// 可选 Top-P 覆盖（--top-p）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
+}
+
+impl LaunchProfile {
+    /// 字幕翻译专用 Hy-MT3-1.8B 启动档案（严格锁死 --parallel 1 / --ctx-size 8192 / --repeat-penalty 1.05 / --jinja / --chat-template-file）
+    pub fn subtitle_hymt3(
+        chat_template_file: impl Into<String>,
+        chat_template_sha256: Option<String>,
+        aux_files: Vec<AuxFileSpec>,
+    ) -> Self {
+        Self {
+            profile_name: Some("subtitle_mt_hymt3".to_string()),
+            parallel: Some(1),
+            ctx_size: Some(8192),
+            repeat_penalty: Some(1.05),
+            jinja: Some(true),
+            chat_template_file: Some(chat_template_file.into()),
+            chat_template_sha256,
+            aux_files,
+            temp: None,
+            top_p: None,
+        }
+    }
+
+    /// 是否需要强制校验聊天模板文件（字幕 Hy-MT3 档案绝不允许省略 --chat-template-file + --jinja）
+    pub fn requires_chat_template_file(&self) -> bool {
+        self.profile_name.as_deref() == Some("subtitle_mt_hymt3")
+            || self.chat_template_file.is_some()
+    }
+}
+
+/// 计算本地文件 SHA-256 十六进制小写摘要
+pub fn compute_file_sha256_hex(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let mut hasher = Sha256::new();
+    hasher.update(&bytes);
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{:02x}", b);
+    }
+    Ok(hex)
+}
+
+fn verify_single_aux_file(
+    path_str: &str,
+    expected_sha256: Option<&str>,
+    role: &str,
+) -> Result<(), AuxFileValidationError> {
+    let trimmed = path_str.trim();
+    if trimmed.is_empty() {
+        return Err(AuxFileValidationError::ModelAuxFileMissing {
+            path: path_str.to_string(),
+            role: role.to_string(),
+            reason: "辅助文件路径为空".to_string(),
+        });
+    }
+    let path = Path::new(trimmed);
+    let meta = std::fs::metadata(path).map_err(|e| AuxFileValidationError::ModelAuxFileMissing {
+        path: trimmed.to_string(),
+        role: role.to_string(),
+        reason: format!("文件不存在或无法读取: {}", e),
+    })?;
+    if !meta.is_file() || meta.len() == 0 {
+        return Err(AuxFileValidationError::ModelAuxFileMissing {
+            path: trimmed.to_string(),
+            role: role.to_string(),
+            reason: "文件非普通文件或内容为空".to_string(),
+        });
+    }
+    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+        let actual = compute_file_sha256_hex(path).map_err(|e| {
+            AuxFileValidationError::ModelAuxFileMissing {
+                path: trimmed.to_string(),
+                role: role.to_string(),
+                reason: format!("计算 SHA-256 失败: {}", e),
+            }
+        })?;
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(AuxFileValidationError::ModelAuxFileMissing {
+                path: trimmed.to_string(),
+                role: role.to_string(),
+                reason: format!(
+                    "SHA-256 校验不匹配 (expected={}, actual={})",
+                    expected.to_lowercase(),
+                    actual
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// 校验 `LaunchProfile` 中声明的聊天模板与辅助文件（缺失或哈希失配统一映射为 `model_aux_file_missing`）
+pub fn verify_launch_profile_aux_files(profile: &LaunchProfile) -> Result<(), AuxFileValidationError> {
+    if profile.requires_chat_template_file() {
+        let Some(ref template_path) = profile.chat_template_file else {
+            return Err(AuxFileValidationError::ModelAuxFileMissing {
+                path: String::new(),
+                role: "chat_template".to_string(),
+                reason: "字幕翻译档案必须显式提供 --chat-template-file，严禁依赖服务端自动猜测模板".to_string(),
+            });
+        };
+        if profile.jinja == Some(false) {
+            return Err(AuxFileValidationError::ModelAuxFileMissing {
+                path: template_path.clone(),
+                role: "chat_template".to_string(),
+                reason: "使用 --chat-template-file 时必须同时启用 --jinja".to_string(),
+            });
+        }
+        verify_single_aux_file(
+            template_path,
+            profile.chat_template_sha256.as_deref(),
+            "chat_template",
+        )?;
+    }
+
+    for aux in &profile.aux_files {
+        verify_single_aux_file(&aux.path, aux.expected_sha256.as_deref(), &aux.role)?;
+    }
+
+    Ok(())
+}
 
 /// 引擎启动参数（计算结果）
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -897,12 +1094,33 @@ impl ParamBuilder {
         model_alias: &str,
         model_info: Option<&ModelInfo>,
     ) -> Vec<String> {
-        Self::to_args_with_verbose(
+        Self::to_args_with_profile_and_verbose(
             params,
             port,
             model_path,
             model_alias,
             model_info,
+            None,
+            Self::is_llama_verbose_enabled(),
+        )
+    }
+
+    /// 单一来源参数覆盖入口：结合 `LaunchProfile` 生成无重复、无冲突的 llama-server CLI 参数列表
+    pub fn to_args_with_profile(
+        params: &EngineParams,
+        port: u16,
+        model_path: &str,
+        model_alias: &str,
+        model_info: Option<&ModelInfo>,
+        launch_profile: Option<&LaunchProfile>,
+    ) -> Vec<String> {
+        Self::to_args_with_profile_and_verbose(
+            params,
+            port,
+            model_path,
+            model_alias,
+            model_info,
+            launch_profile,
             Self::is_llama_verbose_enabled(),
         )
     }
@@ -914,6 +1132,27 @@ impl ParamBuilder {
         model_path: &str,
         model_alias: &str,
         model_info: Option<&ModelInfo>,
+        verbose: bool,
+    ) -> Vec<String> {
+        Self::to_args_with_profile_and_verbose(
+            params,
+            port,
+            model_path,
+            model_alias,
+            model_info,
+            None,
+            verbose,
+        )
+    }
+
+    /// 单一来源参数覆盖内部核心实现：显式传入 `launch_profile` 与 `verbose`
+    pub(crate) fn to_args_with_profile_and_verbose(
+        params: &EngineParams,
+        port: u16,
+        model_path: &str,
+        model_alias: &str,
+        model_info: Option<&ModelInfo>,
+        launch_profile: Option<&LaunchProfile>,
         verbose: bool,
     ) -> Vec<String> {
         let mut args = vec![
@@ -1009,15 +1248,32 @@ impl ParamBuilder {
             }
         }
 
+        // 单一来源上下文窗口 (--ctx-size)
+        let effective_ctx_size = launch_profile
+            .and_then(|p| p.ctx_size)
+            .unwrap_or(params.ctx_size);
         args.extend([
             "--ctx-size".to_string(),
-            params.ctx_size.to_string(),
+            effective_ctx_size.to_string(),
         ]);
         if supports_alias {
             args.extend(["--alias".to_string(), model_alias.to_string()]);
         }
+
+        // 单一来源 --jinja（若指定了 --chat-template-file 则强制启用 --jinja）
+        let explicit_template_file = launch_profile
+            .and_then(|p| p.chat_template_file.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let enable_jinja = if explicit_template_file.is_some() {
+            true
+        } else {
+            launch_profile.and_then(|p| p.jinja).unwrap_or(true)
+        };
+        if enable_jinja {
+            args.push("--jinja".to_string());
+        }
         args.extend([
-            "--jinja".to_string(),
             "--no-context-shift".to_string(),
             "--load-mode".to_string(),
             "auto".to_string(),
@@ -1041,15 +1297,21 @@ impl ParamBuilder {
             cache_v.to_string(),
         ]);
 
-        // 并发槽位 (--parallel)
-        let parallel_slots = model_info.and_then(|i| i.parallel).unwrap_or(1);
+        // 单一来源并发槽位 (--parallel)
+        let parallel_slots = launch_profile
+            .and_then(|p| p.parallel)
+            .or_else(|| model_info.and_then(|i| i.parallel))
+            .unwrap_or(1);
         args.extend([
             "--parallel".to_string(),
             parallel_slots.to_string(),
         ]);
 
-        // 重复惩罚 (--repeat-penalty)
-        let rep_penalty = model_info.and_then(|i| i.repeat_penalty).unwrap_or(1.1);
+        // 单一来源重复惩罚 (--repeat-penalty)，严禁并列追加冲突参数
+        let rep_penalty = launch_profile
+            .and_then(|p| p.repeat_penalty)
+            .or_else(|| model_info.and_then(|i| i.repeat_penalty))
+            .unwrap_or(1.1);
         args.extend([
             "--repeat-penalty".to_string(),
             format!("{:.2}", rep_penalty),
@@ -1060,9 +1322,13 @@ impl ParamBuilder {
         let is_minicpm5 = model_info.map(|i| i.is_minicpm5).unwrap_or(false);
         let is_nanbeige4 = model_info.map(|i| i.is_nanbeige4).unwrap_or(false);
 
-        // 采样超参：优先使用用户配置，未配置时依模型架构回退
-        let user_temp = model_info.and_then(|i| i.temp);
-        let user_top_p = model_info.and_then(|i| i.top_p);
+        // 采样超参：LaunchProfile > 用户配置 > 模型架构回退
+        let user_temp = launch_profile
+            .and_then(|p| p.temp)
+            .or_else(|| model_info.and_then(|i| i.temp));
+        let user_top_p = launch_profile
+            .and_then(|p| p.top_p)
+            .or_else(|| model_info.and_then(|i| i.top_p));
         let user_top_k = model_info.and_then(|i| i.top_k);
 
         if !enable_thinking {
@@ -1094,7 +1360,13 @@ impl ParamBuilder {
                 args.extend(["--top-k".to_string(), tk.to_string()]);
             }
 
-            if is_minicpm5 {
+            // 单一来源模板选择：若 LaunchProfile 显式提供 --chat-template-file，则互斥跳过内联 --chat-template
+            if let Some(template_path) = explicit_template_file {
+                args.extend([
+                    "--chat-template-file".to_string(),
+                    template_path.to_string(),
+                ]);
+            } else if is_minicpm5 {
                 args.extend([
                     "--chat-template".to_string(),
                     "chatml".to_string(),
@@ -1135,8 +1407,13 @@ impl ParamBuilder {
                 args.extend(["--top-k".to_string(), tk.to_string()]);
             }
 
-            // 若存在宽容模板且 flags 支持，注入 --chat-template-file
-            if let Some(ref tolerant_path) = model_info.and_then(|i| i.tolerant_template_path.as_ref()) {
+            // 单一来源模板文件：LaunchProfile 优先于 ModelInfo.tolerant_template_path，严禁重复注入 --chat-template-file
+            if let Some(template_path) = explicit_template_file {
+                args.extend([
+                    "--chat-template-file".to_string(),
+                    template_path.to_string(),
+                ]);
+            } else if let Some(ref tolerant_path) = model_info.and_then(|i| i.tolerant_template_path.as_ref()) {
                 if supports_template_file {
                     args.extend([
                         "--chat-template-file".to_string(),
@@ -1760,5 +2037,129 @@ mod tests {
             "紧凑 KV 小模型即便回退 CPU 池也应保底 4096 ctx，实际 ctx_size={}",
             params.ctx_size
         );
+    }
+
+    #[test]
+    fn test_launch_profile_single_source_override_no_duplicate_flags() {
+        let resources = make_resources_with_dgpu(8 * 1024);
+        let mut model = make_model(1.8, 1.35);
+        model.repeat_penalty = Some(1.1);
+        model.parallel = Some(4);
+        let params = ParamBuilder::compute(&resources, &model, "cuda");
+
+        // 1. 字幕 Hy-MT3 启动档案：单一来源覆盖 --parallel 1 / --ctx-size 8192 / --repeat-penalty 1.05 / --jinja / --chat-template-file
+        let subtitle_profile = LaunchProfile::subtitle_hymt3(
+            "/models/hy-mt3/chat_template.jinja",
+            None,
+            vec![],
+        );
+        let args = ParamBuilder::to_args_with_profile_and_verbose(
+            &params,
+            38401,
+            "/models/hy-mt3/hy-mt3-1.8b-q4_k_m.gguf",
+            "Hy-MT3-1.8B",
+            Some(&model),
+            Some(&subtitle_profile),
+            false,
+        );
+
+        let count_flag = |flag: &str| args.iter().filter(|a| a.as_str() == flag).count();
+        let value_of = |flag: &str| {
+            args.iter()
+                .position(|a| a.as_str() == flag)
+                .and_then(|idx| args.get(idx + 1))
+                .map(String::as_str)
+        };
+
+        assert_eq!(count_flag("--repeat-penalty"), 1, "严禁产生重复 --repeat-penalty");
+        assert_eq!(value_of("--repeat-penalty"), Some("1.05"));
+        assert_eq!(count_flag("--parallel"), 1, "严禁产生重复 --parallel");
+        assert_eq!(value_of("--parallel"), Some("1"));
+        assert_eq!(count_flag("--ctx-size"), 1, "严禁产生重复 --ctx-size");
+        assert_eq!(value_of("--ctx-size"), Some("8192"));
+        assert_eq!(count_flag("--jinja"), 1, "必须显式携带单个 --jinja");
+        assert_eq!(count_flag("--chat-template-file"), 1, "必须显式携带单个 --chat-template-file");
+        assert_eq!(
+            value_of("--chat-template-file"),
+            Some("/models/hy-mt3/chat_template.jinja")
+        );
+        assert_eq!(
+            count_flag("--chat-template"),
+            0,
+            "显式提供 --chat-template-file 时严禁同时注入内联 --chat-template"
+        );
+
+        // 2. 切回通用 LLM 基线档案：成对还原原模型参数集
+        let baseline_profile = LaunchProfile::default();
+        let restored_args = ParamBuilder::to_args_with_profile_and_verbose(
+            &params,
+            38401,
+            "/models/general/qwen3-4b.gguf",
+            "Qwen3-4B",
+            Some(&model),
+            Some(&baseline_profile),
+            false,
+        );
+        let restored_count = |flag: &str| restored_args.iter().filter(|a| a.as_str() == flag).count();
+        let restored_val = |flag: &str| {
+            restored_args
+                .iter()
+                .position(|a| a.as_str() == flag)
+                .and_then(|idx| restored_args.get(idx + 1))
+                .map(String::as_str)
+        };
+
+        assert_eq!(restored_count("--repeat-penalty"), 1);
+        assert_eq!(restored_val("--repeat-penalty"), Some("1.10"));
+        assert_eq!(restored_val("--parallel"), Some("4"));
+        assert_eq!(restored_count("--chat-template-file"), 0);
+        assert_eq!(restored_count("--chat-template"), 1);
+    }
+
+    #[test]
+    fn test_verify_launch_profile_aux_files_maps_missing_and_mismatch_to_model_aux_file_missing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tpl_path = dir.path().join("chat_template.jinja");
+        let tok_path = dir.path().join("tokenizer.json");
+
+        std::fs::write(&tpl_path, "{% for m in messages %}{{ m.content }}{% endfor %}").unwrap();
+        std::fs::write(&tok_path, r#"{"version":"1.0"}"#).unwrap();
+
+        let tpl_sha = compute_file_sha256_hex(&tpl_path).unwrap();
+        let tok_sha = compute_file_sha256_hex(&tok_path).unwrap();
+
+        // 1. 合法文件 + 正确 SHA-256 应通过
+        let valid_profile = LaunchProfile::subtitle_hymt3(
+            tpl_path.to_string_lossy().to_string(),
+            Some(tpl_sha.clone()),
+            vec![AuxFileSpec {
+                path: tok_path.to_string_lossy().to_string(),
+                expected_sha256: Some(tok_sha.clone()),
+                role: "tokenizer".to_string(),
+            }],
+        );
+        assert!(verify_launch_profile_aux_files(&valid_profile).is_ok());
+
+        // 2. 模板 SHA-256 失配 -> model_aux_file_missing（非 model_corrupted）
+        let bad_sha_profile = LaunchProfile::subtitle_hymt3(
+            tpl_path.to_string_lossy().to_string(),
+            Some("0000000000000000000000000000000000000000000000000000000000000000".to_string()),
+            vec![],
+        );
+        let err = verify_launch_profile_aux_files(&bad_sha_profile).unwrap_err();
+        assert_eq!(err.error_code(), "model_aux_file_missing");
+
+        // 3. 缺失 tokenizer 辅助文件 -> model_aux_file_missing
+        let missing_tok_profile = LaunchProfile::subtitle_hymt3(
+            tpl_path.to_string_lossy().to_string(),
+            Some(tpl_sha),
+            vec![AuxFileSpec {
+                path: dir.path().join("missing_tokenizer.json").to_string_lossy().to_string(),
+                expected_sha256: None,
+                role: "tokenizer".to_string(),
+            }],
+        );
+        let err2 = verify_launch_profile_aux_files(&missing_tok_profile).unwrap_err();
+        assert_eq!(err2.error_code(), "model_aux_file_missing");
     }
 }

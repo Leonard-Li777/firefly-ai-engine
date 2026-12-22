@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Notify, OwnedSemaphorePermit, RwLock, Semaphore};
 use tracing::{debug, info, warn};
 
+use crate::hardware::model_broker::NamedModelBroker;
 use crate::hardware::platform_probe::{
     default_platform_probe, now_unix_ms, unsupported_budget_snapshot, MemoryBudgetSnapshot,
     PlatformProbe, ProbeConfidence, ProbeSource, VramReclaimProof,
@@ -347,6 +348,8 @@ pub struct VramArbiter {
     budget_probe_timeout_ms: AtomicU64,
     budget_probe_state: Arc<StdMutex<BudgetProbeState>>,
     budget_replacement_sem: Arc<Semaphore>,
+    // ── Ticket 02: Named Model Broker（一等 LlmModelSlotHeld 租约扩展） ──
+    model_broker: Arc<NamedModelBroker>,
 }
 
 impl VramArbiter {
@@ -372,7 +375,13 @@ impl VramArbiter {
             budget_probe_timeout_ms: AtomicU64::new(BUDGET_PROBE_TIMEOUT_MS),
             budget_probe_state: Arc::new(StdMutex::new(BudgetProbeState::default())),
             budget_replacement_sem: Arc::new(Semaphore::new(1)),
+            model_broker: NamedModelBroker::new(),
         })
+    }
+
+    /// 获取 Named Model Broker（单语言模型槽位租约与事务切换仲裁器）
+    pub fn model_broker(&self) -> Arc<NamedModelBroker> {
+        self.model_broker.clone()
     }
 
     /// 供测试加速重采样轮询间隔（生产默认 250ms）
@@ -617,11 +626,11 @@ impl VramArbiter {
             });
         }
 
-        if self.has_active_leases() {
+        if self.has_active_leases() || self.model_broker.has_active_lease().await {
             return Err(FocusLeaseError::EngineBusy {
                 reason: EngineBusyReason::LlmActive,
                 holding_workspace_id: None,
-                message: "通用 LLM 推理正在占用 GPU".to_string(),
+                message: "通用 LLM 推理或命名模型租约正在占用 GPU".to_string(),
             });
         }
         if self.is_audio_active() {

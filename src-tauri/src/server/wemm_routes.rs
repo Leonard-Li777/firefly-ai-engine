@@ -947,6 +947,7 @@ async fn post_wemm_focus_acquire(
     // 在 start_wave 预算检查前先停掉通用推理服务（llama-server.exe 等）以及对侧 WeMM 槽位，
     // 避免通用模型与 WeMM 双常驻顶满显存或导致误报 VramBusy
     let can_pre_evict_other = !runner.arbiter().has_active_leases()
+        && !runner.arbiter().model_broker().has_active_lease().await
         && !runner.arbiter().is_audio_active()
         && match runner.arbiter().focus_state().await {
             FocusLeaseState::Free => true,
@@ -962,12 +963,34 @@ async fn post_wemm_focus_acquire(
             workspace_id = %req.workspace_id,
             "[WeMM] focus/acquire 预驱逐运行中的通用引擎服务（llama-server）以释放 GPU 显存"
         );
-        if let Err(err) = state.coordinator.stop_service().await {
-            tracing::warn!(
-                req_id = %req_id,
-                error = %err,
-                "[WeMM] focus/acquire 预停止通用引擎服务失败（已忽略继续）"
-            );
+        match state.coordinator.stop_service().await {
+            Ok(()) => {
+                // 合法驱逐空闲通用 LLM 后打标，确保下一次恢复豁免 30s 防乒乓冷却
+                runner.arbiter().model_broker().mark_evicted_by_wemm().await;
+            }
+            Err(err) => {
+                let err_str = err.to_string();
+                if err_str.contains("ERR_ENGINE_BUSY") {
+                    tracing::warn!(
+                        req_id = %req_id,
+                        error = %err_str,
+                        "[WeMM] focus/acquire 预停止被活跃模型租约拦截，拒绝驱逐并返回 ERR_ENGINE_BUSY"
+                    );
+                    return error_response(
+                        &req_id,
+                        WeMMRunner::map_lease_error(crate::hardware::FocusLeaseError::EngineBusy {
+                            reason: crate::hardware::EngineBusyReason::LlmActive,
+                            holding_workspace_id: None,
+                            message: err_str,
+                        }),
+                    );
+                }
+                tracing::warn!(
+                    req_id = %req_id,
+                    error = %err_str,
+                    "[WeMM] focus/acquire 预停止通用引擎服务失败（非租约冲突，继续尝试）"
+                );
+            }
         }
     }
     let mut pre_evicted_pids = if can_pre_evict_other

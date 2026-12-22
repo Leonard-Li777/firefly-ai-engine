@@ -153,10 +153,11 @@ impl ProxyState {
     }
 }
 
-/// 流包装器：持有生命周期 Guard 直至流完全消费结束或连接断开析构
+/// 流包装器：持有生命周期 Guard 直至流完全消费结束或连接断开析构；支持在语言切模取消令牌触发时立即中止 SSE 流
 struct GuardedStream<S, G> {
     inner: S,
     _guard: Option<G>,
+    cancel_token: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl<S: futures::Stream + Unpin, G: Send + Unpin + 'static> futures::Stream for GuardedStream<S, G> {
@@ -167,6 +168,12 @@ impl<S: futures::Stream + Unpin, G: Send + Unpin + 'static> futures::Stream for 
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
         let this = self.get_mut();
+        if let Some(ref token) = this.cancel_token {
+            if token.is_cancelled() {
+                this._guard.take();
+                return std::task::Poll::Ready(None);
+            }
+        }
         std::pin::Pin::new(&mut this.inner).poll_next(cx)
     }
 }
@@ -495,14 +502,16 @@ pub async fn proxy_handler(
         guard.clone()
     };
     if let Some(ref coord) = coordinator_opt {
-        if coord.arbiter.phase().await == crate::hardware::ArbiterPhase::Swapping {
+        if coord.arbiter.phase().await == crate::hardware::ArbiterPhase::Swapping
+            || (cap == Capability::Language && coord.arbiter.model_broker().is_reloading())
+        {
             let snapshot = coord.arbiter.get_status_snapshot().await;
             let reason = RejectionReason::Swapping {
                 retry_after_secs: 3,
                 eta_ms: Some(snapshot.eta_ms),
                 queue_position: Some(snapshot.queue_position),
             };
-            warn!("当前引擎处于不可中断原子迁移段，拒绝外部打断请求: reason={:?}", reason);
+            warn!("当前引擎处于不可中断原子迁移或模型重载段，拒绝外部打断请求: reason={:?}", reason);
             return build_rejection_response(&reason);
         }
     }
@@ -599,8 +608,35 @@ pub async fn proxy_handler(
 
     proxy_req = proxy_req.body(reqwest_body);
 
-    // 8. 发送并获取响应
-    let resp = match proxy_req.send().await {
+    // 8. 发送并获取响应（Language 通道监听 Named Model Broker 事务切模取消令牌，切模时立即中止在途请求）
+    let lang_cancel_token = if cap == Capability::Language {
+        if let Some(ref coord) = coordinator_opt {
+            Some(coord.current_language_cancel_token().await)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let send_result = if let Some(ref cancel_token) = lang_cancel_token {
+        tokio::select! {
+            _ = cancel_token.cancelled() => {
+                warn!("反代请求因语言模型事务切换被立即排空中止: {}", target_url);
+                let reason = RejectionReason::Swapping {
+                    retry_after_secs: 3,
+                    eta_ms: None,
+                    queue_position: None,
+                };
+                return build_rejection_response(&reason);
+            }
+            res = proxy_req.send() => res,
+        }
+    } else {
+        proxy_req.send().await
+    };
+
+    let resp = match send_result {
         Ok(r) => r,
         Err(e) => {
             warn!("代理请求发送失败: {}", e);
@@ -632,12 +668,13 @@ pub async fn proxy_handler(
         .unwrap_or(false);
 
     if is_stream {
-        // 流式透传：使用 GuardedStream 持有 _request_guard 直至整个数据流传输结束
+        // 流式透传：使用 GuardedStream 持有 _request_guard 直至整个数据流传输结束或切模取消
         let stream = resp.bytes_stream();
         let mapped = stream.map(|r| r.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)));
         let guarded = GuardedStream {
             inner: Box::pin(mapped),
             _guard: _request_guard,
+            cancel_token: lang_cancel_token,
         };
         let body = Body::from_stream(guarded);
         builder.body(body).unwrap_or_else(|_| {
@@ -653,6 +690,7 @@ pub async fn proxy_handler(
         let guarded = GuardedStream {
             inner: Box::pin(mapped),
             _guard: _request_guard,
+            cancel_token: lang_cancel_token,
         };
         let body = Body::from_stream(guarded);
         builder.body(body).unwrap_or_else(|_| {

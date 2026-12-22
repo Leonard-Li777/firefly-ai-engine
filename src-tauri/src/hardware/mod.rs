@@ -3,6 +3,7 @@ pub mod competitor_detector;
 pub mod detector;
 pub mod driver_compliance;
 pub mod gpu_info;
+pub mod model_broker;
 pub mod platform_probe;
 pub mod vram_arbiter;
 pub mod windows_probe;
@@ -18,6 +19,12 @@ pub use driver_compliance::{DowngradeInfo, DowngradeReason, DriverComplianceServ
 pub use gpu_info::{
     AccelerationTier, CpuInfo, GpuInfo, GpuVendor, MemoryInfo, SystemResources,
     VramFreeProbe, is_flash_attention_supported, is_pascal_arch_gpu,
+};
+pub use model_broker::{
+    AcquireModelSlotGrant, AcquireModelSlotRequest, LanguageWorkerBackend, LlmModelSlotHeld,
+    ModelBrokerError, ModelSlotPriority, NamedModelBroker, ReleaseModelSlotOutcome,
+    RestoreBaseline, DEFAULT_DRAIN_TIMEOUT_MS, DEFAULT_MODEL_COOLDOWN_SECS,
+    DEFAULT_MODEL_LEASE_TTL_SECS,
 };
 pub use platform_probe::{
     compute_discrete_net_vram, default_platform_probe, now_unix_ms, unsupported_budget_snapshot,
