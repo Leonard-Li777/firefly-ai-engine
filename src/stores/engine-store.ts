@@ -17,6 +17,23 @@ import { captureEvent } from '../lib/posthog'
 import { toast } from '../components/common/Toast'
 import { formatBackendMessage, parseBackendI18nCode } from '../lib/backend-i18n'
 
+function extractFormattedErrorMessage(err: unknown): string | undefined {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : typeof err === 'object' &&
+            err !== null &&
+            'message' in err &&
+            typeof (err as { message?: unknown }).message === 'string'
+          ? (err as { message: string }).message
+          : undefined
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  return formatBackendMessage(trimmed).trim() || undefined
+}
+
 /** 区域探测本地缓存键（24h TTL，仅存非敏感区域与镜像源信息） */
 export const REGION_CACHE_STORAGE_KEY = 'firefly_region_detection_cache_v1'
 export const REGION_CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -482,8 +499,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
         throw new Error(t('下载未正常完成'))
       }
     } catch (err: unknown) {
-      console.error('引擎下载失败:', err)
-      const detail = err instanceof Error ? err.message : undefined
+      const detail = extractFormattedErrorMessage(err)
+      console.error('引擎下载失败:', effectiveBackend, detail || err)
       set({
         engineDownloadState: {
           isDownloading: false,
@@ -496,7 +513,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
           currentBackend: effectiveBackend
         }
       })
-      toast.error(t('引擎下载失败，请检查网络连接后重试'))
+      toast.error(detail || t('引擎下载失败，请检查网络连接后重试'))
       return false
     }
   },
@@ -599,8 +616,8 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
                 })
               }
             } catch (err: unknown) {
-              console.error('轮询后台引擎下载任务失败:', err)
-              const detail = err instanceof Error ? err.message : undefined
+              const detail = extractFormattedErrorMessage(err)
+              console.error('轮询后台引擎下载任务失败:', backend, detail || err)
               set({
                 engineDownloadState: {
                   isDownloading: false,
@@ -613,7 +630,7 @@ export const useEngineStore = create<EngineStoreState>((set, get) => ({
                   currentBackend: backend
                 }
               })
-              toast.error(t('引擎下载失败，请检查网络连接后重试'))
+              toast.error(detail || t('引擎下载失败，请检查网络连接后重试'))
             }
           })()
         }

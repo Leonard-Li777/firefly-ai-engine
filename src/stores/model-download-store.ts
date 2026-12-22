@@ -5,6 +5,24 @@ import { useEngineStore } from './engine-store'
 import { captureEvent } from '../lib/posthog'
 import { t } from '../languages'
 import { toast } from '../components/common/Toast'
+import { formatBackendMessage } from '../lib/backend-i18n'
+
+function extractFormattedErrorMessage(err: unknown): string | undefined {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : typeof err === 'object' &&
+            err !== null &&
+            'message' in err &&
+            typeof (err as { message?: unknown }).message === 'string'
+          ? (err as { message: string }).message
+          : undefined
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  return formatBackendMessage(trimmed).trim() || undefined
+}
 
 export interface ModelDownloadState {
   isDownloading: boolean
@@ -209,7 +227,8 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
     const dspark = options.dspark !== undefined ? options.dspark : meta?.dspark
     const draftId = options.draftId !== undefined ? options.draftId : meta?.draftId
 
-    let errorNotified = false
+    // 互斥终态锁：防止 onProgress 终态后乱序进度事件或 catch 块重复弹窗与跨态覆盖
+    let terminalStatus: 'completed' | 'canceled' | 'error' | null = null
     try {
       const taskSummary = await engineApiClient.startModelDownload(
         modelId,
@@ -223,25 +242,36 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
           draftId
         },
         (progress: DownloadProgressEvent) => {
+          if (terminalStatus !== null) return
+
+          const formattedError = extractFormattedErrorMessage(progress.error)
+          const effectiveError =
+            progress.status === 'error' ? formattedError || t('下载失败') : formattedError
+          const normalizedProgress: DownloadProgressEvent =
+            effectiveError !== progress.error ? { ...progress, error: effectiveError } : progress
+
           set(state => {
             const prev = state.tasks[modelId] || initialTaskState
-            const isCompleted = progress.status === 'completed'
-            const isStillDownloading = progress.status === 'downloading' || progress.status === 'pending'
+            const isCompleted = normalizedProgress.status === 'completed'
+            const isStillDownloading =
+              normalizedProgress.status === 'downloading' ||
+              normalizedProgress.status === 'pending' ||
+              normalizedProgress.status === 'retrying'
 
             const updated: ModelDownloadState = {
               ...prev,
-              taskId: progress.taskId || prev.taskId,
-              progress: isCompleted ? 100 : progress.percent,
-              receivedBytes: progress.receivedBytes,
-              totalBytes: progress.totalBytes,
-              speedBps: progress.speedBps,
-              status: progress.status,
-              currentFileName: progress.currentFileName,
-              fileIndex: progress.fileIndex ?? prev.fileIndex,
-              totalFiles: progress.totalFiles ?? prev.totalFiles,
+              taskId: normalizedProgress.taskId || prev.taskId,
+              progress: isCompleted ? 100 : normalizedProgress.percent,
+              receivedBytes: normalizedProgress.receivedBytes,
+              totalBytes: normalizedProgress.totalBytes,
+              speedBps: normalizedProgress.speedBps,
+              status: normalizedProgress.status,
+              currentFileName: normalizedProgress.currentFileName,
+              fileIndex: normalizedProgress.fileIndex ?? prev.fileIndex,
+              totalFiles: normalizedProgress.totalFiles ?? prev.totalFiles,
               isDownloading: isStillDownloading,
               isPaused: false,
-              error: progress.error
+              error: effectiveError
             }
 
             const nextTasks = {
@@ -253,24 +283,25 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
             return { tasks: nextTasks, activeDownloadsCount: activeCount }
           })
 
-          options.onDownloadProgress?.(progress)
+          options.onDownloadProgress?.(normalizedProgress)
 
-          if (progress.status === 'completed') {
+          if (normalizedProgress.status === 'completed') {
+            terminalStatus = 'completed'
             captureEvent('模型下载完成', { modelId, source })
             options.onDownloadComplete?.()
             // 自动刷新全局已扫描模型列表
             useEngineStore.getState().fetchModels()
             toast.success(t('模型下载并校验完成！已就绪使用。'))
-          } else if (progress.status === 'canceled') {
+          } else if (normalizedProgress.status === 'canceled') {
+            terminalStatus = 'canceled'
             options.onDownloadCancel?.()
-          } else if (progress.status === 'error') {
-            if (!errorNotified) {
-              captureEvent('模型下载失败', { modelId, source })
-              const errMsg = progress.error || t('下载失败')
-              errorNotified = true
-              options.onDownloadError?.(errMsg)
-              toast.error(errMsg)
-            }
+          } else if (normalizedProgress.status === 'error') {
+            terminalStatus = 'error'
+            const errMsg = effectiveError || t('下载失败')
+            console.error('模型下载失败:', modelId, source, errMsg)
+            captureEvent('模型下载失败', { modelId, source, error: errMsg })
+            options.onDownloadError?.(errMsg)
+            toast.error(errMsg)
           }
         }
       )
@@ -294,9 +325,14 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
           }
         })
       }
-    } catch (err: any) {
-      const errMsg = err?.message || t('发起模型下载失败')
+    } catch (err: unknown) {
+      // 若 onProgress 已完成终态处理，不再用 catch 的异常覆盖状态或重复弹窗
+      if (terminalStatus !== null) {
+        return
+      }
+      const errMsg = extractFormattedErrorMessage(err) || t('发起模型下载失败')
       const isCanceled = errMsg.includes('取消') || errMsg.toLowerCase().includes('cancel')
+      terminalStatus = isCanceled ? 'canceled' : 'error'
 
       set(state => {
         const prev = state.tasks[modelId] || initialTaskState
@@ -318,7 +354,9 @@ export const useModelDownloadStore = create<ModelDownloadStoreState>((set, get) 
 
       if (isCanceled) {
         options.onDownloadCancel?.()
-      } else if (!errorNotified) {
+      } else {
+        console.error('模型下载失败:', modelId, source, errMsg)
+        captureEvent('模型下载失败', { modelId, source, error: errMsg })
         options.onDownloadError?.(errMsg)
         toast.error(errMsg)
       }

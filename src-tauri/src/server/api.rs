@@ -2894,14 +2894,22 @@ pub fn resolve_download_candidates(backend: &str, versions: &[String]) -> Vec<En
                 });
             }
         } else if is_darwin {
-            candidates.push(EngineDownloadCandidate {
-                version: ver.clone(),
-                filename: format!("llama-{}-bin-macos-arm64.tar.gz", ver),
-            });
-            candidates.push(EngineDownloadCandidate {
-                version: ver.clone(),
-                filename: format!("llama-{}-bin-macos-x64.tar.gz", ver),
-            });
+            if cfg!(target_arch = "aarch64") {
+                candidates.push(EngineDownloadCandidate {
+                    version: ver.clone(),
+                    filename: format!("llama-{}-bin-macos-arm64.tar.gz", ver),
+                });
+                candidates.push(EngineDownloadCandidate {
+                    version: ver.clone(),
+                    filename: format!("llama-{}-bin-macos-x64.tar.gz", ver),
+                });
+            } else {
+                // Intel Mac 无法运行 arm64 二进制，仅拉取 x64 包
+                candidates.push(EngineDownloadCandidate {
+                    version: ver.clone(),
+                    filename: format!("llama-{}-bin-macos-x64.tar.gz", ver),
+                });
+            }
         } else {
             let filename = match backend {
                 "vulkan" => format!("llama-{}-bin-ubuntu-vulkan-x64.tar.gz", ver),
@@ -3684,7 +3692,218 @@ async fn extract_engine_archive_detached(
         .await
         .map_err(|e| format!("extract detached task join failed: {}", e))?
 }
-fn extract_engine_archive(archive_path: &std::path::Path, dest_dir: &std::path::Path) -> Result<(), String> {
+/// 根据实际下载到的引擎安装包文件名推导本地部署目录名（跨 Windows / Linux / macOS）
+///
+/// 优先直接剥离官方包名后缀（`.tar.gz` / `.tgz` / `.zip`），确保目录名与实际平台、架构及小版本一致
+/// （例如 `llama-b11095-bin-ubuntu-vulkan-x64.tar.gz` -> `llama-b11095-bin-ubuntu-vulkan-x64`），
+/// 避免 Linux/macOS 被错误命名为 `llama-*-bin-win-*-x64` 或 CUDA 小版本错位。
+pub fn resolve_engine_dest_dir_name(
+    final_filename: &str,
+    final_version: &str,
+    fallback_tier: &str,
+) -> String {
+    resolve_engine_dest_dir_name_for_platform(
+        final_filename,
+        final_version,
+        fallback_tier,
+        cfg!(windows),
+        cfg!(target_os = "macos"),
+        cfg!(target_arch = "aarch64"),
+    )
+}
+
+fn resolve_engine_dest_dir_name_for_platform(
+    final_filename: &str,
+    final_version: &str,
+    fallback_tier: &str,
+    is_win: bool,
+    is_darwin: bool,
+    is_arm64: bool,
+) -> String {
+    let base_name = std::path::Path::new(final_filename)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(final_filename);
+
+    let lower = base_name.to_ascii_lowercase();
+    let stem = if lower.ends_with(".tar.gz") {
+        &base_name[..base_name.len() - ".tar.gz".len()]
+    } else if lower.ends_with(".tgz") {
+        &base_name[..base_name.len() - ".tgz".len()]
+    } else if lower.ends_with(".zip") {
+        &base_name[..base_name.len() - ".zip".len()]
+    } else {
+        base_name
+    };
+
+    if stem.starts_with("llama-")
+        && stem.contains("-bin-")
+        && !stem.contains('/')
+        && !stem.contains('\\')
+        && !stem.contains("..")
+    {
+        return stem.to_string();
+    }
+
+    if is_win {
+        let tier_name =
+            resolve_win_tier_from_filename(final_filename).unwrap_or_else(|| fallback_tier.to_string());
+        format!("llama-{}-bin-win-{}-x64", final_version, tier_name)
+    } else if is_darwin {
+        if is_arm64 {
+            format!("llama-{}-bin-macos-arm64", final_version)
+        } else {
+            format!("llama-{}-bin-macos-x64", final_version)
+        }
+    } else if fallback_tier.to_ascii_lowercase().contains("vulkan") {
+        format!("llama-{}-bin-ubuntu-vulkan-x64", final_version)
+    } else {
+        format!("llama-{}-bin-ubuntu-x64", final_version)
+    }
+}
+
+/// 校验目标相对路径的所有祖先目录（及可选自身）在 `dest_dir` 内均不含符号链接，
+/// 防御通过「先建目录软链接、再经由该软链接写入文件」逃逸出解压目录的攻击。
+fn ensure_no_symlink_in_ancestors(
+    dest_dir: &std::path::Path,
+    rel_path: &std::path::Path,
+    check_self: bool,
+) -> Result<(), String> {
+    let components: Vec<_> = rel_path.components().collect();
+    let check_len = if check_self {
+        components.len()
+    } else {
+        components.len().saturating_sub(1)
+    };
+    let mut cur = dest_dir.to_path_buf();
+    for comp in components.into_iter().take(check_len) {
+        cur.push(comp);
+        if let Ok(meta) = std::fs::symlink_metadata(&cur) {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(format!(
+                    "unsafe archive entry path: symlink or non-dir ancestor {:?}",
+                    cur
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 校验归档内部相对路径，防御 Zip/Tar Slip 路径穿越攻击
+fn sanitize_archive_rel_path(raw: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    let mut clean = PathBuf::new();
+    for comp in raw.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(part) => clean.push(part),
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err(format!("unsafe archive entry path: {:?}", raw));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(clean))
+    }
+}
+
+/// 校验符号链接目标是否安全停留在目标解压目录内（拒绝绝对路径、跨盘前缀或任何 `..` 级联逃逸）
+fn is_safe_relative_symlink(
+    dest_dir: &std::path::Path,
+    link_parent: &std::path::Path,
+    target: &std::path::Path,
+) -> bool {
+    if target.is_absolute() || link_parent.strip_prefix(dest_dir).is_err() {
+        return false;
+    }
+    let mut has_normal = false;
+    for comp in target.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(_) => has_normal = true,
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return false,
+        }
+    }
+    has_normal
+}
+
+/// 若压缩包存在单一顶层包装目录（例如 `llama-b11095/llama-server` 或 `build/bin/llama-server`），
+/// 将其内部文件提升至 `dest_dir` 根目录，保证核心可执行文件位于 `dest_dir/llama-server(.exe)`。
+fn unwrap_single_root_dir(dest_dir: &std::path::Path) -> Result<(), String> {
+    let binary_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+
+    for _ in 0..3 {
+        if std::fs::symlink_metadata(dest_dir.join(binary_name))
+            .map(|m| m.is_file())
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+
+        let mut dirs_found = Vec::new();
+        let mut files_found = 0usize;
+
+        let entries = std::fs::read_dir(dest_dir)
+            .map_err(|e| format!("read extracted dir failed: {}", e))?;
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str == ".DS_Store" || name_str == "__MACOSX" {
+                continue;
+            }
+            let path = entry.path();
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|e| format!("stat extracted entry failed: {}", e))?;
+            if meta.is_dir() {
+                dirs_found.push(path);
+            } else {
+                files_found += 1;
+            }
+        }
+
+        if files_found > 0 || dirs_found.len() != 1 {
+            return Ok(());
+        }
+
+        // 先将单一子目录重命名为唯一临时目录名，避免子目录内部存在同名目录或并发/重试冲突
+        let single_dir = &dirs_found[0];
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_dir = dest_dir.join(format!(".unwrap_tmp_{}_{}", std::process::id(), nonce));
+        std::fs::rename(single_dir, &tmp_dir)
+            .map_err(|e| format!("rename wrapper dir failed: {}", e))?;
+
+        let inner_entries = std::fs::read_dir(&tmp_dir)
+            .map_err(|e| format!("read wrapper dir failed: {}", e))?;
+        for entry in inner_entries.filter_map(|e| e.ok()) {
+            let from = entry.path();
+            let to = dest_dir.join(entry.file_name());
+            if let Ok(to_meta) = std::fs::symlink_metadata(&to) {
+                let _ = if to_meta.is_dir() {
+                    std::fs::remove_dir_all(&to)
+                } else {
+                    std::fs::remove_file(&to)
+                };
+            }
+            std::fs::rename(&from, &to)
+                .map_err(|e| format!("promote extracted entry failed: {}", e))?;
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    Ok(())
+}
+
+/// 解压 ZIP 归档到目标目录
+fn extract_zip_archive(archive_path: &std::path::Path, dest_dir: &std::path::Path) -> Result<(), String> {
     let file = std::fs::File::open(archive_path).map_err(|e| format!("open archive failed: {}", e))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("parse ZIP archive failed: {}", e))?;
 
@@ -3692,14 +3911,17 @@ fn extract_engine_archive(archive_path: &std::path::Path, dest_dir: &std::path::
 
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| format!("read archive entry failed: {}", e))?;
-        let outpath = match file.enclosed_name() {
-            Some(path) => dest_dir.join(path),
+        let rel_path = match file.enclosed_name() {
+            Some(path) => path.to_path_buf(),
             None => continue,
         };
+        let outpath = dest_dir.join(&rel_path);
 
         if file.name().ends_with('/') {
+            ensure_no_symlink_in_ancestors(dest_dir, &rel_path, true)?;
             std::fs::create_dir_all(&outpath).map_err(|e| format!("create subdir failed: {}", e))?;
         } else {
+            ensure_no_symlink_in_ancestors(dest_dir, &rel_path, false)?;
             if let Some(p) = outpath.parent() {
                 if !p.exists() {
                     std::fs::create_dir_all(p).map_err(|e| format!("create parent dir failed: {}", e))?;
@@ -3713,12 +3935,147 @@ fn extract_engine_archive(archive_path: &std::path::Path, dest_dir: &std::path::
         {
             use std::os::unix::fs::PermissionsExt;
             if let Some(mode) = file.unix_mode() {
-                let _ = std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode));
+                let _ = std::fs::set_permissions(&outpath, std::fs::Permissions::from_mode(mode & 0o777));
             }
         }
     }
 
+    unwrap_single_root_dir(dest_dir)?;
     Ok(())
+}
+
+/// 解压 `.tar.gz` / `.tgz` 归档到目标目录（含 Tar Slip 防护、安全相对软链接与顶层目录自动剥离）
+fn extract_tar_gz_archive(archive_path: &std::path::Path, dest_dir: &std::path::Path) -> Result<(), String> {
+    let file = std::fs::File::open(archive_path).map_err(|e| format!("open archive failed: {}", e))?;
+    let gz = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(gz);
+
+    std::fs::create_dir_all(dest_dir).map_err(|e| format!("create target dir failed: {}", e))?;
+
+    let entries = archive
+        .entries()
+        .map_err(|e| format!("read TAR.GZ entries failed: {}", e))?;
+
+    for entry_res in entries {
+        let mut entry = entry_res.map_err(|e| format!("read TAR.GZ entry failed: {}", e))?;
+        let raw_path = entry
+            .path()
+            .map_err(|e| format!("read TAR.GZ entry path failed: {}", e))?
+            .into_owned();
+        let rel_path = match sanitize_archive_rel_path(&raw_path)? {
+            Some(p) => p,
+            None => continue,
+        };
+        let outpath = dest_dir.join(&rel_path);
+        let entry_type = entry.header().entry_type();
+
+        if entry_type.is_dir() {
+            ensure_no_symlink_in_ancestors(dest_dir, &rel_path, true)?;
+            std::fs::create_dir_all(&outpath).map_err(|e| format!("create subdir failed: {}", e))?;
+        } else if entry_type.is_symlink() {
+            ensure_no_symlink_in_ancestors(dest_dir, &rel_path, false)?;
+            if let Some(link_target) = entry
+                .link_name()
+                .map_err(|e| format!("read symlink target failed: {}", e))?
+            {
+                let parent = outpath.parent().unwrap_or(dest_dir);
+                if !is_safe_relative_symlink(dest_dir, parent, &link_target) {
+                    return Err(format!("unsafe symlink target: {:?}", link_target));
+                }
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("create parent dir failed: {}", e))?;
+                #[cfg(unix)]
+                {
+                    if std::fs::symlink_metadata(&outpath).is_ok() {
+                        let _ = std::fs::remove_file(&outpath);
+                    }
+                    std::os::unix::fs::symlink(&link_target, &outpath)
+                        .map_err(|e| format!("create symlink failed: {}", e))?;
+                }
+            }
+        } else if entry_type.is_hard_link() {
+            ensure_no_symlink_in_ancestors(dest_dir, &rel_path, false)?;
+            if let Some(link_target) = entry
+                .link_name()
+                .map_err(|e| format!("read hardlink target failed: {}", e))?
+            {
+                if let Some(clean_target) = sanitize_archive_rel_path(&link_target)? {
+                    ensure_no_symlink_in_ancestors(dest_dir, &clean_target, false)?;
+                    let target_path = dest_dir.join(&clean_target);
+                    if let Some(parent) = outpath.parent() {
+                        std::fs::create_dir_all(parent)
+                            .map_err(|e| format!("create parent dir failed: {}", e))?;
+                    }
+                    if std::fs::symlink_metadata(&target_path)
+                        .map(|m| m.is_file())
+                        .unwrap_or(false)
+                    {
+                        if std::fs::symlink_metadata(&outpath).is_ok() {
+                            let _ = std::fs::remove_file(&outpath);
+                        }
+                        std::fs::hard_link(&target_path, &outpath)
+                            .map_err(|e| format!("create hardlink failed: {}", e))?;
+                    }
+                }
+            }
+        } else if entry_type.is_file() {
+            ensure_no_symlink_in_ancestors(dest_dir, &rel_path, false)?;
+            if let Some(p) = outpath.parent() {
+                if !p.exists() {
+                    std::fs::create_dir_all(p)
+                        .map_err(|e| format!("create parent dir failed: {}", e))?;
+                }
+            }
+            if std::fs::symlink_metadata(&outpath).is_ok() {
+                let _ = std::fs::remove_file(&outpath);
+            }
+            let mut outfile = std::fs::File::create(&outpath)
+                .map_err(|e| format!("create extracted file failed: {}", e))?;
+            std::io::copy(&mut entry, &mut outfile)
+                .map_err(|e| format!("extract file content failed: {}", e))?;
+
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(mode) = entry.header().mode() {
+                    let _ = std::fs::set_permissions(
+                        &outpath,
+                        std::fs::Permissions::from_mode(mode & 0o777),
+                    );
+                }
+            }
+        }
+    }
+
+    unwrap_single_root_dir(dest_dir)?;
+    Ok(())
+}
+
+/// 执行引擎安装包解压缩部署到目标目录（自动识别 `.tar.gz` / `.tgz` 与 `.zip`）
+fn extract_engine_archive(archive_path: &std::path::Path, dest_dir: &std::path::Path) -> Result<(), String> {
+    let lower_name = archive_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") {
+        return extract_tar_gz_archive(archive_path, dest_dir);
+    }
+    if lower_name.ends_with(".zip") {
+        return extract_zip_archive(archive_path, dest_dir);
+    }
+
+    // 后缀缺失或非标准时按魔数兜底识别（gzip: 1F 8B；zip: 50 4B）
+    let mut magic = [0u8; 2];
+    if let Ok(mut f) = std::fs::File::open(archive_path) {
+        use std::io::Read;
+        if f.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b] {
+            return extract_tar_gz_archive(archive_path, dest_dir);
+        }
+    }
+
+    extract_zip_archive(archive_path, dest_dir)
 }
 
 /// 实际执行 AI 引擎下载完整工作流
@@ -3805,10 +4162,10 @@ async fn run_engine_download(
         }
     };
 
-    // 目录 tier 必须以「实际下载到的包」为准反解（如 cuda-13.5），否则小版本一升级，
-    // 目录名就会与实际包内容错位（下载 13.5、目录却叫 13.4）。
-    let tier_name = resolve_win_tier_from_filename(&final_filename).unwrap_or_else(|| tier_name.to_string());
-    let target_dest_dir = base_engine_dir.join(format!("llama-{}-bin-win-{}-x64", final_version, tier_name));
+    // 目录名以「实际下载到的包」为准按平台推导（Windows/Linux/macOS 各自保留正确命名），
+    // 避免 Linux/macOS 目录名被错拼成 win-*-x64 或 CUDA 小版本错位。
+    let target_dir_name = resolve_engine_dest_dir_name(&final_filename, &final_version, tier_name);
+    let target_dest_dir = base_engine_dir.join(target_dir_name);
     debug!("[引擎下载] 成功获取包: {}，准备部署至 {:?}", final_filename, target_dest_dir);
 
     // 2. 解压部署主包
@@ -3889,10 +4246,11 @@ async fn run_engine_download(
         }
     }
 
-    // 4. 验证新引擎完整性并清理主安装包
+    // 4. 验证新引擎完整性并清理主安装包（校验核心可执行程序为真实文件而非符号链接）
     let binary_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
     let new_binary = target_dest_dir.join(binary_name);
-    if !new_binary.exists() {
+    let new_binary_meta = std::fs::symlink_metadata(&new_binary).ok();
+    if !new_binary_meta.as_ref().map(|m| m.is_file()).unwrap_or(false) {
         error!("[引擎下载] 解压后未找到核心可执行程序: {:?}", new_binary);
         let mut lock = tasks.lock().await;
         if let Some(task) = lock.get_mut(&task_id) {
@@ -3900,6 +4258,16 @@ async fn run_engine_download(
             task.error = Some("[I18N:ENGINE_EXTRACT_INCOMPLETE]".to_string());
         }
         return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(meta) = new_binary_meta {
+            let mode = meta.permissions().mode();
+            if mode & 0o100 == 0 {
+                let _ = std::fs::set_permissions(&new_binary, std::fs::Permissions::from_mode(mode | 0o100));
+            }
+        }
     }
     let _ = std::fs::remove_file(&downloaded_archive_path);
 
@@ -8682,6 +9050,211 @@ mod tests {
         );
         assert!(max_reset.reset);
         assert!(max_reset.logs.is_empty());
+    }
+
+    /// 验证跨平台引擎部署目录名推导（Windows / Linux / macOS 均保持与包名一致）
+    #[test]
+    fn test_resolve_engine_dest_dir_name_cross_platform() {
+        assert_eq!(
+            resolve_engine_dest_dir_name_for_platform(
+                "llama-b11095-bin-ubuntu-vulkan-x64.tar.gz",
+                "b11095",
+                "vulkan",
+                false,
+                false,
+                false,
+            ),
+            "llama-b11095-bin-ubuntu-vulkan-x64"
+        );
+        assert_eq!(
+            resolve_engine_dest_dir_name_for_platform(
+                "llama-b11095-bin-ubuntu-x64.tar.gz",
+                "b11095",
+                "cpu",
+                false,
+                false,
+                false,
+            ),
+            "llama-b11095-bin-ubuntu-x64"
+        );
+        assert_eq!(
+            resolve_engine_dest_dir_name_for_platform(
+                "llama-b11095-bin-macos-arm64.tar.gz",
+                "b11095",
+                "metal",
+                false,
+                true,
+                true,
+            ),
+            "llama-b11095-bin-macos-arm64"
+        );
+        assert_eq!(
+            resolve_engine_dest_dir_name_for_platform(
+                "llama-b11095-bin-win-cuda-13.5-x64.zip",
+                "b11095",
+                "cuda-13.4",
+                true,
+                false,
+                false,
+            ),
+            "llama-b11095-bin-win-cuda-13.5-x64"
+        );
+        assert_eq!(
+            resolve_engine_dest_dir_name_for_platform(
+                "custom-engine.tar.gz",
+                "b11095",
+                "VULKAN",
+                false,
+                false,
+                false,
+            ),
+            "llama-b11095-bin-ubuntu-vulkan-x64"
+        );
+    }
+
+    /// 验证 `.tar.gz` 解压支持顶层目录自动剥离、权限保留及安全相对软链接
+    #[test]
+    fn test_extract_tar_gz_archive_unwraps_top_level_dir_and_preserves_symlink() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive_path = tmp.path().join("llama-b11095-bin-ubuntu-vulkan-x64.tar.gz");
+        let dest_dir = tmp.path().join("dest");
+
+        {
+            let tar_gz = std::fs::File::create(&archive_path).unwrap();
+            let enc = flate2::write::GzEncoder::new(tar_gz, flate2::Compression::default());
+            let mut builder = tar::Builder::new(enc);
+
+            let binary_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+            let bin_bytes = b"#!/bin/sh\necho ok\n";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bin_bytes.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, format!("llama-b11095/{}", binary_name), &bin_bytes[..])
+                .unwrap();
+
+            let lib_bytes = b"ELF_FAKE_SO";
+            let mut lib_header = tar::Header::new_gnu();
+            lib_header.set_size(lib_bytes.len() as u64);
+            lib_header.set_mode(0o644);
+            lib_header.set_cksum();
+            builder
+                .append_data(&mut lib_header, "llama-b11095/libllama.so.0", &lib_bytes[..])
+                .unwrap();
+
+            let mut link_header = tar::Header::new_gnu();
+            link_header.set_entry_type(tar::EntryType::Symlink);
+            link_header.set_size(0);
+            link_header.set_mode(0o777);
+            builder
+                .append_link(&mut link_header, "llama-b11095/libllama.so", "libllama.so.0")
+                .unwrap();
+
+            let enc = builder.into_inner().unwrap();
+            enc.finish().unwrap();
+        }
+
+        extract_engine_archive(&archive_path, &dest_dir).expect("tar.gz 解压应成功");
+
+        let binary_name = if cfg!(windows) { "llama-server.exe" } else { "llama-server" };
+        assert!(dest_dir.join(binary_name).exists(), "顶层目录应被剥离并露出可执行文件");
+        assert!(dest_dir.join("libllama.so.0").exists());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dest_dir.join(binary_name)).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0, "可执行权限应保留");
+            let link_meta = std::fs::symlink_metadata(dest_dir.join("libllama.so")).unwrap();
+            assert!(link_meta.file_type().is_symlink(), "相对软链接应保留");
+            assert_eq!(
+                std::fs::read_link(dest_dir.join("libllama.so")).unwrap(),
+                std::path::PathBuf::from("libllama.so.0")
+            );
+        }
+    }
+
+    /// 验证 `.tar.gz` 解压拦截 Tar Slip 路径穿越
+    #[test]
+    fn test_extract_tar_gz_archive_rejects_tar_slip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive_path = tmp.path().join("evil.tar.gz");
+        let dest_dir = tmp.path().join("dest");
+
+        {
+            let tar_gz = std::fs::File::create(&archive_path).unwrap();
+            let enc = flate2::write::GzEncoder::new(tar_gz, flate2::Compression::default());
+            let mut builder = tar::Builder::new(enc);
+
+            let payload = b"malicious";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            header.as_gnu_mut().unwrap().name[..11].copy_from_slice(b"../evil.txt");
+            header.set_cksum();
+            builder.append(&header, &payload[..]).unwrap();
+            let enc = builder.into_inner().unwrap();
+            enc.finish().unwrap();
+        }
+
+        let err = extract_engine_archive(&archive_path, &dest_dir)
+            .expect_err("包含 ../ 的 tar.gz 必须被拒绝");
+        assert!(err.contains("unsafe archive entry path"), "实际错误: {}", err);
+        assert!(!tmp.path().join("evil.txt").exists(), "不得向目标目录外写入文件");
+    }
+
+    /// 验证 `.tar.gz` 解压拦截经由祖先软链接写入与含 `..` 的级联软链接逃逸
+    #[cfg(unix)]
+    #[test]
+    fn test_extract_tar_gz_archive_rejects_symlink_ancestor_and_parent_escape() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest_dir = tmp.path().join("dest");
+
+        // 1. 含 .. 的软链接目标直接被拒
+        let parent_link_archive = tmp.path().join("parent_link.tar.gz");
+        {
+            let tar_gz = std::fs::File::create(&parent_link_archive).unwrap();
+            let enc = flate2::write::GzEncoder::new(tar_gz, flate2::Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            let mut link_header = tar::Header::new_gnu();
+            link_header.set_entry_type(tar::EntryType::Symlink);
+            link_header.set_size(0);
+            link_header.set_mode(0o777);
+            builder.append_link(&mut link_header, "a/link", "..").unwrap();
+            let enc = builder.into_inner().unwrap();
+            enc.finish().unwrap();
+        }
+        let err1 = extract_engine_archive(&parent_link_archive, &dest_dir)
+            .expect_err("含 .. 的软链接必须被拒绝");
+        assert!(err1.contains("unsafe symlink target"), "实际错误: {}", err1);
+
+        // 2. 同级软链接后经由该祖先软链接写文件必须被拒
+        let ancestor_archive = tmp.path().join("ancestor_link.tar.gz");
+        let dest_dir2 = tmp.path().join("dest2");
+        {
+            let tar_gz = std::fs::File::create(&ancestor_archive).unwrap();
+            let enc = flate2::write::GzEncoder::new(tar_gz, flate2::Compression::default());
+            let mut builder = tar::Builder::new(enc);
+            let mut link_header = tar::Header::new_gnu();
+            link_header.set_entry_type(tar::EntryType::Symlink);
+            link_header.set_size(0);
+            link_header.set_mode(0o777);
+            builder.append_link(&mut link_header, "a/link", "sub").unwrap();
+
+            let payload = b"escaped";
+            let mut file_header = tar::Header::new_gnu();
+            file_header.set_size(payload.len() as u64);
+            file_header.set_mode(0o644);
+            file_header.set_cksum();
+            builder.append_data(&mut file_header, "a/link/pwn.txt", &payload[..]).unwrap();
+
+            let enc = builder.into_inner().unwrap();
+            enc.finish().unwrap();
+        }
+        let err2 = extract_engine_archive(&ancestor_archive, &dest_dir2)
+            .expect_err("经由祖先软链接写入文件必须被拒绝");
+        assert!(err2.contains("symlink or non-dir ancestor"), "实际错误: {}", err2);
     }
 }
 
