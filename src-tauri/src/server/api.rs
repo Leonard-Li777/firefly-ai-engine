@@ -7719,19 +7719,28 @@ fn map_model_broker_error(err: crate::hardware::ModelBrokerError) -> (StatusCode
 
 /// POST /api/engine/broker/acquire
 /// 通过 Named Model Broker 申请命名模型槽位并执行事务性切换
+/// 在独立 tokio::spawn 任务中执行，避免客户端超时断开时取消 Future 导致 llama-server 卡在 ProcessStatus::Starting
 async fn broker_acquire_model_slot(
     State(state): State<AppState>,
     Json(req): Json<crate::hardware::AcquireModelSlotRequest>,
 ) -> impl IntoResponse {
-    match state.coordinator.acquire_named_model_slot(req).await {
-        Ok(grant) => (
+    let coordinator = state.coordinator.clone();
+    match tokio::spawn(async move { coordinator.acquire_named_model_slot(req).await }).await {
+        Ok(Ok(grant)) => (
             StatusCode::OK,
             Json(json!({
                 "success": true,
                 "grant": grant,
             })),
         ),
-        Err(err) => map_model_broker_error(err),
+        Ok(Err(err)) => map_model_broker_error(err),
+        Err(join_err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "success": false,
+                "error": format!("ModelBroker acquire task failed: {}", join_err),
+            })),
+        ),
     }
 }
 
@@ -7755,19 +7764,29 @@ async fn broker_heartbeat_model_slot(
 
 /// POST /api/engine/broker/release
 /// 释放命名模型槽位租约（ref_count == 0 时自动成对恢复 restore_baseline）
+/// 在独立 tokio::spawn 任务中执行，避免客户端超时断开时取消基线恢复导致引擎卡在 starting
 async fn broker_release_model_slot(
     State(state): State<AppState>,
     Json(req): Json<BrokerHolderReq>,
 ) -> impl IntoResponse {
-    match state.coordinator.release_named_model_slot(&req.holder).await {
-        Ok(outcome) => (
+    let coordinator = state.coordinator.clone();
+    let holder = req.holder;
+    match tokio::spawn(async move { coordinator.release_named_model_slot(&holder).await }).await {
+        Ok(Ok(outcome)) => (
             StatusCode::OK,
             Json(json!({
                 "success": true,
                 "outcome": outcome,
             })),
         ),
-        Err(err) => map_model_broker_error(err),
+        Ok(Err(err)) => map_model_broker_error(err),
+        Err(join_err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "success": false,
+                "error": format!("ModelBroker release task failed: {}", join_err),
+            })),
+        ),
     }
 }
 

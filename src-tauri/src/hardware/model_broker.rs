@@ -420,7 +420,13 @@ impl NamedModelBroker {
                 .map(|m| models_match(m, &resolved_target) || models_match(m, &req.target_model))
                 .unwrap_or(false)
                 && st.active_profile == req.launch_profile
-                && current_running.is_some();
+                && current_running
+                    .as_ref()
+                    .map(|cur| {
+                        models_match(&cur.model_id, &resolved_target)
+                            || models_match(&cur.model_id, &req.target_model)
+                    })
+                    .unwrap_or(false);
 
             // 已有活跃租约时的准入检查
             if st.ref_count > 0 {
