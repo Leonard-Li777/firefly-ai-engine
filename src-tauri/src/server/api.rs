@@ -7593,6 +7593,26 @@ async fn start_engine_service(
     };
     debug!("收到 start_engine_service 请求，mode: {:?}, model_id: {:?}", req.mode, req.model_id);
 
+    // 0. 活跃模型租约保护（与 stop_engine_service / wemm focus/acquire 对齐）：
+    //    前景租约（如实时字幕方案 A）持有期间，拒绝无租约启服请求，防止后台自动启服驱逐正在使用的临时模型
+    if let Some(active_lease) = state.coordinator.broker_status().await {
+        warn!(
+            "拒绝无租约启服请求（存在活跃模型租约 holder={}，mode={:?}），防止驱逐前景模型",
+            active_lease.holder, req.mode
+        );
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "success": false,
+                "code": "ERR_ENGINE_BUSY",
+                "error": format!(
+                    "ERR_ENGINE_BUSY: active model lease (holder={}), refusing unleased start",
+                    active_lease.holder
+                )
+            })),
+        );
+    }
+
     // 1. 计算本次请求的目标意图模型 target_model
     let target_model = if let Some(ref m) = req.model_id {
         let config = state.coordinator.config.lock().await;
