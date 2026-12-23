@@ -180,7 +180,6 @@ impl LogRingState {
                 used_chars += sep_chars + content_chars;
             } else {
                 selected_rev.push(take_tail_chars(content, content_chars, remaining));
-                used_chars += sep_chars + remaining;
                 break;
             }
         }
