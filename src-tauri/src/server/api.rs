@@ -557,6 +557,122 @@ pub fn is_companion_gguf_file(file_name: &str) -> bool {
         .any(|tok| tok == "draft")
 }
 
+/// 仅剥离末尾显式已知来源后缀 `@modelscope` / `@huggingface`（大小写不敏感）
+fn split_known_source_suffix(raw: &str) -> (&str, Option<&'static str>) {
+    let trimmed = raw.trim();
+    if let Some((head, tail)) = trimmed.rsplit_once('@') {
+        if tail.eq_ignore_ascii_case("modelscope") {
+            return (head.trim(), Some("modelscope"));
+        }
+        if tail.eq_ignore_ascii_case("huggingface") {
+            return (head.trim(), Some("huggingface"));
+        }
+    }
+    (trimmed, None)
+}
+
+/// 规范化仓库段名：统一小写、先将 `_` 替换为 `-`，再剥离末尾 `-gguf`（保留 heretic/uncensored 等变体后缀）
+fn normalize_repo_segment(repo: &str) -> String {
+    let hyphenated = repo.trim().to_lowercase().replace('_', "-");
+    hyphenated
+        .strip_suffix("-gguf")
+        .unwrap_or(&hyphenated)
+        .to_string()
+}
+
+/// 判断两个可选结构化 `(owner, repo)` 身份是否发生冲突
+fn has_conflicting_structured_identity(
+    a: &Option<(String, String)>,
+    b: &Option<(String, String)>,
+) -> bool {
+    if let (Some((a_owner, a_repo)), Some((b_owner, b_repo))) = (a, b) {
+        return a_owner != b_owner || a_repo != b_repo;
+    }
+    false
+}
+
+/// 从模型 ID（owner/repo[:quant][@source]）中提取结构化 (owner, normalized_repo) 身份
+fn extract_structured_repo_identity_from_id(raw: &str) -> Option<(String, String)> {
+    let (id_clean_source, _) = split_known_source_suffix(raw);
+    let norm = id_clean_source.replace('\\', "/");
+    let is_windows_drive = norm.len() >= 2
+        && norm.as_bytes()[1] == b':'
+        && norm.as_bytes()[0].is_ascii_alphabetic();
+    if is_windows_drive || norm.starts_with('/') {
+        return None;
+    }
+    let repo_part = match norm.rfind(':') {
+        Some(idx) if !norm[idx + 1..].contains('/') => norm[..idx].trim(),
+        _ => norm.as_str(),
+    };
+    if repo_part.contains(':') {
+        return None;
+    }
+    let segs: Vec<&str> = repo_part
+        .trim_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segs.len() == 2 {
+        let owner = segs[0].trim().to_lowercase();
+        let repo = normalize_repo_segment(segs[1]);
+        if !owner.is_empty() && !repo.is_empty() {
+            return Some((owner, repo));
+        }
+    }
+    None
+}
+
+/// 从模型物理路径中提取结构化 (owner, normalized_repo) 身份，防止不同 owner 同名仓库误匹配
+fn extract_structured_repo_identity_from_path(path_str: &str) -> Option<(String, String)> {
+    let norm = format!(
+        "/{}",
+        path_str.replace('\\', "/").trim_start_matches('/').to_lowercase()
+    );
+    if let Some(pos) = norm.find("/hub/models/") {
+        let rest = &norm[pos + "/hub/models/".len()..];
+        let mut parts = rest.split('/').filter(|s| !s.is_empty());
+        if let (Some(owner), Some(repo)) = (parts.next(), parts.next()) {
+            let repo_clean = normalize_repo_segment(repo);
+            if !owner.is_empty() && !repo_clean.is_empty() {
+                return Some((owner.to_string(), repo_clean));
+            }
+        }
+    }
+    if let Some(pos) = norm.find("/models--") {
+        let rest = &norm[pos + "/models--".len()..];
+        let dir_seg = rest.split('/').next().unwrap_or("");
+        if let Some((owner, repo)) = dir_seg.split_once("--") {
+            let repo_clean = normalize_repo_segment(repo);
+            if !owner.is_empty() && !repo_clean.is_empty() {
+                return Some((owner.to_string(), repo_clean));
+            }
+        }
+    }
+    None
+}
+
+/// 从模型 ID 或物理路径提取标准化量化标签（去除下划线，供跨量化隔离守卫使用）
+fn extract_quant_from_id_or_path(raw: &str) -> Option<String> {
+    let (base, _) = split_known_source_suffix(raw);
+    let norm = base.replace('\\', "/");
+    let is_windows_drive = norm.len() >= 2
+        && norm.as_bytes()[1] == b':'
+        && norm.as_bytes()[0].is_ascii_alphabetic();
+    if !is_windows_drive {
+        if let Some(idx) = norm.rfind(':') {
+            let suffix = norm[idx + 1..].trim();
+            if !suffix.is_empty() && !suffix.contains('/') {
+                if let Some(q) = extract_quant_tag_from_name(suffix) {
+                    return Some(q.replace('_', ""));
+                }
+            }
+        }
+    }
+    let last_seg = norm.rsplit('/').next().unwrap_or(&norm);
+    extract_quant_tag_from_name(last_seg).map(|q| q.replace('_', ""))
+}
+
 /// 统一深度查找模型物理文件（支持绝对路径、相对路径、ModelScope/HuggingFace 仓库目录与量化标签精准匹配）
 pub fn find_model_file(
     model_identifier: &str,
@@ -611,11 +727,23 @@ pub fn find_model_file(
         }
     };
 
+    // 提取请求中的结构化 (owner, repo) 身份（如 LiquidAI/LFM3-VL-2B-GGUF -> ("liquidai", "lfm3-vl-2b")）
+    let requested_identity = extract_structured_repo_identity_from_id(trimmed);
+
+    let has_conflicting_owner_repo = |p: &std::path::Path| -> bool {
+        has_conflicting_structured_identity(
+            &requested_identity,
+            &extract_structured_repo_identity_from_path(&p.to_string_lossy()),
+        )
+    };
+
     // 3. 优先检查冒号后是否直接指定了物理文件名（以 .gguf 结尾）
     if let Some(exact_file) = tag_part {
         if exact_file.ends_with(".gguf") {
-            if let Some((p, _)) = found_ggufs.iter().find(|(_, name)| {
-                !is_companion_gguf_file(name) && name.eq_ignore_ascii_case(exact_file)
+            if let Some((p, _)) = found_ggufs.iter().find(|(p, name)| {
+                !is_companion_gguf_file(name)
+                    && !has_conflicting_owner_repo(p)
+                    && name.eq_ignore_ascii_case(exact_file)
             }) {
                 return Some(p.clone());
             }
@@ -687,7 +815,7 @@ pub fn find_model_file(
     let repo_tail_nounder = repo_tail_clean.replace('_', "-");
 
     let matched_by_tail = found_ggufs.iter().find(|(p, name)| {
-        if is_companion_gguf_file(name) {
+        if is_companion_gguf_file(name) || has_conflicting_owner_repo(p) {
             return false;
         }
         let nl = name.to_lowercase();
@@ -1156,12 +1284,19 @@ pub(crate) fn verify_model_artifacts(
 
     let tag_clean = tag_part.map(|t| t.trim_start_matches("ud-").to_string());
 
+    let requested_identity = extract_structured_repo_identity_from_id(model_id);
     let mut main_model_path: Option<PathBuf> = None;
 
     // 1. 查找主模型（必须大于 10MB 且非伴随模型 mmproj/dspark/dflash/draft）
     for (p, name) in &found_ggufs {
         let nl = name.to_lowercase();
         if is_companion_gguf_file(name) || !nl.ends_with(".gguf") {
+            continue;
+        }
+        if has_conflicting_structured_identity(
+            &requested_identity,
+            &extract_structured_repo_identity_from_path(&p.to_string_lossy()),
+        ) {
             continue;
         }
 
@@ -6439,10 +6574,40 @@ async fn add_custom_model(
     )
 }
 
-/// 判断待删除/移除的模型 ID 是否命中了指定的激活槽位（支持带@来源后缀、不同大小写或 repo/quant 片段匹配）
+/// 判断待删除/移除的模型 ID 是否命中了指定的激活槽位（支持带@来源后缀、不同大小写或 repo/quant 片段匹配，禁止跨 owner/变体/量化/来源误判）
 pub(crate) fn is_model_matching_active(model_id: &str, active_slot: Option<&str>) -> bool {
     let Some(active) = active_slot else { return false; };
-    let target_id = model_id.to_lowercase();
+    let (target_raw, target_source) = split_known_source_suffix(model_id);
+    let (active_raw, active_source) = split_known_source_suffix(active);
+    if let (Some(ts), Some(asrc)) = (target_source, active_source) {
+        if ts != asrc {
+            return false;
+        }
+    }
+
+    let target_id = target_raw.to_lowercase();
+    let act_id = active_raw.to_lowercase();
+    if act_id == target_id {
+        return true;
+    }
+
+    let target_identity = extract_structured_repo_identity_from_id(&target_id)
+        .or_else(|| extract_structured_repo_identity_from_path(&target_id));
+    let active_identity = extract_structured_repo_identity_from_id(&act_id)
+        .or_else(|| extract_structured_repo_identity_from_path(&act_id));
+    if has_conflicting_structured_identity(&target_identity, &active_identity) {
+        return false;
+    }
+
+    if let (Some(tq), Some(aq)) = (
+        extract_quant_from_id_or_path(&target_id),
+        extract_quant_from_id_or_path(&act_id),
+    ) {
+        if tq != aq {
+            return false;
+        }
+    }
+
     let target_tail = target_id
         .rsplit('/')
         .next()
@@ -6451,10 +6616,7 @@ pub(crate) fn is_model_matching_active(model_id: &str, active_slot: Option<&str>
         .next()
         .unwrap_or("")
         .replace("-gguf", "");
-
-    let act_lower = active.to_lowercase();
-    let act_id = act_lower.split('@').next().unwrap_or(&act_lower);
-    act_id == target_id || (!target_tail.is_empty() && act_id.contains(&target_tail))
+    !target_tail.is_empty() && act_id.contains(&target_tail)
 }
 
 /// 判断运行态记录的模型路径/标识是否指向待删除的模型文件或其所在目录。
@@ -6764,22 +6926,15 @@ async fn delete_model(
         models_dir
     };
 
-    // 定位模型所在目录：优先 localPath，其次在模型目录深度匹配 model_id
+    // 定位模型所在目录：优先 localPath，其次经 find_model_file 按 owner/repo + 量化精准匹配，严禁跨 owner 误删
     let model_file: Option<PathBuf> = payload
         .local_path
         .as_ref()
         .map(PathBuf::from)
         .filter(|p| p.exists())
         .or_else(|| {
-            collect_all_ggufs(&models_dir)
-                .into_iter()
-                .find(|(_, name)| {
-                    let name_lower = name.to_lowercase();
-                    let id_tail = model_id.to_lowercase().split('/').last().unwrap_or("").to_string();
-                    let id_clean = id_tail.split(':').next().unwrap_or(&id_tail).replace("-gguf", "");
-                    name_lower.contains(&id_clean) || id_clean.contains(&name_lower.replace(".gguf", ""))
-                })
-                .map(|(p, _)| p)
+            let found_ggufs = collect_all_ggufs(&models_dir);
+            find_model_file(&model_id, &models_dir, &found_ggufs)
         });
 
     let Some(model_file) = model_file else {
@@ -7263,41 +7418,71 @@ async fn reset_downgrade(State(state): State<AppState>) -> impl IntoResponse {
     Json(json!({ "status": "ok" }))
 }
 
-/// 判断目标意图模型与当前运行模型是否为同一模型（支持模型 ID、别名、包含文件名及物理绝对路径的比对）
+/// 判断目标意图模型与当前运行模型是否为同一模型（支持模型 ID、别名、包含文件名及物理绝对路径的比对，严禁跨 owner/变体/量化/来源误判）
 pub fn is_same_model(target: &str, running: &str) -> bool {
-    let t_clean = target.replace('\\', "/").to_lowercase();
-    let r_clean = running.replace('\\', "/").to_lowercase();
-    if t_clean == r_clean {
-        return true;
+    let (t_no_source, t_source) = split_known_source_suffix(target);
+    let (r_no_source, r_source) = split_known_source_suffix(running);
+    if let (Some(ts), Some(rs)) = (t_source, r_source) {
+        if ts != rs {
+            return false;
+        }
     }
-    // 剥离 @source 后缀
-    let t_base = t_clean.split('@').next().unwrap_or(&t_clean);
-    let r_base = r_clean.split('@').next().unwrap_or(&r_clean);
+
+    let t_base = t_no_source.replace('\\', "/").to_lowercase();
+    let r_base = r_no_source.replace('\\', "/").to_lowercase();
     if t_base == r_base {
         return true;
     }
 
-    // 提取核心文件名或关键标识
+    let t_identity = extract_structured_repo_identity_from_id(&t_base)
+        .or_else(|| extract_structured_repo_identity_from_path(&t_base));
+    let r_identity = extract_structured_repo_identity_from_id(&r_base)
+        .or_else(|| extract_structured_repo_identity_from_path(&r_base));
+    if has_conflicting_structured_identity(&t_identity, &r_identity) {
+        return false;
+    }
+
+    if let (Some(tq), Some(rq)) = (
+        extract_quant_from_id_or_path(&t_base),
+        extract_quant_from_id_or_path(&r_base),
+    ) {
+        if tq != rq {
+            return false;
+        }
+    }
+
+    // 提取核心文件名或仓库主干（绝不将 `:Q4_K_M` 裸量化标签或多余冒号段当作独立 stem）
     let extract_stem = |s: &str| -> String {
-        let part = if let Some(colon_part) = s.split(':').nth(1) {
-            colon_part
+        let is_drive = s.len() >= 2 && s.as_bytes()[1] == b':' && s.as_bytes()[0].is_ascii_alphabetic();
+        let part = if !is_drive {
+            if let Some(idx) = s.rfind(':') {
+                let after = s[idx + 1..].trim();
+                if !after.contains('/') && after.ends_with(".gguf") {
+                    after
+                } else {
+                    let tail = s.rsplit('/').next().unwrap_or(s);
+                    tail.split(':').next().unwrap_or(tail)
+                }
+            } else {
+                s.rsplit('/').next().unwrap_or(s)
+            }
         } else {
-            s.split('/').last().unwrap_or(s)
+            s.rsplit('/').next().unwrap_or(s)
         };
         part.trim_end_matches(".gguf").replace("-gguf", "").to_string()
     };
 
-    let t_stem = extract_stem(t_base);
-    let r_stem = extract_stem(r_base);
+    let t_stem = extract_stem(&t_base);
+    let r_stem = extract_stem(&r_base);
 
     if !t_stem.is_empty() && !r_stem.is_empty() && t_stem == r_stem {
         return true;
     }
 
-    if !t_stem.is_empty() && r_clean.contains(&t_stem) {
+    if !t_stem.is_empty() && r_base.contains(&t_stem) {
         return true;
     }
-    if !r_stem.is_empty() && t_clean.contains(&r_stem) {
+    if !r_stem.is_empty() && t_base.contains(&r_stem) {
         return true;
     }
 
@@ -8346,6 +8531,24 @@ mod tests {
 
         // 4. 空槽位
         assert!(!is_model_matching_active("some-model", None));
+
+        // 5. 跨 owner 同名仓库、跨量化、跨 @source 均严禁误判
+        assert!(!is_model_matching_active(
+            "LiquidAI/LFM3-VL-2B-GGUF:Q4_K_M",
+            Some("seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope")
+        ));
+        assert!(!is_model_matching_active(
+            "seaeye/LFM3-VL-2B-GGUF:Q8_0",
+            Some("seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope")
+        ));
+        assert!(!is_model_matching_active(
+            "seaeye/LFM3-VL-2B-GGUF:Q4_K_M@huggingface",
+            Some("seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope")
+        ));
+        assert!(is_model_matching_active(
+            "seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope",
+            Some("seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope")
+        ));
     }
 
     /// 验证：resolve_model_downloader 在多版本并存时按版本降序选中新版（支持 --mmproj 的下载器）
@@ -8509,6 +8712,44 @@ mod tests {
         let p_slash = "C:/Users/test/model.gguf";
         let p_backslash = "C:\\Users\\test\\model.gguf";
         assert!(is_same_model(p_slash, p_backslash));
+
+        // 场景 5：不同 owner 同名仓库与同名 GGUF（seaeye vs LiquidAI）绝不可误判为同一模型
+        let running_seaeye = "D:\\Firefly\\models\\hub\\models\\seaeye\\LFM3-VL-2B-GGUF\\LFM3-VL-2B-Q4_K_M.gguf";
+        assert!(
+            is_same_model("seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope", running_seaeye),
+            "同 owner 应判定为同一模型"
+        );
+        assert!(
+            !is_same_model("LiquidAI/LFM3-VL-2B-GGUF:Q4_K_M@modelscope", running_seaeye),
+            "不同 owner 同名仓库/同名 GGUF 绝不可误判为同一模型"
+        );
+        assert!(
+            !is_same_model("seaeye/LFM3-VL-2B-GGUF:Q8_0@modelscope", running_seaeye),
+            "同 owner 同仓库但不同量化绝不可误判为同一模型"
+        );
+        assert!(
+            !is_same_model(
+                "seaeye/LFM3-VL-2B-GGUF:Q4_K_M@huggingface",
+                "seaeye/LFM3-VL-2B-GGUF:Q4_K_M@modelscope"
+            ),
+            "显式不同 @source 绝不可误判为同一模型"
+        );
+        // 场景 6：UNC 路径、多冒号及冒号前缀不被误判为结构化 (owner, repo)，且 _GGUF 后缀与 -GGUF 规范化等价
+        assert_eq!(extract_structured_repo_identity_from_id("\\\\server\\share"), None);
+        assert_eq!(extract_structured_repo_identity_from_id("seaeye/LFM3-VL-2B-GGUF:Q4_K_M:extra"), None);
+        assert_eq!(extract_structured_repo_identity_from_id("foo:owner/repo"), None);
+        assert_eq!(
+            extract_structured_repo_identity_from_id("seaeye/LFM3_VL_2B_GGUF:Q4_K_M"),
+            Some(("seaeye".to_string(), "lfm3-vl-2b".to_string()))
+        );
+        // 场景 7：同 owner 下不同变体仓库（-Heretic vs 官方）绝不可误判为同一模型
+        assert!(
+            !is_same_model(
+                "sameorg/Demo-2B-GGUF:Q4_K_M",
+                "D:\\Firefly\\models\\hub\\models\\sameorg\\Demo-2B-Heretic-GGUF\\Demo-2B-Q4_K_M.gguf"
+            ),
+            "同 owner 下不同变体仓库绝不可误判为同一模型"
+        );
     }
 
     /// 验证 is_engine_dir_matching_backend 精准匹配后端，避免淘汰旧版本时误伤或遗漏
@@ -8595,6 +8836,22 @@ mod tests {
         let not_exist = "non-existent-author/NonExistentModel-GGUF:Q4KM";
         let found_none = find_model_file(not_exist, &models_dir, &all_ggufs);
         assert_eq!(found_none, None, "未下载的模型必须返回 None");
+
+        // 场景 5：不同 owner 同名仓库（seaeye vs LiquidAI）绝不可跨 owner 串台
+        let seaeye_lfm3 = models_dir.join("hub\\models\\seaeye\\LFM3-VL-2B-GGUF\\LFM3-VL-2B-Q4_K_M.gguf");
+        let lfm3_ggufs = vec![
+            (seaeye_lfm3.clone(), "LFM3-VL-2B-Q4_K_M.gguf".to_string()),
+        ];
+        assert_eq!(
+            find_model_file("seaeye/LFM3-VL-2B-GGUF:Q4_K_M", &models_dir, &lfm3_ggufs),
+            Some(seaeye_lfm3.clone()),
+            "同 owner 仓库应精准命中"
+        );
+        assert_eq!(
+            find_model_file("LiquidAI/LFM3-VL-2B-GGUF:Q4_K_M", &models_dir, &lfm3_ggufs),
+            None,
+            "不同 owner 同名仓库绝不可跨 owner 误命中 seaeye 物理文件"
+        );
     }
 
     /// 验证 HTTP Content-Range 报头解析与容错

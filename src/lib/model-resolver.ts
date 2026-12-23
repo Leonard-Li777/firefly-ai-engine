@@ -305,6 +305,98 @@ export function normalizeQuantTag(tag?: string | null): string {
   return tag.replace(/^ud-/i, '').toLowerCase().replace(/_/g, '')
 }
 
+export interface StructuredRepoIdentity {
+  owner: string
+  /** 去除末尾 -gguf 且统一 `-` 的规范化仓库名（完整保留 heretic/uncensored 等变体后缀） */
+  repo: string
+}
+
+function normalizeRepoSegment(repo: string): string {
+  return repo
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, '-')
+    .replace(/-gguf$/i, '')
+}
+
+/**
+ * 从模型 ID（owner/repo[:quant][@source]）或物理路径（hub/models/owner/repo/... 或 models--owner--repo/...）
+ * 中提取结构化仓库身份 (owner, repo)。
+ * 对于无 owner 的平铺路径、裸文件名或含非法多冒号的标识返回 null，保持对传统目录的向后兼容。
+ */
+export function extractStructuredRepoIdentity(raw?: string | null): StructuredRepoIdentity | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  const withoutSource = trimmed.replace(/@(modelscope|huggingface)$/i, '').trim()
+  const norm = withoutSource.replace(/\\/g, '/')
+
+  // 1. ModelScope 标准目录树: .../hub/models/{owner}/{repo}/...
+  const msMatch = norm.match(/(?:^|\/)hub\/models\/([^/]+)\/([^/]+)(?:\/|$)/i)
+  if (msMatch) {
+    const owner = msMatch[1].trim().toLowerCase()
+    const repo = normalizeRepoSegment(msMatch[2])
+    if (owner && repo) {
+      return { owner, repo }
+    }
+  }
+
+  // 2. HuggingFace 现代缓存目录树: .../models--{owner}--{repo}/...
+  const hfMatch = norm.match(/(?:^|\/)models--([^/]+?)--([^/]+)(?:\/|$)/i)
+  if (hfMatch) {
+    const owner = hfMatch[1].trim().toLowerCase()
+    const repo = normalizeRepoSegment(hfMatch[2])
+    if (owner && repo) {
+      return { owner, repo }
+    }
+  }
+
+  // 3. 标准模型 ID: owner/repo[:quant]（排除绝对路径、驱动器号路径、多冒号及冒号前缀污染）
+  const isAbsOrDrive = norm.startsWith('/') || /^[a-z]:/i.test(norm)
+  if (!isAbsOrDrive) {
+    const colonIdx = norm.lastIndexOf(':')
+    const repoPart =
+      colonIdx >= 0 && !norm.slice(colonIdx + 1).includes('/')
+        ? norm.slice(0, colonIdx).trim()
+        : norm
+    if (repoPart.includes(':')) {
+      return null
+    }
+    const segments = repoPart.split('/').filter(Boolean)
+    if (segments.length === 2) {
+      const owner = segments[0].trim().toLowerCase()
+      const repo = normalizeRepoSegment(segments[1])
+      if (owner && repo) {
+        return { owner, repo }
+      }
+    }
+  }
+
+  return null
+}
+
+function extractNormalizedQuantFromIdOrPath(raw?: string | null): string | null {
+  if (!raw) return null
+  const withoutSource = raw.trim().replace(/@(modelscope|huggingface)$/i, '').trim()
+  if (!withoutSource) return null
+  const norm = withoutSource.replace(/\\/g, '/')
+  const isDrive = /^[a-z]:/i.test(norm)
+  if (!isDrive) {
+    const colonIdx = norm.lastIndexOf(':')
+    if (colonIdx >= 0 && !norm.slice(colonIdx + 1).includes('/')) {
+      const suffix = norm.slice(colonIdx + 1).trim()
+      if (suffix) {
+        const q = ModelResolver.extractQuantTag(suffix)
+        if (q) return normalizeQuantTag(q)
+      }
+    }
+  }
+  const lastSeg = norm.split('/').pop() || norm
+  const q = ModelResolver.extractQuantTag(lastSeg)
+  return q ? normalizeQuantTag(q) : null
+}
+
 /**
  * 将扫描到的物理模型（或已下载标记）合并至推荐模型底表，确保列表永不丢失。
  * 多策略模糊匹配：量化 tag 归一化（UD- 前缀剥离、下划线归一）、ID 完全相同 / 清除量化后缀的
@@ -321,6 +413,7 @@ export function mergeScannedWithRecommended(recommendedList: ModelItem[], scanne
   for (const rec of recommendedList) {
     const recIdClean = rec.id.split(':')[0].toLowerCase()
     const recTail = recIdClean.split('/').pop()?.replace(/-gguf$/i, '') || recIdClean
+    const recIdentity = extractStructuredRepoIdentity(rec.id)
     // 推荐模型的量化 tag（标准化去除 UD- 前缀，大小写不敏感，转小写）
     // 优先级策略：
     // 1. 优先使用模型列表的 quant / quantization 字段获取量化参数
@@ -343,6 +436,18 @@ export function mergeScannedWithRecommended(recommendedList: ModelItem[], scanne
     const existing = scanned.find(m => {
       // 必须是已经确认下载就绪的扫描模型条目
       if (!m.isDownloaded && !m.localPath) return false
+
+      // 结构化仓库身份守卫：若推荐项与本地扫描文件均含明确的 owner/repo（如 hub/models/seaeye/LFM3-VL-2B-GGUF
+      // 与 LiquidAI/LFM3-VL-2B-GGUF），禁止跨 owner 串绑；非精确同 ID 模糊匹配时亦禁止跨 repo 变体串绑！
+      const mIdentity = extractStructuredRepoIdentity(m.localPath) || extractStructuredRepoIdentity(m.id)
+      if (recIdentity && mIdentity) {
+        if (recIdentity.owner !== mIdentity.owner) {
+          return false
+        }
+        if (m.id.toLowerCase() !== rec.id.toLowerCase() && recIdentity.repo !== mIdentity.repo) {
+          return false
+        }
+      }
 
       // 提取被扫描模型的量化 tag：以物理文件名实际量化为准，次之从 m.id / m.quant 提取
       const localFileName = m.localPath ? (m.localPath.split(/[\\/]/).pop() || '') : ''
@@ -519,10 +624,44 @@ function normalizeModelToken(raw: string): string {
  */
 export function matchEngineModel(model: ModelItem, target: string | null | undefined): boolean {
   if (!target) return false
-  if (model.name === target || model.id === target) return true
+  if (model.id === target) return true
   if (`${model.id}@${model.source}` === target) return true
 
-  // 兼容忽略组织前缀（如 LiquidAI/LFM2.5-1.2B... 与 LFM2.5-1.2B... 互相匹配）
+  // 显式 @source 冲突守卫：若 target 明确指定了来源且与 model.source 不同，禁止跨源误判
+  const targetSourceMatch = target.trim().match(/@(modelscope|huggingface)$/i)
+  if (
+    targetSourceMatch &&
+    model.source &&
+    targetSourceMatch[1].toLowerCase() !== model.source.toLowerCase()
+  ) {
+    return false
+  }
+
+  // 结构化仓库身份守卫：若双方均含明确的 owner/repo（例如 seaeye/LFM3-VL-2B-GGUF 与 LiquidAI/LFM3-VL-2B-GGUF），
+  // 禁止跨 owner 或跨变体仓库误判为同一运行中模型（与 mergeScannedWithRecommended 保持 localPath 优先）
+  const modelIdentity =
+    extractStructuredRepoIdentity(model.localPath) || extractStructuredRepoIdentity(model.id)
+  const targetIdentity = extractStructuredRepoIdentity(target)
+  if (modelIdentity && targetIdentity) {
+    if (modelIdentity.owner !== targetIdentity.owner || modelIdentity.repo !== targetIdentity.repo) {
+      return false
+    }
+  }
+
+  // 跨量化隔离守卫：若双方均含明确的量化标签且不一致（如 Q8_0 vs Q4_K_M），禁止误判为同一运行中模型
+  const modelQuant =
+    extractNormalizedQuantFromIdOrPath(model.localPath) ||
+    extractNormalizedQuantFromIdOrPath(model.id) ||
+    (model.quant ? normalizeQuantTag(model.quant) : null) ||
+    (model.quantization ? normalizeQuantTag(model.quantization) : null)
+  const targetQuant = extractNormalizedQuantFromIdOrPath(target)
+  if (modelQuant && targetQuant && modelQuant !== targetQuant) {
+    return false
+  }
+
+  if (model.name === target) return true
+
+  // 兼容忽略组织前缀（仅在无结构化 owner/repo 冲突时生效）
   const targetBase = target.replace(/\\/g, '/').split('/').pop()?.toLowerCase() || ''
   const idBase = model.id.replace(/\\/g, '/').split('/').pop()?.toLowerCase() || ''
   if (targetBase && idBase && (targetBase === idBase || targetBase.includes(idBase) || idBase.includes(targetBase))) {
@@ -530,11 +669,16 @@ export function matchEngineModel(model: ModelItem, target: string | null | undef
   }
 
   if (model.localPath) {
+    if (isSameNativePath(model.localPath, target)) return true
     const a = model.localPath.toLowerCase()
     const b = target.toLowerCase()
+    const targetIsPath = target.includes('/') || target.includes('\\')
     if (a === b || a.includes(b) || b.includes(a)) return true
-    const fileName = model.localPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.gguf$/i, '').toLowerCase()
-    if (fileName && (b.includes(fileName) || fileName.includes(b))) return true
+    // 仅在 target 不是完整路径时允许按文件名兜底，避免不同目录下同名 .gguf 串台
+    if (!targetIsPath) {
+      const fileName = model.localPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.gguf$/i, '').toLowerCase()
+      if (fileName && (b.includes(fileName) || fileName.includes(b))) return true
+    }
   }
 
   // 兜底：物理文件名主干与模型 ID 末段主干相等（覆盖 localPath 缺失、target 为路径或 repo:quant 的场景）。
