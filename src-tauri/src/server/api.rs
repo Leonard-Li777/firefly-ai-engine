@@ -8465,6 +8465,8 @@ mod tests {
             downgrade_info: None,
             runtime_params: None,
             last_error: None,
+            last_error_code: None,
+            last_stderr_tail: None,
             arbiter: None,
             wemm: crate::engine::EngineSseWeMMSummary::default(),
         };

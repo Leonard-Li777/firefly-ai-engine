@@ -149,6 +149,98 @@ impl LogRingState {
             epoch: self.epoch.clone(),
         }
     }
+
+    /// 倒序抽取 `[stderr] ` 行并按 Unicode 标量值安全保留末尾 `<= max_chars` 字符（零重复缓冲）
+    fn stderr_tail(&self, max_chars: usize) -> Option<String> {
+        if max_chars == 0 {
+            return None;
+        }
+
+        let mut selected_rev: Vec<String> = Vec::new();
+        let mut used_chars: usize = 0;
+
+        for entry in self.entries.iter().rev() {
+            let Some(stripped) = entry.line.strip_prefix("[stderr] ") else {
+                continue;
+            };
+            let content = stripped.trim();
+            if content.is_empty() {
+                continue;
+            }
+
+            let sep_chars = if selected_rev.is_empty() { 0 } else { 1 };
+            if used_chars + sep_chars >= max_chars {
+                break;
+            }
+            let remaining = max_chars - used_chars - sep_chars;
+            let content_chars = content.chars().count();
+
+            if content_chars <= remaining {
+                selected_rev.push(content.to_string());
+                used_chars += sep_chars + content_chars;
+            } else {
+                selected_rev.push(take_tail_chars(content, content_chars, remaining));
+                used_chars += sep_chars + remaining;
+                break;
+            }
+        }
+
+        if selected_rev.is_empty() {
+            return None;
+        }
+        selected_rev.reverse();
+        Some(selected_rev.join("\n"))
+    }
+}
+
+/// 按 Unicode 标量值安全截取字符串末尾 `<= max_chars` 字符（严禁字节下标切片防多字节中文 panic）
+fn take_tail_chars(s: &str, total_chars: usize, max_chars: usize) -> String {
+    if total_chars <= max_chars {
+        return s.to_string();
+    }
+    s.chars().skip(total_chars - max_chars).collect()
+}
+
+/// 从结构化错误消息中提取稳定错误码（供 `EngineStatus.last_error_code` 透传与指纹去重）
+pub(crate) fn derive_error_code(message: &str) -> String {
+    if let Some((_, rest)) = message.split_once("[I18N:") {
+        if let Some(close_idx) = rest.find(']') {
+            let inner = &rest[..close_idx];
+            let key_end = inner.find('|').unwrap_or(inner.len());
+            let key = inner[..key_end].trim();
+            if !key.is_empty()
+                && key.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.'
+                })
+            {
+                return key.to_string();
+            }
+        }
+    }
+
+    if let Some((prefix, rest)) = message.split_once(':') {
+        let candidate = prefix.trim();
+        let after_colon_is_path = rest.starts_with('/') || rest.starts_with('\\');
+        let starts_with_alpha = candidate.bytes().next().is_some_and(|b| b.is_ascii_alphabetic());
+        let valid_chars = candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        let is_screaming_code = candidate
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+        let is_snake_code = candidate.contains('_');
+        if !after_colon_is_path
+            && candidate.len() >= 3
+            && candidate.len() <= 64
+            && starts_with_alpha
+            && valid_chars
+            && (is_screaming_code || is_snake_code)
+        {
+            return candidate.to_string();
+        }
+    }
+
+    "ENGINE_ERROR".to_string()
 }
 
 /// 监控协程控制指令
@@ -410,6 +502,8 @@ pub struct ProcessGuard {
     status: Arc<Mutex<ProcessStatus>>,
     /// 最近一次错误信息（供 UI 详细展示失败原因）
     last_error: Arc<Mutex<Option<String>>>,
+    /// 最近一次结构化错误码（与 `last_error` 同宿主，用于状态快照透传与指纹去重）
+    last_error_code: Arc<Mutex<Option<String>>>,
     /// 运行期非致命 stderr 诊断槽 `(generation, reason, friendly_msg)`
     last_stderr_diagnostic: Arc<Mutex<Option<(u64, DowngradeReason, String)>>>,
     /// 是否正在关闭
@@ -470,6 +564,7 @@ impl ProcessGuard {
             running: Arc::new(StdMutex::new(None)),
             status: Arc::new(Mutex::new(ProcessStatus::Stopped)),
             last_error: Arc::new(Mutex::new(None)),
+            last_error_code: Arc::new(Mutex::new(None)),
             last_stderr_diagnostic: Arc::new(Mutex::new(None)),
             shutting_down: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
@@ -501,6 +596,12 @@ impl ProcessGuard {
     pub async fn get_logs_snapshot(&self) -> LogSnapshot {
         let guard = self.log_buffer.lock().await;
         guard.snapshot()
+    }
+
+    /// 复用既有 `LogRingState` 只读提取末尾 `<= max_chars` 字符的 `[stderr] ` 尾日志
+    pub async fn last_stderr_tail(&self, max_chars: usize) -> Option<String> {
+        let guard = self.log_buffer.lock().await;
+        guard.stderr_tail(max_chars)
     }
 
     /// 清空日志（内存缓冲 + 落盘文件，仅响应用户显式操作）
@@ -586,10 +687,14 @@ impl ProcessGuard {
             *diag = None;
         }
 
-        // 更新状态
+        // 更新状态并在进入 Starting 时按锁序同步清零历史错误与错误码
         {
             let mut status = self.status.lock().await;
             *status = ProcessStatus::Starting;
+            let mut err = self.last_error.lock().await;
+            *err = None;
+            let mut code = self.last_error_code.lock().await;
+            *code = None;
         }
         {
             let mut cur = self.current_engine.lock().await;
@@ -727,6 +832,7 @@ impl ProcessGuard {
             let guard_arc = self.clone();
             let status = self.status.clone();
             let last_error = self.last_error.clone();
+            let last_error_code = self.last_error_code.clone();
             let generation_clone = self.generation.clone();
             let last_stderr_diagnostic = self.last_stderr_diagnostic.clone();
 
@@ -762,6 +868,8 @@ impl ProcessGuard {
                                     *s = ProcessStatus::Failed;
                                     let mut err = last_error.lock().await;
                                     *err = Some(friendly_msg.clone());
+                                    let mut code = last_error_code.lock().await;
+                                    *code = Some(derive_error_code(&friendly_msg));
                                 }
                                 decision
                             }
@@ -807,8 +915,11 @@ impl ProcessGuard {
                                 let decision = classify_stderr_non_fatal_error(&line, s.clone());
                                 if decision == StderrErrorAction::StartupFailure {
                                     *s = ProcessStatus::Failed;
+                                    let friendly = Self::friendly_error_message(&line);
                                     let mut err = last_error.lock().await;
-                                    *err = Some(Self::friendly_error_message(&line));
+                                    *err = Some(friendly.clone());
+                                    let mut code = last_error_code.lock().await;
+                                    *code = Some(derive_error_code(&friendly));
                                 }
                                 decision
                             }
@@ -858,6 +969,7 @@ impl ProcessGuard {
         let status_clone = self.status.clone();
         let shutting_down_clone = self.shutting_down.clone();
         let last_error_clone = self.last_error.clone();
+        let last_error_code_clone = self.last_error_code.clone();
         let compliance_clone = self.compliance.clone();
         let tx_clone = self.event_tx.clone();
         let guard_arc = self.clone();
@@ -968,19 +1080,27 @@ impl ProcessGuard {
                                 crashed_clone.store(true, Ordering::SeqCst);
                                 *s = ProcessStatus::Failed;
                                 let mut err = last_error_clone.lock().await;
+                                let mut code = last_error_code_clone.lock().await;
                                 if let Some((_, ref msg)) = classified {
                                     *err = Some(msg.clone());
+                                    *code = Some(derive_error_code(msg));
                                 } else if err.is_none() {
                                     let detail =
                                         format_exit_status_detail(exit_status.code(), signal);
-                                    *err = Some(if was_running {
+                                    let formatted = if was_running {
                                         format!("[I18N:GUARD_RUNTIME_EXIT|detail={}]", detail)
                                     } else {
                                         format!(
                                             "[I18N:GUARD_STARTUP_EXCEPTION|detail={}]",
                                             detail
                                         )
-                                    });
+                                    };
+                                    *code = Some(derive_error_code(&formatted));
+                                    *err = Some(formatted);
+                                } else if code.is_none() {
+                                    if let Some(ref existing_err) = *err {
+                                        *code = Some(derive_error_code(existing_err));
+                                    }
                                 }
                                 true
                             }
@@ -1030,6 +1150,10 @@ impl ProcessGuard {
                             } else {
                                 crashed_clone.store(true, Ordering::SeqCst);
                                 *s = ProcessStatus::Failed;
+                                let mut err = last_error_clone.lock().await;
+                                *err = Some(format!("[I18N:GUARD_WAIT_FAILED|detail={}]", e));
+                                let mut code = last_error_code_clone.lock().await;
+                                *code = Some("GUARD_WAIT_FAILED".to_string());
                                 true
                             }
                         };
@@ -1051,6 +1175,11 @@ impl ProcessGuard {
         self.last_error.lock().await.clone()
     }
 
+    /// 获取最近一次结构化错误码
+    pub async fn last_error_code(&self) -> Option<String> {
+        self.last_error_code.lock().await.clone()
+    }
+
     /// 子进程是否刚刚「意外退出」（区别于启动前的校验类失败）
     pub fn is_crashed(&self) -> bool {
         self.crashed.load(Ordering::SeqCst)
@@ -1061,10 +1190,12 @@ impl ProcessGuard {
         self.crashed.store(false, Ordering::SeqCst);
     }
 
-    /// 清除最近一次错误
+    /// 清除最近一次错误与错误码
     pub async fn clear_last_error(&self) {
         let mut err = self.last_error.lock().await;
         *err = None;
+        let mut code = self.last_error_code.lock().await;
+        *code = None;
     }
 
     /// 当进程处于 [`ProcessStatus::Failed`] 时，清除错误并复位回 [`ProcessStatus::Stopped`]
@@ -1076,16 +1207,22 @@ impl ProcessGuard {
         *status = ProcessStatus::Stopped;
         let mut err = self.last_error.lock().await;
         *err = None;
+        let mut code = self.last_error_code.lock().await;
+        *code = None;
         self.crashed.store(false, Ordering::SeqCst);
         true
     }
 
     /// 记录最近一次错误，并把进程状态置为 [`ProcessStatus::Failed`]
     pub async fn set_last_error(&self, message: impl Into<String>) {
+        let msg = message.into();
+        let extracted_code = derive_error_code(&msg);
         let mut status = self.status.lock().await;
         *status = ProcessStatus::Failed;
         let mut err = self.last_error.lock().await;
-        *err = Some(message.into());
+        *err = Some(msg);
+        let mut code = self.last_error_code.lock().await;
+        *code = Some(extracted_code);
     }
 
     /// 标记运行成功状态并广播唯一权威 Ready 事件
@@ -1094,6 +1231,9 @@ impl ProcessGuard {
         *status = ProcessStatus::Running;
         let mut err = self.last_error.lock().await;
         *err = None;
+        let mut code = self.last_error_code.lock().await;
+        *code = None;
+        drop(code);
         drop(err);
         drop(status);
         let _ = self.event_tx.send(ProcessEvent::Ready);
@@ -1750,5 +1890,148 @@ mod tests {
         assert_eq!(cleared.next_seq, 0);
         assert_eq!(cleared.oldest_retained, 0);
         assert_ne!(cleared.epoch, initial.epoch, "clear_logs 必须轮换字符串 epoch");
+    }
+
+    /// AC-7(Rust): `last_stderr_tail` 仅抽取 `[stderr] ` 行（忽略 `[stdout]` / `[cmd]` / `[guard]`）
+    #[tokio::test]
+    async fn last_stderr_tail_extracts_only_stderr_lines() {
+        let guard = make_guard();
+        guard.append_log("[cmd] llama-server --port 38400".to_string()).await;
+        guard.append_log("[stdout] server listening on 127.0.0.1:38400".to_string()).await;
+        guard.append_log("[stderr]   ".to_string()).await;
+        assert_eq!(guard.last_stderr_tail(300).await, None);
+
+        guard.append_log("[stderr] ggml_cuda_init: found 1 CUDA devices".to_string()).await;
+        guard.append_log("[stdout] slot 0 ready".to_string()).await;
+        guard.append_log("[guard] llama-server 异常退出".to_string()).await;
+        guard.append_log("[stderr] CUDA out of memory".to_string()).await;
+
+        assert_eq!(
+            guard.last_stderr_tail(300).await.as_deref(),
+            Some("ggml_cuda_init: found 1 CUDA devices\nCUDA out of memory")
+        );
+        assert_eq!(guard.last_stderr_tail(0).await, None);
+    }
+
+    /// AC-7(Rust): 含多字节中文与超长输出时按 UTF-8 字符边界安全截断且长度 <= 300 字符、零 panic
+    #[tokio::test]
+    async fn last_stderr_tail_truncates_multibyte_utf8_safely() {
+        let guard = make_guard();
+        let long_cn = "错误详情：模型加载失败，显存分配超限。".repeat(25);
+        guard.append_log(format!("[stderr] {}", long_cn)).await;
+        guard
+            .append_log("[stderr] 最终致命原因🚀：CUDA OOM 退出码 1".to_string())
+            .await;
+
+        let tail = guard
+            .last_stderr_tail(300)
+            .await
+            .expect("应返回非空 stderr 尾日志");
+        assert!(
+            tail.chars().count() <= 300,
+            "截断后字符数应 <= 300，实际 {}",
+            tail.chars().count()
+        );
+        assert!(
+            tail.ends_with("最终致命原因🚀：CUDA OOM 退出码 1"),
+            "应保留最新末尾 stderr 内容，实际: {}",
+            tail
+        );
+
+        // 单行超长中文直接截断验证
+        let guard_single = make_guard();
+        let single_long = "中文多字节测试🔥".repeat(60);
+        guard_single
+            .append_log(format!("[stderr] {}", single_long))
+            .await;
+        let single_tail = guard_single
+            .last_stderr_tail(300)
+            .await
+            .expect("单行超长应返回截断尾日志");
+        assert_eq!(single_tail.chars().count(), 300);
+    }
+
+    /// AC-7(Rust): `last_error_code` 在失败时写入，在 clear_last_error / mark_running / reset_failed_to_stopped 时清零
+    #[tokio::test]
+    async fn last_error_code_tracks_failure_and_clears_on_recovery() {
+        let guard = make_guard();
+        assert_eq!(guard.last_error_code().await, None);
+
+        guard.set_last_error("[I18N:GUARD_VRAM_OOM]").await;
+        assert_eq!(
+            guard.last_error_code().await.as_deref(),
+            Some("GUARD_VRAM_OOM")
+        );
+
+        guard.clear_last_error().await;
+        assert_eq!(guard.last_error_code().await, None);
+        assert_eq!(guard.last_error().await, None);
+
+        guard
+            .set_last_error("[I18N:GUARD_RUNTIME_EXIT|detail=exit code 1]")
+            .await;
+        assert_eq!(
+            guard.last_error_code().await.as_deref(),
+            Some("GUARD_RUNTIME_EXIT")
+        );
+
+        guard.mark_running().await;
+        assert_eq!(guard.status().await, ProcessStatus::Running);
+        assert_eq!(guard.last_error_code().await, None);
+        assert_eq!(guard.last_error().await, None);
+
+        guard
+            .set_last_error("model_aux_file_missing: missing mmproj")
+            .await;
+        assert_eq!(
+            guard.last_error_code().await.as_deref(),
+            Some("model_aux_file_missing")
+        );
+
+        assert!(guard.reset_failed_to_stopped().await);
+        assert_eq!(guard.status().await, ProcessStatus::Stopped);
+        assert_eq!(guard.last_error_code().await, None);
+    }
+
+    /// AC-7(Rust): `derive_error_code` 准确识别结构化错误码，拒绝路径/URL/时间戳/普通英文前缀误提取
+    #[test]
+    fn derive_error_code_rejects_paths_urls_and_plain_prefixes() {
+        assert_eq!(derive_error_code("[I18N:GUARD_VRAM_OOM]"), "GUARD_VRAM_OOM");
+        assert_eq!(
+            derive_error_code("[I18N:GUARD_RUNTIME_EXIT|detail=exit code 1]"),
+            "GUARD_RUNTIME_EXIT"
+        );
+        assert_eq!(
+            derive_error_code("[I18N:engine.start_failed]"),
+            "engine.start_failed"
+        );
+        assert_eq!(derive_error_code("[I18N:UNCLOSED_TAG"), "ENGINE_ERROR");
+        assert_eq!(
+            derive_error_code("model_aux_file_missing: missing mmproj"),
+            "model_aux_file_missing"
+        );
+        assert_eq!(derive_error_code("CUDA_OOM: alloc failed"), "CUDA_OOM");
+
+        // 严禁误提取 Windows 盘符路径、URL、时间戳、普通英文前缀
+        assert_eq!(
+            derive_error_code("C:\\llama\\llama-server.exe not found"),
+            "ENGINE_ERROR"
+        );
+        assert_eq!(
+            derive_error_code("http://127.0.0.1:8080 connection refused"),
+            "ENGINE_ERROR"
+        );
+        assert_eq!(
+            derive_error_code("12:34:56 startup failed"),
+            "ENGINE_ERROR"
+        );
+        assert_eq!(
+            derive_error_code("Error: something went wrong"),
+            "ENGINE_ERROR"
+        );
+        assert_eq!(
+            derive_error_code("Warning: fallback triggered"),
+            "ENGINE_ERROR"
+        );
     }
 }

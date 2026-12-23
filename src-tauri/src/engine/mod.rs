@@ -153,6 +153,9 @@ pub(crate) fn resolve_startup_language_with(
     resolved.or_else(|| env_val.as_deref().and_then(normalize_locale))
 }
 
+/// `EngineStatus.last_stderr_tail` 默认字符上限（按 Unicode 标量值截断）
+const ENGINE_STATUS_STDERR_TAIL_MAX_CHARS: usize = 300;
+
 /// 引擎服务状态（对外暴露）
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct EngineStatus {
@@ -174,8 +177,30 @@ pub struct EngineStatus {
     pub downgrade_info: Option<crate::hardware::DowngradeInfo>,
     pub runtime_params: Option<serde_json::Value>,
     pub last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_stderr_tail: Option<String>,
     pub arbiter: Option<crate::hardware::ArbiterStatusSnapshot>,
     pub wemm: wemm_runner::EngineSseWeMMSummary,
+}
+
+/// 仅在异常/失败态（`status == "error"`）从 `ProcessGuard` 映射填充结构化错误码与 stderr 尾日志；
+/// 正常态（`starting`/`ready`/`processing`/`stopped`/`stopping`）统一返回 `(None, None)` 以跳过 JSON 序列化。
+async fn collect_status_fault_fields(
+    guard: &ProcessGuard,
+    status_str: &str,
+) -> (Option<String>, Option<String>) {
+    if status_str == "error" {
+        (
+            guard.last_error_code().await,
+            guard
+                .last_stderr_tail(ENGINE_STATUS_STDERR_TAIL_MAX_CHARS)
+                .await,
+        )
+    } else {
+        (None, None)
+    }
 }
 
 /// 将 `WeMMRunner` 内部状态变更桥接到 `EngineCoordinator::notify_status_changed`，
@@ -875,6 +900,8 @@ impl EngineCoordinator {
         };
 
         let last_error = self.guard.last_error().await;
+        let (last_error_code, last_stderr_tail) =
+            collect_status_fault_fields(&self.guard, status_str).await;
 
         EngineStatus {
             status: status_str.to_string(),
@@ -898,6 +925,8 @@ impl EngineCoordinator {
             downgrade_info,
             runtime_params,
             last_error,
+            last_error_code,
+            last_stderr_tail,
             arbiter: Some(self.arbiter.get_status_snapshot().await),
             wemm: self.wemm_runner.get_sse_summary().await,
         }
@@ -3146,6 +3175,96 @@ mod tests {
             Some(good_same_dir_mmproj.to_string_lossy().to_string()),
             "维度门禁应跳过 1024 并选中匹配的 2048 mmproj"
         );
+    }
+
+    /// AC-7(Rust): `EngineStatus` 在两字段为 `None` 时跳过序列化（100% 向后兼容），为 `Some` 时正常透传
+    #[test]
+    fn test_engine_status_optional_fault_fields_serialization() {
+        let base_hardware = HardwareSummary {
+            gpu_name: "RTX 4090".to_string(),
+            total_vram_gb: 24.0,
+            used_vram_gb: None,
+            best_tier: "cuda".to_string(),
+            current_tier: "cuda".to_string(),
+            is_integrated: false,
+            cpu_cores: Some(16),
+            cpu_threads: Some(32),
+            os_platform: Some("windows".to_string()),
+            total_ram_gb: Some(64.0),
+            used_ram_gb: None,
+            has_avx2: Some(true),
+            has_avx: Some(true),
+        };
+
+        let healthy = EngineStatus {
+            status: "ready".to_string(),
+            pid: 1001,
+            instance_id: "inst-1".to_string(),
+            revision: 1,
+            user_data_dir: "C:\\data".to_string(),
+            language: Some("zh-CN".to_string()),
+            active_backend: "cuda".to_string(),
+            current_model: None,
+            current_model_name: None,
+            active_language_model: None,
+            active_embedding_model: None,
+            models_dir: "C:\\models".to_string(),
+            port: 38400,
+            vram_usage_mb: None,
+            hardware: base_hardware.clone(),
+            downgrade_info: None,
+            runtime_params: None,
+            last_error: None,
+            last_error_code: None,
+            last_stderr_tail: None,
+            arbiter: None,
+            wemm: wemm_runner::EngineSseWeMMSummary::default(),
+        };
+
+        let healthy_json = serde_json::to_value(&healthy).expect("序列化健康状态失败");
+        let healthy_obj = healthy_json.as_object().expect("应序列化为 JSON 对象");
+        assert!(
+            !healthy_obj.contains_key("last_error_code"),
+            "None 时不应序列化 last_error_code 键"
+        );
+        assert!(
+            !healthy_obj.contains_key("last_stderr_tail"),
+            "None 时不应序列化 last_stderr_tail 键"
+        );
+
+        let failed = EngineStatus {
+            status: "error".to_string(),
+            last_error: Some("[I18N:GUARD_VRAM_OOM]".to_string()),
+            last_error_code: Some("GUARD_VRAM_OOM".to_string()),
+            last_stderr_tail: Some("CUDA out of memory".to_string()),
+            ..healthy
+        };
+        let failed_json = serde_json::to_value(&failed).expect("序列化异常状态失败");
+        assert_eq!(failed_json["last_error_code"], "GUARD_VRAM_OOM");
+        assert_eq!(failed_json["last_stderr_tail"], "CUDA out of memory");
+    }
+
+    /// AC-7(Rust): 仅在 `"error"` 态从 `ProcessGuard` 映射填充故障字段，`starting`/`ready`/`stopped` 均返回 `None`
+    #[tokio::test]
+    async fn test_collect_status_fault_fields_only_populates_in_error_state() {
+        let guard = ProcessGuard::new(DriverComplianceService::new());
+        guard
+            .append_log("[stderr] ggml_cuda_init: CUDA out of memory".to_string())
+            .await;
+        guard.set_last_error("[I18N:GUARD_VRAM_OOM]").await;
+
+        let (code_err, tail_err) = collect_status_fault_fields(&guard, "error").await;
+        assert_eq!(code_err.as_deref(), Some("GUARD_VRAM_OOM"));
+        assert_eq!(
+            tail_err.as_deref(),
+            Some("ggml_cuda_init: CUDA out of memory")
+        );
+
+        for non_error_status in ["starting", "ready", "processing", "stopped", "stopping"] {
+            let (code, tail) = collect_status_fault_fields(&guard, non_error_status).await;
+            assert_eq!(code, None, "{} 态不应填充 last_error_code", non_error_status);
+            assert_eq!(tail, None, "{} 态不应填充 last_stderr_tail", non_error_status);
+        }
     }
 }
 
