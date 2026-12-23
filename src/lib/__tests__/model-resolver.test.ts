@@ -236,7 +236,7 @@ describe('matchEngineModel - active / running state isolation', () => {
     ).toBe(false)
   })
 
-  it('preserves bare-filename fallback for legacy flat models', () => {
+  it('preserves bare-filename fallback for legacy flat models while blocking different-directory path targets', () => {
     const flatModel = makeModel({
       id: 'Qwen/Qwen3-1.7B-GGUF:Q4_K_M',
       name: 'Qwen3 1.7B',
@@ -244,5 +244,8 @@ describe('matchEngineModel - active / running state isolation', () => {
       localPath: 'D:\\Firefly\\models\\Qwen3-1.7B-Q4_K_M.gguf',
     })
     expect(matchEngineModel(flatModel, 'Qwen3-1.7B-Q4_K_M.gguf')).toBe(true)
+    expect(
+      matchEngineModel(flatModel, 'E:\\OtherDir\\custom\\Qwen3-1.7B-Q4_K_M.gguf')
+    ).toBe(false)
   })
 })

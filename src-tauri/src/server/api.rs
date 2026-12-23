@@ -7469,7 +7469,8 @@ pub fn is_same_model(target: &str, running: &str) -> bool {
         } else {
             s.rsplit('/').next().unwrap_or(s)
         };
-        part.trim_end_matches(".gguf").replace("-gguf", "").to_string()
+        let without_ext = part.strip_suffix(".gguf").unwrap_or(part);
+        without_ext.strip_suffix("-gguf").unwrap_or(without_ext).to_string()
     };
 
     let t_stem = extract_stem(&t_base);
@@ -8749,6 +8750,41 @@ mod tests {
                 "D:\\Firefly\\models\\hub\\models\\sameorg\\Demo-2B-Heretic-GGUF\\Demo-2B-Q4_K_M.gguf"
             ),
             "同 owner 下不同变体仓库绝不可误判为同一模型"
+        );
+    }
+
+    /// 验证 verify_model_artifacts 在跨 owner 同名仓库与同名 GGUF 场景下严格隔离
+    #[test]
+    fn test_verify_model_artifacts_cross_owner_isolation() {
+        let unique = format!(
+            "ff_verify_cross_owner_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+        let seaeye_dir = root.join("hub").join("models").join("seaeye").join("LFM3-VL-2B-GGUF");
+        std::fs::create_dir_all(&seaeye_dir).expect("create temp seaeye model dir");
+
+        let gguf_path = seaeye_dir.join("LFM3-VL-2B-Q4_K_M.gguf");
+        let file = std::fs::File::create(&gguf_path).expect("create temp gguf");
+        // verify_model_artifacts 要求主模型文件大于 10MB
+        file.set_len(11 * 1024 * 1024).expect("set temp gguf len");
+        drop(file);
+
+        let (seaeye_main, _) =
+            verify_model_artifacts(&root, "seaeye/LFM3-VL-2B-GGUF:Q4_K_M", false);
+        let (liquid_main, _) =
+            verify_model_artifacts(&root, "LiquidAI/LFM3-VL-2B-GGUF:Q4_K_M", false);
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(seaeye_main, "seaeye 自身落盘文件应判定主模型就绪");
+        assert!(
+            !liquid_main,
+            "LiquidAI 绝不可借用 seaeye 目录下同名 LFM3-VL-2B-Q4_K_M.gguf 判定主模型就绪"
         );
     }
 

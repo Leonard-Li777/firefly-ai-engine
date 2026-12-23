@@ -673,7 +673,12 @@ export function matchEngineModel(model: ModelItem, target: string | null | undef
     const a = model.localPath.toLowerCase()
     const b = target.toLowerCase()
     const targetIsPath = target.includes('/') || target.includes('\\')
+    const targetIsFsPath =
+      /^(?:[a-z]:[\\/]|\/|\\\\)/i.test(target.trim()) ||
+      (targetIsPath && /\.gguf$/i.test(target.trim()))
     if (a === b || a.includes(b) || b.includes(a)) return true
+    // 若两侧均为物理文件路径且路径不同，直接判定为不同文件，严禁落入下方裸文件名 stem 兜底造成跨目录串台
+    if (targetIsFsPath) return false
     // 仅在 target 不是完整路径时允许按文件名兜底，避免不同目录下同名 .gguf 串台
     if (!targetIsPath) {
       const fileName = model.localPath.replace(/\\/g, '/').split('/').pop()?.replace(/\.gguf$/i, '').toLowerCase()
