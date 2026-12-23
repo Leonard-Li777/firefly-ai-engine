@@ -83,6 +83,12 @@ pub struct AcquireModelSlotRequest {
     /// 是否允许同 holder 嵌套切换临时模型（不覆盖 `restore_baseline`）
     #[serde(default)]
     pub allow_nested_override: bool,
+    /// 仅暂停/卸载当前通用语言模型以释放显存（如单语实时字幕让路），不加载新模型；释放租约时自动恢复 `restore_baseline`
+    #[serde(default)]
+    pub suspend_only: bool,
+    /// 允许引擎在显存余量充足（加载翻译模型后仍 >= 3GB 空闲）时走常驻共存路径，不驱逐通用语言模型
+    #[serde(default)]
+    pub allow_coexist: bool,
 }
 
 fn default_true() -> bool {
@@ -100,6 +106,15 @@ pub struct AcquireModelSlotGrant {
     pub switched: bool,
     pub cooldown_exempted: bool,
     pub restore_baseline: Option<RestoreBaseline>,
+    /// 实际生效模式："coexist"（常驻共存）或 "exclusive"（独占让路/切换）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// 翻译推理请求基础路径（共存时为 "/v1/translation"，独占时为 "/v1"）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_base_path: Option<String>,
+    /// 评估得到的加载翻译模型后剩余可用显存（MB）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_vram_after_mt_mb: Option<u64>,
 }
 
 /// 释放租约回执
@@ -384,7 +399,9 @@ impl NamedModelBroker {
         }
 
         // 0. 切换前先做确定性附属文件校验（缺失/SHA-256 不匹配立即返回 model_aux_file_missing，绝不触碰运行中旧模型）
-        verify_launch_profile_aux_files(&req.launch_profile)?;
+        if !req.suspend_only {
+            verify_launch_profile_aux_files(&req.launch_profile)?;
+        }
 
         let _op_guard = self.operation_lock.lock().await;
         let lease_ttl = Duration::from_secs(
@@ -414,19 +431,23 @@ impl NamedModelBroker {
                 }
             }
 
-            let same_model_and_profile = st
-                .active_model
-                .as_deref()
-                .map(|m| models_match(m, &resolved_target) || models_match(m, &req.target_model))
-                .unwrap_or(false)
-                && st.active_profile == req.launch_profile
-                && current_running
-                    .as_ref()
-                    .map(|cur| {
-                        models_match(&cur.model_id, &resolved_target)
-                            || models_match(&cur.model_id, &req.target_model)
-                    })
-                    .unwrap_or(false);
+            let same_model_and_profile = if req.suspend_only {
+                st.active_model.as_deref() == Some(req.target_model.as_str())
+                    && current_running.is_none()
+            } else {
+                st.active_model
+                    .as_deref()
+                    .map(|m| models_match(m, &resolved_target) || models_match(m, &req.target_model))
+                    .unwrap_or(false)
+                    && st.active_profile == req.launch_profile
+                    && current_running
+                        .as_ref()
+                        .map(|cur| {
+                            models_match(&cur.model_id, &resolved_target)
+                                || models_match(&cur.model_id, &req.target_model)
+                        })
+                        .unwrap_or(false)
+            };
 
             // 已有活跃租约时的准入检查
             if st.ref_count > 0 {
@@ -447,6 +468,9 @@ impl NamedModelBroker {
                         switched: false,
                         cooldown_exempted: false,
                         restore_baseline: st.restore_baseline.clone(),
+                        mode: Some("exclusive".to_string()),
+                        translation_base_path: if req.suspend_only { None } else { Some("/v1".to_string()) },
+                        remaining_vram_after_mt_mb: None,
                     });
                 }
 
@@ -486,6 +510,9 @@ impl NamedModelBroker {
                     switched: false,
                     cooldown_exempted: false,
                     restore_baseline: st.restore_baseline.clone(),
+                    mode: Some("exclusive".to_string()),
+                    translation_base_path: if req.suspend_only { None } else { Some("/v1".to_string()) },
+                    remaining_vram_after_mt_mb: None,
                 });
             }
 
@@ -531,6 +558,38 @@ impl NamedModelBroker {
             tracing::warn!(error = %stop_err, "[ModelBroker] 停止旧语言 Worker 返回错误，继续尝试拉起目标模型");
         }
 
+        if req.suspend_only {
+            let grant = {
+                let mut st = self.state.write().await;
+                st.model_generation += 1;
+                st.active_model = Some(req.target_model.clone());
+                st.active_profile = req.launch_profile.clone();
+                st.holder = Some(req.holder.clone());
+                *st.holder_counts.entry(req.holder.clone()).or_insert(0) += 1;
+                st.ref_count += 1;
+                st.lease_ttl = lease_ttl;
+                st.last_heartbeat_at = Some(Instant::now());
+                st.pending_target = None;
+                st.evicted_by_wemm = false;
+                st.cooldown_until = Some(Instant::now() + self.cooldown_duration);
+                AcquireModelSlotGrant {
+                    active_model: req.target_model,
+                    holder: req.holder,
+                    ref_count: st.ref_count,
+                    model_generation: st.model_generation,
+                    switched: true,
+                    cooldown_exempted,
+                    restore_baseline: st.restore_baseline.clone(),
+                    mode: Some("exclusive".to_string()),
+                    translation_base_path: None,
+                    remaining_vram_after_mt_mb: None,
+                }
+            };
+            drop(reloading_guard);
+            backend.notify_status_changed().await;
+            return Ok(grant);
+        }
+
         let load_result = backend
             .start_and_verify_language_worker(&req.target_model, &req.launch_profile, req.is_temporary)
             .await;
@@ -561,6 +620,9 @@ impl NamedModelBroker {
                         switched: true,
                         cooldown_exempted,
                         restore_baseline: st.restore_baseline.clone(),
+                        mode: Some("exclusive".to_string()),
+                        translation_base_path: Some("/v1".to_string()),
+                        remaining_vram_after_mt_mb: None,
                     }
                 };
                 drop(reloading_guard);
@@ -1003,6 +1065,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1036,6 +1100,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1085,6 +1151,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: true,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1106,6 +1174,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: true,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1156,6 +1226,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1181,6 +1253,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1216,6 +1290,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1248,6 +1324,8 @@ mod tests {
                     is_temporary: false,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1266,6 +1344,8 @@ mod tests {
                     is_temporary: false,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1287,6 +1367,8 @@ mod tests {
                     is_temporary: false,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1311,6 +1393,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(1),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1328,6 +1412,8 @@ mod tests {
                     is_temporary: false,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1377,6 +1463,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1396,6 +1484,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1452,6 +1542,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1472,6 +1564,8 @@ mod tests {
                     is_temporary: true,
                     lease_ttl_secs: Some(60),
                     allow_nested_override: false,
+                    suspend_only: false,
+                    allow_coexist: false,
                 },
                 &backend,
             )
@@ -1506,5 +1600,50 @@ mod tests {
         .await;
         assert!(cancelled.is_err());
         assert!(!flag_arc.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn test_suspend_only_stops_worker_skips_start_and_restores_baseline() {
+        let broker = NamedModelBroker::with_config(Duration::from_secs(30), Duration::from_millis(50));
+        let backend = MockWorkerBackend::new(Some("qwen3-8b.gguf"), "qwen3-8b.gguf");
+
+        let grant = broker
+            .acquire_model_slot(
+                AcquireModelSlotRequest {
+                    target_model: "__subtitle_yield__".to_string(),
+                    holder: "subtitle_monolingual".to_string(),
+                    launch_profile: LaunchProfile {
+                        chat_template_file: Some("/nonexistent/should_be_skipped.jinja".to_string()),
+                        ..LaunchProfile::default()
+                    },
+                    priority: ModelSlotPriority::Foreground,
+                    is_temporary: true,
+                    lease_ttl_secs: Some(60),
+                    allow_nested_override: false,
+                    suspend_only: true,
+                    allow_coexist: false,
+                },
+                &backend,
+            )
+            .await
+            .expect("suspend_only 应停用语言模型且跳过附属文件校验与启动");
+
+        assert!(grant.switched);
+        assert_eq!(grant.active_model, "__subtitle_yield__");
+        assert_eq!(backend.stop_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(backend.start_calls.load(Ordering::SeqCst), 0);
+        assert!(broker.has_active_lease().await);
+
+        let release = broker
+            .release_model_slot("subtitle_monolingual", &backend)
+            .await
+            .expect("释放 suspend_only 租约应恢复基线模型");
+        assert_eq!(release.remaining_ref_count, 0);
+        assert_eq!(
+            release.restored_baseline.as_ref().unwrap().model_id,
+            "qwen3-8b.gguf"
+        );
+        assert_eq!(backend.start_calls.load(Ordering::SeqCst), 1);
+        assert!(!broker.has_active_lease().await);
     }
 }

@@ -7803,6 +7803,31 @@ async fn broker_get_status(State(state): State<AppState>) -> impl IntoResponse {
     )
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct BrokerCoexistenceQuery {
+    #[serde(rename = "targetModel")]
+    target_model: Option<String>,
+}
+
+/// GET /api/engine/broker/coexistence
+/// 评估当前显存余量是否允许通用语言模型与翻译模型常驻共存（加载翻译模型后仍 >= 3GB 空闲）
+async fn broker_check_coexistence(
+    State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<BrokerCoexistenceQuery>,
+) -> impl IntoResponse {
+    let decision = state
+        .coordinator
+        .evaluate_subtitle_coexistence(query.target_model.as_deref())
+        .await;
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true,
+            "decision": decision,
+        })),
+    )
+}
+
 /// `GET /api/engine/logs` 查询参数（S6 增量日志协议）
 #[derive(Debug, Default, Deserialize)]
 pub struct EngineLogsQuery {
@@ -7947,6 +7972,7 @@ pub fn management_routes() -> Router<AppState> {
         .route("/api/engine/broker/heartbeat", post(broker_heartbeat_model_slot))
         .route("/api/engine/broker/release", post(broker_release_model_slot))
         .route("/api/engine/broker/status", get(broker_get_status))
+        .route("/api/engine/broker/coexistence", get(broker_check_coexistence))
         .route("/api/engine/logs", get(get_engine_logs))
         .route("/api/engine/logs/clear", post(clear_engine_logs))
         .route("/api/engine/list", get(engine_list))

@@ -24,6 +24,7 @@ pub enum Capability {
     Embedding,
     Audio,
     Diffusion,
+    Translation,
 }
 
 impl Capability {
@@ -33,13 +34,16 @@ impl Capability {
             Self::Embedding => "embedding",
             Self::Audio => "audio",
             Self::Diffusion => "diffusion",
+            Self::Translation => "translation",
         }
     }
 
     /// 根据请求路径推断所属能力类别
     pub fn from_path(path: &str) -> Self {
         let p = path.trim_start_matches('/');
-        if p.starts_with("v1/embeddings") || p.starts_with("v1/rerank") || p.starts_with("embedding") {
+        if p.starts_with("v1/translation/") || p == "v1/translation" {
+            Self::Translation
+        } else if p.starts_with("v1/embeddings") || p.starts_with("v1/rerank") || p.starts_with("embedding") {
             Self::Embedding
         } else if p.starts_with("v1/audio") || p.starts_with("v1/x-firefly/audio") {
             Self::Audio
@@ -494,8 +498,8 @@ pub async fn proxy_handler(
     };
 
     // 3.5 显存与生命周期仲裁器 (VRAM Arbiter) 状态核验与不可中断原子段防护
-    // 独立常驻 Embedding 通道不参与大模型/生图显存置换门闩与独占租约 (Spec §2.2 / A.1)
-    let coordinator_opt = if cap == Capability::Embedding {
+    // 独立常驻 Embedding / Translation 侧车通道不参与主语言模型显存置换门闩与独占租约
+    let coordinator_opt = if cap == Capability::Embedding || cap == Capability::Translation {
         None
     } else {
         let guard = state.coordinator.lock().await;
@@ -572,10 +576,19 @@ pub async fn proxy_handler(
     // 刷新该 Worker 的最近活跃时间
     state.touch_worker(cap).await;
 
-    // 5. 构建目标内部 URL
+    // 5. 构建目标内部 URL（Translation 侧车剥离 /translation 前缀还原标准 /v1/* 路径）
     let uri = req.uri();
-    let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
-    let target_url = format!("http://127.0.0.1:{}{}", port, path_and_query);
+    let raw_path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
+    let forwarded_path = if cap == Capability::Translation {
+        if let Some(rest) = raw_path_and_query.strip_prefix("/v1/translation") {
+            format!("/v1{}", rest)
+        } else {
+            raw_path_and_query.to_string()
+        }
+    } else {
+        raw_path_and_query.to_string()
+    };
+    let target_url = format!("http://127.0.0.1:{}{}", port, forwarded_path);
 
     debug!("代理请求 [{}]: {} {}", cap.as_str(), req.method(), target_url);
 

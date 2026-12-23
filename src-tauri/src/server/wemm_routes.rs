@@ -943,6 +943,34 @@ async fn post_wemm_focus_acquire(
         (WeMMServerSlot::Video, WeMMServerSlot::Embed)
     };
 
+    // 若 Named Model Broker 持有独占租约（例如方案 A 下的实时字幕让路/Hy-MT3 独占槽位），
+    // 直接拒绝 WeMM 抢占显存，防止在字幕播放期间拉起 WeMM Embed/Video 导致显存争用或 OOM
+    if runner.arbiter().model_broker().has_active_lease().await {
+        let holder = runner
+            .arbiter()
+            .model_broker()
+            .active_holder()
+            .await
+            .unwrap_or_else(|| "active_model_lease".to_string());
+        tracing::warn!(
+            req_id = %req_id,
+            workspace_id = %req.workspace_id,
+            holder = %holder,
+            "[WeMM] focus/acquire 被 Named Model Broker 独占租约拦截，拒绝拉起 WeMM 槽位"
+        );
+        return error_response(
+            &req_id,
+            WeMMRunner::map_lease_error(crate::hardware::FocusLeaseError::EngineBusy {
+                reason: crate::hardware::EngineBusyReason::LlmActive,
+                holding_workspace_id: None,
+                message: format!(
+                    "ERR_ENGINE_BUSY: active model broker lease (holder={}), refusing WeMM acquire",
+                    holder
+                ),
+            }),
+        );
+    }
+
     // 仅当当前不是其他工作区的活跃/热驻留租约（Free 或同工作区/无归属 IdleLease）时，
     // 在 start_wave 预算检查前先停掉通用推理服务（llama-server.exe 等）以及对侧 WeMM 槽位，
     // 避免通用模型与 WeMM 双常驻顶满显存或导致误报 VramBusy
@@ -2897,5 +2925,119 @@ mod tests {
         assert_eq!(seg.bgm_description, "背景音乐为管弦乐");
         assert!(seg.speech_text.contains("潜规则解读"));
         assert!(summary.has_effective_audio);
+    }
+
+    #[tokio::test]
+    async fn focus_acquire_rejected_with_engine_busy_when_model_broker_has_active_lease() {
+        use crate::engine::param_builder::LaunchProfile;
+        use crate::hardware::model_broker::{
+            AcquireModelSlotRequest, LanguageWorkerBackend, ModelSlotPriority, RestoreBaseline,
+        };
+
+        struct DummyBrokerBackend;
+        impl LanguageWorkerBackend for DummyBrokerBackend {
+            async fn current_running_baseline(&self) -> Option<RestoreBaseline> {
+                None
+            }
+            async fn default_general_baseline(&self) -> Option<RestoreBaseline> {
+                None
+            }
+            fn in_flight_request_count(&self) -> usize {
+                0
+            }
+            async fn drain_in_flight_requests(&self, _timeout: std::time::Duration) {}
+            async fn stop_language_worker(&self) -> anyhow::Result<()> {
+                Ok(())
+            }
+            async fn start_and_verify_language_worker(
+                &self,
+                target_model: &str,
+                _profile: &LaunchProfile,
+                _is_temporary: bool,
+            ) -> Result<String, String> {
+                Ok(target_model.to_string())
+            }
+            async fn notify_status_changed(&self) {}
+        }
+
+        let arbiter = VramArbiter::new_with_probe(Some(Arc::new(StaticTestProbe)));
+        let runner = WeMMRunner::with_heartbeat_interval_ms(
+            WeMMRunner::new_with_token(
+                arbiter.clone(),
+                TEST_TOKEN.to_string(),
+                crate::engine::wemm_runner::WeMMVramProfile::default(),
+            ),
+            20,
+        );
+        let hardware = Arc::new(HardwareDetector::new(Vec::new()));
+        let compliance = DriverComplianceService::new();
+        let proxy_state = ProxyState::new();
+        let mut coordinator = Arc::try_unwrap(EngineCoordinator::new_with_log_dir(
+            hardware,
+            compliance,
+            Vec::new(),
+            Arc::new(Mutex::new(EngineConfig::default())),
+            proxy_state,
+            None,
+        ))
+        .unwrap_or_else(|_| panic!("fresh coordinator must be unique"));
+        coordinator.arbiter = arbiter;
+        coordinator.wemm_runner = runner;
+        let coordinator = Arc::new(coordinator);
+
+        // 先通过 model_broker 持有前台独占租约（模拟实时字幕方案 A）
+        coordinator
+            .arbiter
+            .model_broker()
+            .acquire_model_slot(
+                AcquireModelSlotRequest {
+                    target_model: "__subtitle_yield__".to_string(),
+                    holder: "subtitle_p0".to_string(),
+                    launch_profile: LaunchProfile::default(),
+                    priority: ModelSlotPriority::Foreground,
+                    is_temporary: true,
+                    lease_ttl_secs: Some(60),
+                    allow_nested_override: false,
+                    suspend_only: true,
+                    allow_coexist: false,
+                },
+                &DummyBrokerBackend,
+            )
+            .await
+            .expect("应成功获取 model_broker 租约");
+
+        let state = AppState {
+            coordinator,
+            download_tasks: Arc::new(Mutex::new(HashMap::new())),
+            active_child_pids: Arc::new(Mutex::new(HashMap::new())),
+            model_downloader_path: Arc::new(PathBuf::from("llama-model-download")),
+            model_meta_dirs: Arc::new(Vec::new()),
+            app_handle: None,
+            ui_intent: Arc::new(Mutex::new(None)),
+            models_dir_op_lock: Arc::new(tokio::sync::Mutex::new(())),
+            engine_extract_lock: Arc::new(tokio::sync::Mutex::new(())),
+            custom_models_rev: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            model_scan_coordinator: Arc::new(crate::server::api::ModelScanCoordinator::new()),
+        };
+        let app = wemm_routes().with_state(state);
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/wemm/focus/acquire")
+                    .header(ENGINE_TOKEN_HEADER, TEST_TOKEN)
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "workspace_id": "ws_busy", "wave_idx": 0 }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let body: serde_json::Value =
+            serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        assert_eq!(body["error"]["code"], "ERR_ENGINE_BUSY");
     }
 }

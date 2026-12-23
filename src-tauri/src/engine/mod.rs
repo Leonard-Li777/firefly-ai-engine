@@ -294,6 +294,10 @@ pub struct EngineCoordinator {
     pub running_embedding_model: Arc<Mutex<Option<String>>>,
     /// 嵌入 Worker 崩溃自愈看门狗启动状态
     embedding_watchdog_started: Arc<std::sync::atomic::AtomicBool>,
+    /// 独立翻译侧车 Worker 子进程守护器（显存余量 >= 3GB 时与通用语言模型常驻共存）
+    pub translation_guard: Arc<ProcessGuard>,
+    /// 当前在 Translation 侧车中运行的物理模型绝对路径
+    pub running_translation_model: Arc<Mutex<Option<String>>>,
     pub arbiter: Arc<crate::hardware::VramArbiter>,
     /// WeMM 影音深度增强常驻服务与 FocusJob 运行时管理器
     pub wemm_runner: Arc<wemm_runner::WeMMRunner>,
@@ -344,6 +348,8 @@ impl EngineCoordinator {
         let guard = ProcessGuard::new_with_log_dir(compliance.clone(), log_dir.clone());
         let embedding_log_dir = log_dir.as_ref().map(|d| d.join("embedding"));
         let embedding_guard = ProcessGuard::new_with_log_dir(compliance.clone(), embedding_log_dir);
+        let translation_log_dir = log_dir.as_ref().map(|d| d.join("translation"));
+        let translation_guard = ProcessGuard::new_with_log_dir(compliance.clone(), translation_log_dir);
         let arbiter = crate::hardware::VramArbiter::new();
         let wemm_runner = wemm_runner::WeMMRunner::new(arbiter.clone());
         let diff_log_dir = log_dir.as_ref().map(|d| d.join("diffusion"));
@@ -383,6 +389,8 @@ impl EngineCoordinator {
             embedding_guard,
             running_embedding_model: Arc::new(Mutex::new(None)),
             embedding_watchdog_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            translation_guard,
+            running_translation_model: Arc::new(Mutex::new(None)),
             arbiter,
             wemm_runner,
             diffusion_guard,
@@ -1086,8 +1094,12 @@ impl EngineCoordinator {
             *self.active_model.lock().await = Some(model_str.clone());
         }
 
-        // 提取模型专属参数（若用户在前端配置并保存）
-        let active_name_lock = self.active_model_name.lock().await.clone();
+        // 提取模型专属参数（若用户在前端配置并保存；临时槽位切换严禁继承基线模型名，避免 Hy-MT3 被误报为基线视觉模型）
+        let active_name_lock = if is_temporary {
+            None
+        } else {
+            self.active_model_name.lock().await.clone()
+        };
         let fallback_stem = model_path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1109,7 +1121,7 @@ impl EngineCoordinator {
             .clone()
             .unwrap_or_else(|| active_name_lock.clone().unwrap_or_else(|| fallback_stem.clone()));
 
-        if resolved_model_name.is_some() && active_name_lock.is_none() {
+        if !is_temporary && resolved_model_name.is_some() && active_name_lock.is_none() {
             *self.active_model_name.lock().await = resolved_model_name.clone();
         }
 
@@ -1339,6 +1351,7 @@ impl EngineCoordinator {
         *self.running_model.lock().await = None;
         *self.active_model_names.lock().await = None;
         let _ = self.stop_embedding_worker().await;
+        let _ = self.stop_translation_worker().await;
         let _ = self.diffusion_guard.stop().await;
         let _ = self.audio_guard.stop().await;
         tracing::info!("引擎服务全部子进程已停止");
@@ -1388,17 +1401,272 @@ impl EngineCoordinator {
             .await
     }
 
-    /// 通过 Named Model Broker 申请命名模型槽位并执行事务性切换
+    /// 评估当前显存余量是否允许「通用语言模型 + 翻译模型」常驻共存（加载翻译模型后仍 >= 3GB 空闲显存）
+    pub async fn evaluate_subtitle_coexistence(&self, mt_model: Option<&str>) -> serde_json::Value {
+        const MIN_COEXIST_HEADROOM_MB: u64 = 3072;
+        const DEFAULT_MT_VRAM_MB: u64 = 2048;
+
+        let resources = match self.hardware.detect(false).await {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "[ModelBroker] 硬件探测失败，显存共存评估保守降级为方案 A"
+                );
+                return serde_json::json!({
+                    "canCoexist": false,
+                    "isDiscreteGpu": false,
+                    "freeVramMb": 0,
+                    "mtEstimatedVramMb": DEFAULT_MT_VRAM_MB,
+                    "remainingAfterMtMb": 0,
+                    "minHeadroomMb": MIN_COEXIST_HEADROOM_MB,
+                    "translationWorkerRunning": false,
+                });
+            }
+        };
+
+        let primary_gpu = resources.gpus.first();
+        let is_discrete_gpu = primary_gpu.map(|g| !g.is_integrated).unwrap_or(false);
+        let translation_worker_running = self.translation_guard.status().await == ProcessStatus::Running;
+
+        let free_vram_mb = if is_discrete_gpu {
+            if let Some(gpu) = primary_gpu {
+                match crate::hardware::VramFreeProbe::probe_free_mb(gpu).await {
+                    Some(mb) => mb,
+                    None => {
+                        let snap = self.arbiter.get_status_snapshot().await;
+                        snap.vram_budget_mb.saturating_sub(snap.vram_used_mb)
+                    }
+                }
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        let mt_estimated_vram_mb = if let Some(m) = mt_model {
+            let models_dir = self.config.lock().await.models_dir.clone();
+            let model_owned = m.to_string();
+            tokio::task::spawn_blocking(move || {
+                let all_ggufs = crate::server::api::collect_all_ggufs(&models_dir);
+                if let Some(path) =
+                    crate::server::api::find_model_file(&model_owned, &models_dir, &all_ggufs)
+                {
+                    if let Ok(meta) = std::fs::metadata(&path) {
+                        let size_mb = meta.len() / (1024 * 1024);
+                        return ((size_mb * 13) / 10 + 512).max(1536);
+                    }
+                }
+                DEFAULT_MT_VRAM_MB
+            })
+            .await
+            .unwrap_or(DEFAULT_MT_VRAM_MB)
+        } else {
+            DEFAULT_MT_VRAM_MB
+        };
+
+        let additional_mt_mb = if translation_worker_running { 0 } else { mt_estimated_vram_mb };
+        let remaining_after_mt_mb = free_vram_mb.saturating_sub(additional_mt_mb);
+        let can_coexist = is_discrete_gpu && remaining_after_mt_mb >= MIN_COEXIST_HEADROOM_MB;
+
+        serde_json::json!({
+            "canCoexist": can_coexist,
+            "isDiscreteGpu": is_discrete_gpu,
+            "freeVramMb": free_vram_mb,
+            "mtEstimatedVramMb": mt_estimated_vram_mb,
+            "remainingAfterMtMb": remaining_after_mt_mb,
+            "minHeadroomMb": MIN_COEXIST_HEADROOM_MB,
+            "translationWorkerRunning": translation_worker_running,
+        })
+    }
+
+    /// 驱逐运行中的 WeMM 双槽位（Embed / Video），供显存余量不足 3GB 的方案 A 让路路径释放显存
+    pub async fn evict_wemm_slots_for_broker(&self) {
+        let timeout = Duration::from_secs(5);
+        let (embed_pids, video_pids) = tokio::join!(
+            self.wemm_runner
+                .stop_resident_server(wemm_runner::WeMMServerSlot::Embed, timeout),
+            self.wemm_runner
+                .stop_resident_server(wemm_runner::WeMMServerSlot::Video, timeout),
+        );
+        if !embed_pids.is_empty() || !video_pids.is_empty() {
+            tracing::info!(
+                embed_pids = ?embed_pids,
+                video_pids = ?video_pids,
+                "[ModelBroker] 方案 A 让路：已驱逐运行中的 WeMM 槽位以释放 GPU 显存"
+            );
+        }
+    }
+
+    /// 停止独立翻译侧车 Worker
+    pub async fn stop_translation_worker(&self) -> anyhow::Result<()> {
+        let stop_res = self.translation_guard.stop().await;
+        *self.running_translation_model.lock().await = None;
+        self.proxy_state.unregister_worker(crate::server::proxy::Capability::Translation).await;
+        stop_res
+    }
+
+    /// 确保独立翻译侧车 Worker 运行（供显存余量 >= 3GB 时与主语言模型常驻共存）
+    pub async fn ensure_translation_worker(
+        &self,
+        target_model: &str,
+        launch_profile: &LaunchProfile,
+    ) -> anyhow::Result<String> {
+        let models_dir = self.config.lock().await.models_dir.clone();
+        let scan_dir = models_dir.clone();
+        let all_ggufs = match tokio::task::spawn_blocking(move || {
+            crate::server::api::collect_all_ggufs(&scan_dir)
+        })
+        .await
+        {
+            Ok(list) => list,
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "[TranslationWorker] 扫描 GGUF 阻塞任务异常，按空列表处理"
+                );
+                Vec::new()
+            }
+        };
+
+        let model_path = crate::server::api::find_model_file(target_model, &models_dir, &all_ggufs)
+            .ok_or_else(|| anyhow::anyhow!("translation model file not found: {}", target_model))?;
+        let model_str = model_path.to_string_lossy().to_string();
+
+        if self.translation_guard.status().await == ProcessStatus::Running {
+            let running = self.running_translation_model.lock().await.clone();
+            if running.as_deref().map(|r| crate::server::api::is_same_model(r, &model_str)).unwrap_or(false) {
+                return Ok(model_str);
+            }
+            let _ = self.stop_translation_worker().await;
+        }
+
+        let model_alias = model_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("translation-model")
+            .to_string();
+
+        let resources = self.hardware.detect(false).await
+            .map_err(|e| anyhow::anyhow!("hardware detect failed: {}", e))?;
+        let selected_engine = self.scheduler.select_engine(&resources, None).await?;
+
+        let gateway_port = self.active_port.lock().await.unwrap_or(38400);
+        let mt_internal_port = find_available_port(gateway_port + 3).await;
+
+        let ctx_size = launch_profile.ctx_size.unwrap_or(8192);
+        let parallel = launch_profile.parallel.unwrap_or(1);
+        let mut args = vec![
+            "--port".to_string(), mt_internal_port.to_string(),
+            "-m".to_string(), model_str.clone(),
+            "--alias".to_string(), model_alias.clone(),
+            "--n-gpu-layers".to_string(), "-1".to_string(),
+            "-c".to_string(), ctx_size.to_string(),
+            "--parallel".to_string(), parallel.to_string(),
+        ];
+        if launch_profile.jinja == Some(true) {
+            args.push("--jinja".to_string());
+        }
+        if let Some(ref tpl) = launch_profile.chat_template_file {
+            args.push("--chat-template-file".to_string());
+            args.push(tpl.clone());
+        }
+
+        tracing::info!(
+            "[Translation Sidecar] 启动常驻翻译侧车: model={}, port={}",
+            model_str, mt_internal_port
+        );
+        self.translation_guard.start(&selected_engine, &args, &[]).await?;
+
+        match self.translation_guard.wait_ready(mt_internal_port, LLAMA_READY_TIMEOUT_SECS).await {
+            Ok(_) => {
+                self.translation_guard.mark_running().await;
+                *self.running_translation_model.lock().await = Some(model_str.clone());
+                self.proxy_state.register_worker(
+                    crate::server::proxy::Capability::Translation,
+                    crate::server::proxy::WorkerSlot {
+                        port: mt_internal_port,
+                        status: ProcessStatus::Running,
+                        model_id: model_alias,
+                        last_active_at: std::time::Instant::now(),
+                    },
+                ).await;
+                Ok(model_str)
+            }
+            Err(e) => {
+                let err_msg = self.translation_guard.last_error().await.unwrap_or_else(|| e.to_string());
+                let _ = self.stop_translation_worker().await;
+                Err(anyhow::anyhow!("translation sidecar failed to start: {}", err_msg))
+            }
+        }
+    }
+
+    /// 通过 Named Model Broker 申请命名模型槽位并执行事务性切换（支持显存 >= 3GB 时的常驻共存路径）
     pub async fn acquire_named_model_slot(
         self: &Arc<Self>,
         req: crate::hardware::AcquireModelSlotRequest,
     ) -> Result<crate::hardware::AcquireModelSlotGrant, crate::hardware::ModelBrokerError> {
         self.ensure_broker_lease_reaper();
+
+        let mut remaining_after_mt_mb: Option<u64> = None;
+        if req.allow_coexist {
+            let mt_ref = if req.suspend_only { None } else { Some(req.target_model.as_str()) };
+            let decision = self.evaluate_subtitle_coexistence(mt_ref).await;
+            let can_coexist = decision.get("canCoexist").and_then(|v| v.as_bool()).unwrap_or(false);
+            let rem = decision.get("remainingAfterMtMb").and_then(|v| v.as_u64());
+            remaining_after_mt_mb = rem;
+
+            if can_coexist {
+                if req.suspend_only {
+                    return Ok(crate::hardware::AcquireModelSlotGrant {
+                        active_model: "__coexist_resident__".to_string(),
+                        holder: req.holder,
+                        ref_count: 1,
+                        model_generation: 0,
+                        switched: false,
+                        cooldown_exempted: false,
+                        restore_baseline: None,
+                        mode: Some("coexist".to_string()),
+                        translation_base_path: None,
+                        remaining_vram_after_mt_mb: rem,
+                    });
+                }
+                match self.ensure_translation_worker(&req.target_model, &req.launch_profile).await {
+                    Ok(actual_model) => {
+                        return Ok(crate::hardware::AcquireModelSlotGrant {
+                            active_model: actual_model,
+                            holder: req.holder,
+                            ref_count: 1,
+                            model_generation: 0,
+                            switched: false,
+                            cooldown_exempted: false,
+                            restore_baseline: None,
+                            mode: Some("coexist".to_string()),
+                            translation_base_path: Some("/v1/translation".to_string()),
+                            remaining_vram_after_mt_mb: rem,
+                        });
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            "[ModelBroker] 常驻翻译侧车启动失败，回退独占切换模式: {}",
+                            err
+                        );
+                    }
+                }
+            }
+        }
+
         let backend = CoordinatorBrokerBackend(self.clone());
-        self.arbiter
+        let mut grant = self
+            .arbiter
             .model_broker()
             .acquire_model_slot(req, &backend)
-            .await
+            .await?;
+        if grant.remaining_vram_after_mt_mb.is_none() {
+            grant.remaining_vram_after_mt_mb = remaining_after_mt_mb;
+        }
+        Ok(grant)
     }
 
     /// 续期 Named Model Broker 活跃租约心跳
@@ -2646,6 +2914,14 @@ impl crate::hardware::LanguageWorkerBackend for CoordinatorBrokerBackend {
     }
 
     async fn stop_language_worker(&self) -> anyhow::Result<()> {
+        self.0.evict_wemm_slots_for_broker().await;
+        // 若此前以共存模式拉起过独立翻译侧车，进入方案 A 独占前一并停止回收显存
+        if let Err(e) = self.0.stop_translation_worker().await {
+            tracing::warn!(
+                error = %e,
+                "[ModelBroker] 方案 A 停用语言模型时释放并存翻译侧车失败"
+            );
+        }
         self.0.stop_language_worker_only().await
     }
 
