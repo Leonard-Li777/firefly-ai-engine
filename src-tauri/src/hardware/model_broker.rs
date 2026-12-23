@@ -231,6 +231,22 @@ struct BrokerInnerState {
     evicted_by_wemm: bool,
 }
 
+/// RAII 重载标志守卫：进入时置 `true`，无论正常返回、Future 被取消（drop）还是 panic 展开均自动复位 `false`
+struct ReloadingGuard<'a>(&'a AtomicBool);
+
+impl<'a> ReloadingGuard<'a> {
+    fn new(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for ReloadingGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// 事务性 Named Model Broker
 pub struct NamedModelBroker {
     operation_lock: Arc<Mutex<()>>,
@@ -499,7 +515,8 @@ impl NamedModelBroker {
         debug_assert!(need_switch);
 
         // 2. 进入重载窗口：立即置 reloading = true 并广播状态变更（对外强覆 "starting"）
-        self.reloading.store(true, Ordering::SeqCst);
+        // 使用 RAII 守卫确保 Future 被取消（drop）或 panic 时必然复位 reloading = false
+        let reloading_guard = ReloadingGuard::new(&self.reloading);
         backend.notify_status_changed().await;
 
         // 3. 事务切换：排空在途请求 -> 停旧语言 Worker -> 拉起目标模型并核验实际加载模型
@@ -540,7 +557,7 @@ impl NamedModelBroker {
                         restore_baseline: st.restore_baseline.clone(),
                     }
                 };
-                self.reloading.store(false, Ordering::SeqCst);
+                drop(reloading_guard);
                 backend.notify_status_changed().await;
                 Ok(grant)
             }
@@ -554,7 +571,7 @@ impl NamedModelBroker {
                 let rolled_back = self
                     .rollback_after_failure(backend, prev_running, captured_baseline.is_some())
                     .await;
-                self.reloading.store(false, Ordering::SeqCst);
+                drop(reloading_guard);
                 backend.notify_status_changed().await;
                 Err(ModelBrokerError::ModelMismatch {
                     expected: req.target_model,
@@ -571,7 +588,7 @@ impl NamedModelBroker {
                 let rolled_back = self
                     .rollback_after_failure(backend, prev_running, captured_baseline.is_some())
                     .await;
-                self.reloading.store(false, Ordering::SeqCst);
+                drop(reloading_guard);
                 backend.notify_status_changed().await;
                 Err(ModelBrokerError::LoadFailed {
                     detail: err_detail,
@@ -770,7 +787,7 @@ impl NamedModelBroker {
             let mut st = self.state.write().await;
             st.pending_target = Some(baseline.model_id.clone());
         }
-        self.reloading.store(true, Ordering::SeqCst);
+        let reloading_guard = ReloadingGuard::new(&self.reloading);
         backend.notify_status_changed().await;
 
         backend.drain_in_flight_requests(self.drain_timeout).await;
@@ -793,7 +810,7 @@ impl NamedModelBroker {
                     st.model_generation
                 };
                 // 严格在 state 提交完毕后再清除 reloading 标志并广播状态变更
-                self.reloading.store(false, Ordering::SeqCst);
+                drop(reloading_guard);
                 backend.notify_status_changed().await;
                 Ok(ReleaseModelSlotOutcome {
                     remaining_ref_count: 0,
@@ -808,7 +825,7 @@ impl NamedModelBroker {
                     st.pending_target = None;
                     st.restore_baseline = None;
                 }
-                self.reloading.store(false, Ordering::SeqCst);
+                drop(reloading_guard);
                 backend.notify_status_changed().await;
                 Err(ModelBrokerError::LoadFailed {
                     detail: format!("恢复基线模型 {} 失败: {}", baseline.model_id, err_detail),
@@ -1457,5 +1474,31 @@ mod tests {
         assert!(!g2.switched);
         assert_eq!(g2.ref_count, 2);
         assert_eq!(backend.start_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn test_reloading_guard_resets_on_cancel_and_panic() {
+        let flag = AtomicBool::new(false);
+
+        // 1. 模拟 panic 展开：持有 ReloadingGuard 时 panic 必须将 flag 复位为 false
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = ReloadingGuard::new(&flag);
+            assert!(flag.load(Ordering::SeqCst));
+            panic!("simulated panic while reloading");
+        }));
+        assert!(res.is_err());
+        assert!(!flag.load(Ordering::SeqCst));
+
+        // 2. 模拟 async Future 被取消（mid-await drop）：flag 必须复位为 false
+        let flag_arc = Arc::new(AtomicBool::new(false));
+        let flag_clone = Arc::clone(&flag_arc);
+        let cancelled = tokio::time::timeout(Duration::from_millis(20), async move {
+            let _guard = ReloadingGuard::new(&flag_clone);
+            assert!(flag_clone.load(Ordering::SeqCst));
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(cancelled.is_err());
+        assert!(!flag_arc.load(Ordering::SeqCst));
     }
 }
