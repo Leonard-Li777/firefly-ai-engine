@@ -1029,7 +1029,10 @@ impl EngineCoordinator {
             )
         };
 
-        let mut selected_engine = self.scheduler.select_engine(&resources, preferred_backend.as_deref()).await?;
+        let mut selected_engine = self
+            .scheduler
+            .select_engine_with_recovery(&resources, preferred_backend.as_deref())
+            .await?;
 
         // 若未配置首选后端或首选后端已不在磁盘上，主动将实际选中的已安装引擎持久化为首选后端
         {
@@ -1550,7 +1553,7 @@ impl EngineCoordinator {
 
         let resources = self.hardware.detect(false).await
             .map_err(|e| anyhow::anyhow!("hardware detect failed: {}", e))?;
-        let selected_engine = self.scheduler.select_engine(&resources, None).await?;
+        let selected_engine = self.scheduler.select_engine_with_recovery(&resources, None).await?;
 
         let gateway_port = self.active_port.lock().await.unwrap_or(38400);
         let mt_internal_port = find_available_port(gateway_port + 3).await;
@@ -1894,7 +1897,7 @@ impl EngineCoordinator {
             .map_err(|e| anyhow::anyhow!("[I18N:HARDWARE_DETECT_FAILED|detail={}]", e))?;
         let selected_engine = match self.scheduler.select_engine(&resources, Some("cpu")).await {
             Ok(eng) => eng,
-            Err(_) => self.scheduler.select_engine(&resources, None).await?,
+            Err(_) => self.scheduler.select_engine_with_recovery(&resources, None).await?,
         };
 
         // 3. 显式分配确定性回环端口（严禁传 --port 0）

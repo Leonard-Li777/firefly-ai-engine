@@ -635,6 +635,42 @@ impl EngineScheduler {
         }
     }
 
+    /// 是否存在内存态降级层级或已拉黑二进制记录
+    pub async fn has_degradation_or_blacklist(&self) -> bool {
+        let is_degraded = self.degraded_tier.lock().await.is_some();
+        is_degraded || self.compliance.has_non_compliant().await
+    }
+
+    /// 顶层启服入口专用引擎选择：当所有已安装引擎仅因内存黑名单/降级缓存而被跳过（`NoCompatibleEngine`）
+    /// 时，自动重置黑名单并重试一次，防止单引擎用户被永久锁死在 `ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE`。
+    ///
+    /// - 存在其他可用备选引擎（如 CUDA 已拉黑但 Vulkan 已安装）时，首轮 `select_engine` 直接命中备选，不清空降级记录；
+    /// - 磁盘确实无引擎（`NoEngineInstalled`）或仅有硬件不兼容包且无黑名单记录时，原样返回错误；
+    /// - 严禁在 `handle_engine_failure` 内部调用，避免同一次启服循环中重复选中刚失败的引擎。
+    pub async fn select_engine_with_recovery(
+        &self,
+        resources: &SystemResources,
+        preferred_backend: Option<&str>,
+    ) -> Result<InstalledEngine> {
+        match self.select_engine(resources, preferred_backend).await {
+            Ok(engine) => Ok(engine),
+            Err(err) => {
+                let is_no_compatible = err
+                    .downcast_ref::<SchedulerError>()
+                    .map(|se| matches!(se, SchedulerError::NoCompatibleEngine))
+                    .unwrap_or(false);
+                if is_no_compatible && self.has_degradation_or_blacklist().await {
+                    warn!(
+                        "所有已安装引擎均被内存降级/不合规缓存屏蔽且无其他备选，重置缓存并重试选择引擎"
+                    );
+                    self.reset_degradation().await;
+                    return self.select_engine(resources, preferred_backend).await;
+                }
+                Err(err)
+            }
+        }
+    }
+
     /// 重置降级状态
     pub async fn reset_degradation(&self) {
         let mut guard = self.degraded_tier.lock().await;
@@ -1414,5 +1450,122 @@ mod tests {
             compliance.get_downgrade_info().await.is_none(),
             "未安装 Vulkan 时 DllMissing 不应虚构降级至兼容模式提示"
         );
+    }
+
+    /// 回归测试（2026-12-24 线上事故）：单引擎被内存黑名单屏蔽后，顶层 select_engine_with_recovery
+    /// 必须自动清空过时黑名单并恢复选中，不得永久锁死为 NoCompatibleEngine
+    #[tokio::test]
+    async fn test_select_engine_with_recovery_unblocks_sole_blacklisted_engine() {
+        use crate::hardware::{CpuInfo, GpuInfo, GpuVendor, MemoryInfo};
+
+        let tmp = TempDir::new().unwrap();
+        let bin_dir = tmp.path().to_path_buf();
+        create_fake_engine(&bin_dir, "llama-b13673-bin-win-cuda-13.5-x64");
+
+        let compliance = DriverComplianceService::new();
+        let scheduler = EngineScheduler::new(vec![bin_dir], compliance.clone());
+        let resources = SystemResources {
+            cpu: CpuInfo {
+                model: "Test CPU".to_string(),
+                cores: 8,
+                threads: 16,
+                speed_mhz: 3600,
+                has_avx2: true,
+                has_avx: true,
+                has_fma: true,
+            },
+            memory: MemoryInfo {
+                total_mb: 32768,
+                available_mb: 16384,
+            },
+            gpus: vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 4070".to_string(),
+                memory_mb: 12288,
+                memory_free_mb: Some(10240),
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: true,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            }],
+            best_acceleration_tier: AccelerationTier::Cuda,
+        };
+
+        let first = scheduler.select_engine(&resources, None).await.unwrap();
+        assert_eq!(first.backend_id(), "cuda134");
+
+        // 模拟瞬态或历史故障把唯一引擎标记不合规
+        let fallback = scheduler
+            .handle_engine_failure(&first, DowngradeReason::GpuDriverOutdated, &resources)
+            .await;
+        assert!(fallback.is_none());
+        // 裸 select_engine 仍保持跳过黑名单的语义
+        assert!(scheduler.select_engine(&resources, None).await.is_err());
+
+        // 顶层启服入口 select_engine_with_recovery 必须清空黑名单并恢复选中唯一引擎
+        let recovered = scheduler
+            .select_engine_with_recovery(&resources, Some("cuda134"))
+            .await
+            .expect("单引擎被黑名单锁死时，顶层启服必须自动恢复选中");
+        assert_eq!(recovered.backend_id(), "cuda134");
+        assert!(!scheduler.has_degradation_or_blacklist().await);
+    }
+
+    /// 双引擎场景下 CUDA 被拉黑但 Vulkan 可用时，select_engine_with_recovery 必须保留降级到 Vulkan，不得清空黑名单
+    #[tokio::test]
+    async fn test_select_engine_with_recovery_preserves_fallback_when_alternative_exists() {
+        use crate::hardware::{CpuInfo, GpuInfo, GpuVendor, MemoryInfo};
+
+        let tmp = TempDir::new().unwrap();
+        let bin_dir = tmp.path().to_path_buf();
+        create_fake_engine(&bin_dir, "llama-b13673-bin-win-cuda-13.5-x64");
+        create_fake_engine(&bin_dir, "llama-b13673-bin-win-vulkan-x64");
+
+        let compliance = DriverComplianceService::new();
+        let scheduler = EngineScheduler::new(vec![bin_dir], compliance.clone());
+        let resources = SystemResources {
+            cpu: CpuInfo {
+                model: "Test CPU".to_string(),
+                cores: 8,
+                threads: 16,
+                speed_mhz: 3600,
+                has_avx2: true,
+                has_avx: true,
+                has_fma: true,
+            },
+            memory: MemoryInfo {
+                total_mb: 32768,
+                available_mb: 16384,
+            },
+            gpus: vec![GpuInfo {
+                name: "NVIDIA GeForce RTX 4070".to_string(),
+                memory_mb: 12288,
+                memory_free_mb: Some(10240),
+                vendor: GpuVendor::Nvidia,
+                is_integrated: false,
+                supports_cuda: true,
+                supports_vulkan: true,
+                supports_hip: false,
+                supports_metal: false,
+                supports_sycl: false,
+            }],
+            best_acceleration_tier: AccelerationTier::Cuda,
+        };
+
+        let cuda = scheduler.select_engine(&resources, None).await.unwrap();
+        let fallback = scheduler
+            .handle_engine_failure(&cuda, DowngradeReason::GpuDriverOutdated, &resources)
+            .await
+            .unwrap();
+        assert_eq!(fallback.tier, AccelerationTier::Vulkan);
+
+        let next = scheduler
+            .select_engine_with_recovery(&resources, None)
+            .await
+            .unwrap();
+        assert_eq!(next.tier, AccelerationTier::Vulkan, "存在可用 Vulkan 备选时不得清空 CUDA 降级记录");
+        assert!(scheduler.has_degradation_or_blacklist().await);
     }
 }

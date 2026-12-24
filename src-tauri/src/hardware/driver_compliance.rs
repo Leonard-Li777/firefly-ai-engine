@@ -132,6 +132,12 @@ impl DriverComplianceService {
         guard.get(&key).map(|r| !r.compliant).unwrap_or(false)
     }
 
+    /// 检查是否存在任意被标记不合规的二进制缓存
+    pub async fn has_non_compliant(&self) -> bool {
+        let guard = self.non_compliant_binaries.lock().await;
+        guard.values().any(|r| !r.compliant)
+    }
+
     /// 清除合规性缓存
     pub async fn clear_cache(&self) {
         let mut guard = self.non_compliant_binaries.lock().await;
@@ -164,12 +170,19 @@ impl DriverComplianceService {
             return Some(DowngradeReason::GpuOom);
         }
 
-        // 驱动版本问题
-        if lower.contains("cuda error")
+        // 驱动版本 / GPU 架构不兼容问题
+        // @pitfall: 严禁使用裸 `cuda error` 宽泛匹配；运行期 CUDA 异常（如 illegal memory access、
+        // launch timed out / Windows TDR、unspecified launch failure、device-side assert）不是驱动过旧，
+        // 误判为 GpuDriverOutdated 会触发 mark_non_compliant 永久拉黑唯一已安装引擎，详见 2026-12-24 线上事故
+        if lower.contains("driver version is insufficient")
             || lower.contains("driver version insufficient")
+            || lower.contains("insufficient driver")
+            || lower.contains("cudaerrorinsufficientdriver")
             || lower.contains("nvml driver")
             || lower.contains("no kernel image is available")
-            || lower.contains("insufficient driver")
+            || lower.contains("unsupported ptx version")
+            || lower.contains("ptx was compiled with an unsupported toolchain")
+            || lower.contains("forward compatibility was attempted on non supported hw")
         {
             return Some(DowngradeReason::GpuDriverOutdated);
         }
@@ -674,6 +687,33 @@ mod tests {
             DriverComplianceService::classify_error("NVML driver/library version mismatch"),
             Some(DowngradeReason::GpuDriverOutdated)
         );
+        assert_eq!(
+            DriverComplianceService::classify_error("cudaErrorInsufficientDriver: CUDA driver version is insufficient"),
+            Some(DowngradeReason::GpuDriverOutdated)
+        );
+        assert_eq!(
+            DriverComplianceService::classify_error("the provided PTX was compiled with an unsupported toolchain"),
+            Some(DowngradeReason::GpuDriverOutdated)
+        );
+    }
+
+    /// 回归测试（2026-12-24 线上事故）：运行期泛化 CUDA error（非法访存/TDR 超时/核函数断言）绝不得误判为 GpuDriverOutdated
+    #[test]
+    fn classify_runtime_cuda_errors_do_not_misclassify_as_driver_outdated() {
+        for line in [
+            "CUDA error: an illegal memory access was encountered",
+            "CUDA error: the launch timed out and was terminated",
+            "CUDA error: unspecified launch failure",
+            "ggml_cuda_op_mul_mat: CUDA error: device-side assert triggered",
+            "CUDA error: invalid argument",
+        ] {
+            assert_eq!(
+                DriverComplianceService::classify_error(line),
+                None,
+                "运行期 CUDA 异常不应误判为驱动过旧: {}",
+                line
+            );
+        }
     }
 
     /// CPU 指令集缺失（0xC000001D 非法指令）→ CpuInstructionUnsupported
@@ -849,6 +889,7 @@ mod tests {
     #[tokio::test]
     async fn mark_and_query_non_compliant_state() {
         let svc = DriverComplianceService::new();
+        assert!(!svc.has_non_compliant().await);
         assert!(!svc.is_non_compliant("C:\\engines\\cuda\\llama-server.exe").await);
 
         svc.mark_non_compliant(
@@ -857,10 +898,12 @@ mod tests {
             Some("NVIDIA GeForce GTX 1060".to_string()),
         )
         .await;
+        assert!(svc.has_non_compliant().await);
         // 正反斜杠与大小写归一后仍应命中
         assert!(svc.is_non_compliant("c:/engines/CUDA/llama-server.exe").await);
 
         svc.clear_cache().await;
+        assert!(!svc.has_non_compliant().await);
         assert!(!svc.is_non_compliant("C:\\engines\\cuda\\llama-server.exe").await);
     }
 

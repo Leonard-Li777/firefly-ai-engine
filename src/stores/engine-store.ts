@@ -1305,7 +1305,10 @@ export function resolveEngineErrorView(input: ResolveEngineErrorViewInput): Engi
       input.preflightReason === 'downloading')
   ) {
     category = 'engine_downloading'
-  } else if (isEngineMissingCode || (!hasInstalledEngine && errorCode === null)) {
+  } else if (
+    (isEngineMissingCode && (!hasInstalledEngine || errorCode !== 'ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE')) ||
+    (!hasInstalledEngine && errorCode === null)
+  ) {
     category = 'engine_missing'
   } else if (isModelDownloading && (isModelMissingCode || (!hasDownloadedModel && errorCode === null))) {
     category = 'model_downloading'

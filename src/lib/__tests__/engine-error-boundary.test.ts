@@ -99,6 +99,30 @@ describe('engine error boundary & i18n single exit', () => {
     expect(view.displayError).not.toContain('[I18N:')
   })
 
+  it('classifies ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE as generic when an engine is already installed', () => {
+    const installedView = resolveEngineErrorView({
+      rawError: '[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]',
+      isEngineDownloading: false,
+      hasInstalledEngine: true,
+      isModelDownloading: false,
+      hasDownloadedModel: true
+    })
+    expect(installedView.errorCode).toBe('ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE')
+    expect(installedView.category).toBe('generic')
+    expect(installedView.displayError).toBeTruthy()
+    expect(installedView.displayError).not.toContain('[I18N:')
+
+    const missingView = resolveEngineErrorView({
+      rawError: '[I18N:ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE]',
+      isEngineDownloading: false,
+      hasInstalledEngine: false,
+      isModelDownloading: false,
+      hasDownloadedModel: true
+    })
+    expect(missingView.errorCode).toBe('ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE')
+    expect(missingView.category).toBe('engine_missing')
+  })
+
   it('preserves storeError display regardless of rawStatus and re-translates on locale switch', async () => {
     // 模拟 Footer 在 rawStatus !== 'error' 但 storeError 有原始受控码时的展示行为
     const storeError = '[I18N:GUARD_MISSING_DLL]'

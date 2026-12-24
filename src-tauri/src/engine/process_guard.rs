@@ -473,6 +473,17 @@ pub(crate) fn decide_stderr_classified_action(
     }
 }
 
+/// 进程异常退出时是否允许将当前引擎二进制标记为不合规。
+///
+/// @pitfall: 进程进入 `ProcessStatus::Running` 后才崩溃说明二进制与驱动已通过启动与加载校验，
+/// 运行期崩溃严禁调用 `mark_non_compliant` 拉黑当前引擎（否则单引擎用户会被永久锁死为 `ENGINE_NOT_INSTALLED_OR_INCOMPATIBLE`）
+pub(crate) fn should_mark_non_compliant_on_exit(
+    was_running: bool,
+    reason: &DowngradeReason,
+) -> bool {
+    !was_running && reason.is_engine_incompatibility()
+}
+
 /// 同代运行期诊断槽提取辅助函数（仅当 `diag_gen == my_gen` 时生效）
 pub(crate) fn take_matching_diagnostic(
     slot: &mut Option<(u64, DowngradeReason, String)>,
@@ -1065,6 +1076,7 @@ impl ProcessGuard {
                         }
 
                         // 单次跃迁守卫
+                        let mut was_running_before_exit = false;
                         let transitioned = {
                             let mut s = status_clone.lock().await;
                             if !is_unexpected_exit(
@@ -1076,6 +1088,7 @@ impl ProcessGuard {
                                 false
                             } else {
                                 let was_running = *s == ProcessStatus::Running;
+                                was_running_before_exit = was_running;
                                 crashed_clone.store(true, Ordering::SeqCst);
                                 *s = ProcessStatus::Failed;
                                 let mut err = last_error_clone.lock().await;
@@ -1115,7 +1128,7 @@ impl ProcessGuard {
                                 .await;
 
                             if let Some((reason, msg)) = classified {
-                                if reason.is_engine_incompatibility() {
+                                if should_mark_non_compliant_on_exit(was_running_before_exit, &reason) {
                                     if let Some(ref eng) = engine_opt {
                                         let binary_str =
                                             eng.binary_path.to_string_lossy().to_string();
@@ -1239,24 +1252,28 @@ impl ProcessGuard {
     }
 
     /// 生成受控错误码（由 UI 层通过 t() 本地化展示，严禁后端硬编码中文）
+    /// 统一委托 `DriverComplianceService::classify_error` 作为单一事实源，杜绝裸 `cuda error` / `.dll` 误判
     fn friendly_error_message(raw: &str) -> String {
-        let lower = raw.to_lowercase();
-        if lower.contains("cuda out of memory")
-            || lower.contains("failed to allocate")
-            || lower.contains("out of memory")
-        {
-            "[I18N:GUARD_VRAM_OOM]".to_string()
-        } else if lower.contains("cuda error") || lower.contains("driver version insufficient") {
-            "[I18N:GUARD_NVIDIA_DRIVER_LOW]".to_string()
-        } else if lower.contains(".dll") || lower.contains("cannot find") {
-            "[I18N:GUARD_MISSING_DLL]".to_string()
-        } else if lower.contains("vulkan allocation failed") {
-            "[I18N:GUARD_VULKAN_OOM]".to_string()
-        } else {
-            format!(
-                "[I18N:GUARD_STARTUP_EXCEPTION|detail={}]",
-                &raw[..raw.len().min(120)]
-            )
+        match DriverComplianceService::classify_error(raw) {
+            Some(DowngradeReason::GpuOom) => {
+                let lower = raw.to_lowercase();
+                if lower.contains("vulkan") || lower.contains("vk_error") {
+                    "[I18N:GUARD_VULKAN_OOM]".to_string()
+                } else {
+                    "[I18N:GUARD_VRAM_OOM]".to_string()
+                }
+            }
+            Some(DowngradeReason::GpuDriverOutdated) => {
+                "[I18N:GUARD_NVIDIA_DRIVER_LOW]".to_string()
+            }
+            Some(DowngradeReason::DllMissing) => "[I18N:GUARD_MISSING_DLL]".to_string(),
+            Some(DowngradeReason::CpuInstructionUnsupported) => {
+                "[I18N:GUARD_ILLEGAL_INSTRUCTION]".to_string()
+            }
+            Some(DowngradeReason::Unknown) | None => {
+                let truncated: String = raw.chars().take(120).collect();
+                format!("[I18N:GUARD_STARTUP_EXCEPTION|detail={}]", truncated)
+            }
         }
     }
 
@@ -1749,6 +1766,46 @@ mod tests {
             decide_stderr_classified_action(&DowngradeReason::GpuOom, ProcessStatus::Failed),
             StderrClassifiedAction::Ignore
         );
+    }
+
+    /// 回归测试（2026-12-24 线上事故）：进程已进入 Running 后的运行期崩溃绝不可拉黑引擎二进制
+    #[test]
+    fn should_mark_non_compliant_on_exit_blocks_runtime_blacklisting() {
+        // 启动期（was_running = false）命中引擎不兼容原因允许拉黑
+        assert!(should_mark_non_compliant_on_exit(
+            false,
+            &DowngradeReason::GpuDriverOutdated
+        ));
+        assert!(should_mark_non_compliant_on_exit(
+            false,
+            &DowngradeReason::DllMissing
+        ));
+        assert!(should_mark_non_compliant_on_exit(
+            false,
+            &DowngradeReason::CpuInstructionUnsupported
+        ));
+        assert!(!should_mark_non_compliant_on_exit(
+            false,
+            &DowngradeReason::GpuOom
+        ));
+
+        // 运行期（was_running = true）无论何种原因都严禁拉黑已通过启动校验的引擎
+        assert!(!should_mark_non_compliant_on_exit(
+            true,
+            &DowngradeReason::GpuDriverOutdated
+        ));
+        assert!(!should_mark_non_compliant_on_exit(
+            true,
+            &DowngradeReason::DllMissing
+        ));
+        assert!(!should_mark_non_compliant_on_exit(
+            true,
+            &DowngradeReason::CpuInstructionUnsupported
+        ));
+        assert!(!should_mark_non_compliant_on_exit(
+            true,
+            &DowngradeReason::GpuOom
+        ));
     }
 
     /// 跨平台 OS 退出码与信号归因测试
