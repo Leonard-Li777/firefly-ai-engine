@@ -255,11 +255,309 @@ struct ExitReport {
     reaped: bool,
 }
 
+/// Windows CreateProcess 标志：以挂起主线程方式拉起子进程，确保先入 Job Object 再恢复执行
+#[cfg(windows)]
+const CREATE_SUSPENDED: u32 = 0x0000_0004;
+
+/// 进程注册表 5 态生命周期（`reserved → spawned → terminating → reaped` / `spawn_failed`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessLifecycleState {
+    Reserved,
+    Spawned,
+    Terminating,
+    Reaped,
+    SpawnFailed,
+}
+
+/// 持有引用保护的 Windows 进程句柄（挂起态打开，回收后 Drop 关闭，彻底免疫 PID 复用误杀）
+#[cfg(windows)]
+pub(crate) struct OwnedProcessHandle(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+unsafe impl Send for OwnedProcessHandle {}
+#[cfg(windows)]
+unsafe impl Sync for OwnedProcessHandle {}
+
+#[cfg(windows)]
+impl OwnedProcessHandle {
+    fn open(pid: u32) -> Option<Self> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        };
+        if pid == 0 {
+            return None;
+        }
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid);
+            if h.is_null() || h == INVALID_HANDLE_VALUE {
+                None
+            } else {
+                Some(OwnedProcessHandle(h))
+            }
+        }
+    }
+
+    fn terminate(&self) -> bool {
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+        unsafe { TerminateProcess(self.0, 1) != 0 }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for OwnedProcessHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+/// 恢复指定 PID 下所有挂起线程（配合 `CREATE_SUSPENDED → AssignProcessToJobObject → ResumeThread`）
+#[cfg(windows)]
+fn resume_process_threads(pid: u32) -> usize {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+    };
+
+    if pid == 0 {
+        return 0;
+    }
+
+    let mut resumed = 0usize;
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            return 0;
+        }
+
+        let mut entry: THREADENTRY32 = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        if Thread32First(snapshot, &mut entry) != 0 {
+            loop {
+                if entry.th32OwnerProcessID == pid {
+                    let th = OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID);
+                    if !th.is_null() && th != INVALID_HANDLE_VALUE {
+                        let prev = ResumeThread(th);
+                        if prev != u32::MAX {
+                            resumed += 1;
+                        }
+                        CloseHandle(th);
+                    }
+                }
+                if Thread32Next(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    resumed
+}
+
+// @pitfall: 必须通过自注册 ProcessRegistry 统一托管全部子进程并在 Windows 上先 CREATE_SUSPENDED 入 Job 再 ResumeThread | 禁改后果：手工罗列 guard 清单易漏杀 translation_guard 导致显存永久僵尸占用，先 spawn 后绑 Job 存在孙进程逃逸窗口 | 详见 docs/specs/unified-ram-vram-arbiter-and-scheduling-spec.md §3.4.3 / §6.4
+struct RegistryEntry {
+    slot: &'static str,
+    generation: u64,
+    state: ProcessLifecycleState,
+    pid: u32,
+    #[cfg(windows)]
+    job_handle: Option<Arc<OwnedJobHandle>>,
+    #[cfg(windows)]
+    proc_handle: Option<Arc<OwnedProcessHandle>>,
+}
+
+/// 自注册 RAII 进程注册表：从结构上消灭手工枚举 guard 漏杀与 PID 复用误杀
+pub struct ProcessRegistry {
+    guards: StdMutex<Vec<(&'static str, std::sync::Weak<ProcessGuard>)>>,
+    entries: StdMutex<std::collections::HashMap<u64, RegistryEntry>>,
+    next_entry_id: AtomicU64,
+}
+
+impl ProcessRegistry {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            guards: StdMutex::new(Vec::new()),
+            entries: StdMutex::new(std::collections::HashMap::new()),
+            next_entry_id: AtomicU64::new(1),
+        })
+    }
+
+    pub fn register_guard(&self, slot: &'static str, guard: &Arc<ProcessGuard>) {
+        let mut guards = self.guards.lock().unwrap_or_else(|e| e.into_inner());
+        guards.retain(|(_, w)| w.strong_count() > 0);
+        guards.push((slot, Arc::downgrade(guard)));
+    }
+
+    pub fn reserve(&self, slot: &'static str, generation: u64) -> u64 {
+        let id = self.next_entry_id.fetch_add(1, Ordering::SeqCst);
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.insert(
+            id,
+            RegistryEntry {
+                slot,
+                generation,
+                state: ProcessLifecycleState::Reserved,
+                pid: 0,
+                #[cfg(windows)]
+                job_handle: None,
+                #[cfg(windows)]
+                proc_handle: None,
+            },
+        );
+        id
+    }
+
+    pub fn mark_spawned(
+        &self,
+        entry_id: u64,
+        pid: u32,
+        #[cfg(windows)] job_handle: Option<Arc<OwnedJobHandle>>,
+        #[cfg(windows)] proc_handle: Option<Arc<OwnedProcessHandle>>,
+    ) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = entries.get_mut(&entry_id) {
+            entry.pid = pid;
+            entry.state = ProcessLifecycleState::Spawned;
+            #[cfg(windows)]
+            {
+                entry.job_handle = job_handle;
+                entry.proc_handle = proc_handle;
+            }
+        }
+    }
+
+    pub fn mark_spawn_failed(&self, entry_id: u64) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut entry) = entries.remove(&entry_id) {
+            entry.state = ProcessLifecycleState::SpawnFailed;
+        }
+    }
+
+    pub fn mark_terminating(&self, entry_id: u64) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = entries.get_mut(&entry_id) {
+            entry.state = ProcessLifecycleState::Terminating;
+        }
+    }
+
+    pub fn mark_reaped(&self, entry_id: u64) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mut entry) = entries.remove(&entry_id) {
+            entry.state = ProcessLifecycleState::Reaped;
+        }
+    }
+
+    /// 锁外快照遍历全量强杀：覆蓋所有自注册 ProcessGuard 及仍在途的句柄条目
+    pub fn force_kill_all_sync(&self) {
+        let live_guards: Vec<Arc<ProcessGuard>> = {
+            let mut guards = self.guards.lock().unwrap_or_else(|e| e.into_inner());
+            let mut live = Vec::with_capacity(guards.len());
+            guards.retain(|(_, weak)| {
+                if let Some(g) = weak.upgrade() {
+                    live.push(g);
+                    true
+                } else {
+                    false
+                }
+            });
+            live
+        };
+
+        for guard in &live_guards {
+            guard.force_kill_sync();
+        }
+
+        // 兜底强杀处于 spawn → attach 间隙中的活跃句柄条目（锁外执行）
+        #[cfg(windows)]
+        let entry_kills: Vec<(u32, Option<Arc<OwnedJobHandle>>, Option<Arc<OwnedProcessHandle>>)> = {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            entries
+                .values_mut()
+                .filter(|e| matches!(e.state, ProcessLifecycleState::Spawned | ProcessLifecycleState::Terminating))
+                .map(|e| {
+                    e.state = ProcessLifecycleState::Terminating;
+                    (e.pid, e.job_handle.clone(), e.proc_handle.clone())
+                })
+                .collect()
+        };
+        #[cfg(windows)]
+        for (pid, job, proc_h) in entry_kills {
+            let killed = job.as_ref().map(|j| j.terminate()).unwrap_or(false)
+                || proc_h.as_ref().map(|p| p.terminate()).unwrap_or(false);
+            if !killed && pid > 0 {
+                let _ = terminate_pid_sync(pid);
+            }
+        }
+
+        #[cfg(not(windows))]
+        let entry_pids: Vec<u32> = {
+            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            entries
+                .values_mut()
+                .filter(|e| matches!(e.state, ProcessLifecycleState::Spawned | ProcessLifecycleState::Terminating))
+                .map(|e| {
+                    e.state = ProcessLifecycleState::Terminating;
+                    e.pid
+                })
+                .collect()
+        };
+        #[cfg(not(windows))]
+        for pid in entry_pids {
+            if pid > 0 {
+                let _ = terminate_pid_sync(pid);
+            }
+        }
+    }
+
+    /// 锁外快照遍历刷盘全部自注册 ProcessGuard 日志
+    pub fn flush_all_logs_sync(&self, timeout: Duration) -> bool {
+        let live_guards: Vec<Arc<ProcessGuard>> = {
+            let guards = self.guards.lock().unwrap_or_else(|e| e.into_inner());
+            guards.iter().filter_map(|(_, w)| w.upgrade()).collect()
+        };
+        let mut all_ok = true;
+        for guard in &live_guards {
+            all_ok &= guard.flush_logs(timeout);
+        }
+        all_ok
+    }
+
+    pub fn registered_guard_count(&self) -> usize {
+        let guards = self.guards.lock().unwrap_or_else(|e| e.into_inner());
+        guards.iter().filter(|(_, w)| w.strong_count() > 0).count()
+    }
+
+    pub fn active_entry_count(&self) -> usize {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.len()
+    }
+
+    pub fn entry_state(&self, entry_id: u64) -> Option<ProcessLifecycleState> {
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries.get(&entry_id).map(|e| e.state)
+    }
+
+    pub fn registered_slots(&self) -> Vec<&'static str> {
+        let guards = self.guards.lock().unwrap_or_else(|e| e.into_inner());
+        guards
+            .iter()
+            .filter(|(_, w)| w.strong_count() > 0)
+            .map(|(slot, _)| *slot)
+            .collect()
+    }
+}
+
 /// 每代次独占的 Windows Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）
 ///
 /// 随 `RunningProcess` 代次管理：关闭或终结本代次 Job 不会影响其他并发 Worker。
 #[cfg(windows)]
-struct OwnedJobHandle(windows_sys::Win32::Foundation::HANDLE);
+pub(crate) struct OwnedJobHandle(windows_sys::Win32::Foundation::HANDLE);
 
 #[cfg(windows)]
 unsafe impl Send for OwnedJobHandle {}
@@ -268,21 +566,18 @@ unsafe impl Sync for OwnedJobHandle {}
 
 #[cfg(windows)]
 impl OwnedJobHandle {
-    fn create_and_assign(pid: u32) -> Option<Self> {
+    /// 先创建配置好 `KILL_ON_JOB_CLOSE` 的空 Job Object，供 `CREATE_SUSPENDED` 后立即绑定
+    fn create_empty() -> Option<Self> {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-            SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        };
-        use windows_sys::Win32::System::Threading::{
-            OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         };
 
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if job.is_null() || job == INVALID_HANDLE_VALUE {
-                warn!("创建代次 Windows Job Object 失败，回退锁内 PID 强杀");
+                warn!("创建代次 Windows Job Object 失败，回退句柄/PID 强杀");
                 return None;
             }
 
@@ -295,34 +590,54 @@ impl OwnedJobHandle {
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             );
             if set_ok == 0 {
-                warn!("配置代次 Windows Job Object KILL_ON_JOB_CLOSE 失败，回退锁内 PID 强杀");
+                warn!("配置代次 Windows Job Object KILL_ON_JOB_CLOSE 失败，回退句柄/PID 强杀");
                 CloseHandle(job);
                 return None;
             }
 
+            Some(OwnedJobHandle(job))
+        }
+    }
+
+    fn assign_pid(&self, pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE,
+        };
+
+        if pid == 0 {
+            return false;
+        }
+        unsafe {
             let proc_handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
             if proc_handle.is_null() || proc_handle == INVALID_HANDLE_VALUE {
                 warn!(
-                    "打开子进程 pid={} 句柄失败，无法绑定代次 Job Object，回退锁内 PID 强杀",
+                    "打开子进程 pid={} 句柄失败，无法绑定代次 Job Object，平滑回退句柄/PID 强杀",
                     pid
                 );
-                CloseHandle(job);
-                return None;
+                return false;
             }
-
-            let assign_ok = AssignProcessToJobObject(job, proc_handle);
+            let assign_ok = AssignProcessToJobObject(self.0, proc_handle);
             CloseHandle(proc_handle);
             if assign_ok == 0 {
                 warn!(
-                    "AssignProcessToJobObject(pid={}) 失败，平滑回退锁内 PID 强杀",
+                    "AssignProcessToJobObject(pid={}) 失败，平滑回退句柄/PID 强杀",
                     pid
                 );
-                CloseHandle(job);
-                return None;
+                return false;
             }
-
             debug!("已将子进程 pid={} 绑定至代次 Windows Job Object (KILL_ON_JOB_CLOSE)", pid);
-            Some(OwnedJobHandle(job))
+            true
+        }
+    }
+
+    fn create_and_assign(pid: u32) -> Option<Self> {
+        let job = Self::create_empty()?;
+        if job.assign_pid(pid) {
+            Some(job)
+        } else {
+            None
         }
     }
 
@@ -374,21 +689,29 @@ fn terminate_pid_sync(pid: u32) -> bool {
 struct RunningProcess {
     generation: u64,
     pid: u32,
+    registry_entry_id: Option<u64>,
     ctrl_tx: mpsc::UnboundedSender<MonitorControl>,
     exit_rx: watch::Receiver<Option<ExitReport>>,
     stdout_done_rx: watch::Receiver<bool>,
     stderr_done_rx: watch::Receiver<bool>,
     #[cfg(windows)]
-    job_handle: Option<OwnedJobHandle>,
+    job_handle: Option<Arc<OwnedJobHandle>>,
+    #[cfg(windows)]
+    proc_handle: Option<Arc<OwnedProcessHandle>>,
 }
 
 impl RunningProcess {
-    /// 锁内同步强杀当前代次子进程（优先 Windows Job Object，失败回退 PID 强杀）
+    /// 锁内同步强杀当前代次子进程（优先 Windows Job Object → 句柄强杀，失败回退 PID 强杀）
     fn kill_sync(&self) -> bool {
         #[cfg(windows)]
         {
             if let Some(ref job) = self.job_handle {
                 if job.terminate() {
+                    return true;
+                }
+            }
+            if let Some(ref proc_h) = self.proc_handle {
+                if proc_h.terminate() {
                     return true;
                 }
             }
@@ -530,6 +853,10 @@ pub struct ProcessGuard {
     log_buffer: Arc<Mutex<LogRingState>>,
     /// 日志落盘存储（可选，异步批量刷盘）
     log_store: Option<Arc<RuntimeLogStore>>,
+    /// 所属槽位名（用于 ProcessRegistry 自注册标识）
+    slot_name: &'static str,
+    /// 可选全局/协调器级自注册进程表
+    registry: Option<Arc<ProcessRegistry>>,
 }
 
 impl ProcessGuard {
@@ -542,6 +869,27 @@ impl ProcessGuard {
     /// `log_dir` 下的 `runtime.log` 会以 append 方式持久化子进程输出；构造时还会把
     /// 文件尾部（上一次会话，含崩溃现场）回灌进内存缓冲，使 UI 重启后仍能看到历史。
     pub fn new_with_log_dir(
+        compliance: Arc<DriverComplianceService>,
+        log_dir: Option<PathBuf>,
+    ) -> Arc<Self> {
+        Self::build_internal("unnamed", None, compliance, log_dir)
+    }
+
+    /// 构造并自动登记至 `ProcessRegistry`，确保 `force_kill_all_sync` / `flush_all_logs_sync` 永不遗漏
+    pub fn new_registered(
+        slot_name: &'static str,
+        registry: Arc<ProcessRegistry>,
+        compliance: Arc<DriverComplianceService>,
+        log_dir: Option<PathBuf>,
+    ) -> Arc<Self> {
+        let guard = Self::build_internal(slot_name, Some(registry.clone()), compliance, log_dir);
+        registry.register_guard(slot_name, &guard);
+        guard
+    }
+
+    fn build_internal(
+        slot_name: &'static str,
+        registry: Option<Arc<ProcessRegistry>>,
         compliance: Arc<DriverComplianceService>,
         log_dir: Option<PathBuf>,
     ) -> Arc<Self> {
@@ -583,6 +931,8 @@ impl ProcessGuard {
             current_engine: Mutex::new(None),
             log_buffer,
             log_store,
+            slot_name,
+            registry,
         })
     }
 
@@ -659,6 +1009,9 @@ impl ProcessGuard {
         self.generation.fetch_add(1, Ordering::SeqCst);
         let guard = self.lock_running();
         if let Some(ref rp) = *guard {
+            if let (Some(ref reg), Some(entry_id)) = (&self.registry, rp.registry_entry_id) {
+                reg.mark_terminating(entry_id);
+            }
             let _ = rp.kill_sync();
         }
     }
@@ -772,38 +1125,150 @@ impl ProcessGuard {
         cmd.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
-        // 抑制 llama-server 控制台窗口闪烁
-        crate::win_proc::apply_no_window(&mut cmd);
+        // 1) 先在 ProcessRegistry 占位（reserved → spawned / spawn_failed），再拉起子进程
+        let entry_id = self
+            .registry
+            .as_ref()
+            .map(|reg| reg.reserve(self.slot_name, my_gen));
 
-        let child = cmd
-            .spawn()
-            .map_err(|e| anyhow!("[I18N:GUARD_SPAWN_FAILED|detail={}]", e))?;
+        // 2) Windows 端：先建空 Job Object，再以 CREATE_NO_WINDOW | CREATE_SUSPENDED 挂起拉起，
+        //    立即 AssignProcessToJobObject 后无条件 ResumeThread（Assign 失败时也必须 Resume，严禁永久挂起）。
+        #[cfg(windows)]
+        let (child, pre_job_handle, pre_proc_handle) = {
+            let pending_job = OwnedJobHandle::create_empty().map(Arc::new);
+            cmd.creation_flags(crate::win_proc::CREATE_NO_WINDOW | CREATE_SUSPENDED);
+            let mut spawned = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    if let (Some(reg), Some(eid)) = (&self.registry, entry_id) {
+                        reg.mark_spawn_failed(eid);
+                    }
+                    return Err(anyhow!("[I18N:GUARD_SPAWN_FAILED|detail={}]", e));
+                }
+            };
+            let pid = spawned.id().unwrap_or(0);
+            let proc_handle = OwnedProcessHandle::open(pid).map(Arc::new);
+            let assigned_job = match pending_job {
+                Some(job) if pid > 0 && job.assign_pid(pid) => Some(job),
+                Some(_) => {
+                    warn!(
+                        "CREATE_SUSPENDED 后 AssignProcessToJobObject(pid={}) 失败，将继续 ResumeThread 并回退句柄/PID 强杀",
+                        pid
+                    );
+                    None
+                }
+                None => None,
+            };
+            // 无条件恢复主线程：无论 Job 绑定成功与否都绝不允许子进程停留在挂起态
+            let resumed = resume_process_threads(pid);
+            if resumed == 0 && pid > 0 {
+                warn!(
+                    "ResumeThread(pid={}) 未命中任何线程，立即终止子进程防永久挂起孤儿",
+                    pid
+                );
+                let _ = spawned.start_kill();
+                if let Some(ref ph) = proc_handle {
+                    let _ = ph.terminate();
+                }
+                if let (Some(reg), Some(eid)) = (&self.registry, entry_id) {
+                    reg.mark_spawn_failed(eid);
+                }
+                return Err(anyhow!(
+                    "[I18N:GUARD_SPAWN_FAILED|detail=ResumeThread returned 0 for pid {}]",
+                    pid
+                ));
+            }
+            if let (Some(reg), Some(eid)) = (&self.registry, entry_id) {
+                reg.mark_spawned(eid, pid, assigned_job.clone(), proc_handle.clone());
+            }
+            (spawned, assigned_job, proc_handle)
+        };
 
-        self.attach_child_locked(child, my_gen, Some(engine.clone()))
+        #[cfg(not(windows))]
+        let child = {
+            crate::win_proc::apply_no_window(&mut cmd);
+            let spawned = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    if let (Some(reg), Some(eid)) = (&self.registry, entry_id) {
+                        reg.mark_spawn_failed(eid);
+                    }
+                    return Err(anyhow!("[I18N:GUARD_SPAWN_FAILED|detail={}]", e));
+                }
+            };
+            let pid = spawned.id().unwrap_or(0);
+            if let (Some(reg), Some(eid)) = (&self.registry, entry_id) {
+                reg.mark_spawned(eid, pid);
+            }
+            spawned
+        };
+
+        #[cfg(windows)]
+        self.attach_child_with_handles_locked(
+            child,
+            my_gen,
+            Some(engine.clone()),
+            entry_id,
+            pre_job_handle,
+            pre_proc_handle,
+        )
+        .await;
+
+        #[cfg(not(windows))]
+        self.attach_child_with_handles_locked(child, my_gen, Some(engine.clone()), entry_id)
             .await;
 
         info!("llama-server 子进程已启动");
         Ok(())
     }
 
-    /// 将已派生的 `Child` 接入事件驱动监控协程、stdout/stderr 异步 reader 与 Windows 代次 Job Object。
-    /// 调用方必须持有 `self.lifecycle` 锁。
+    /// 兼容旧调用点/单测的入口：将已派生的 `Child` 接入事件驱动监控协程
+    #[allow(dead_code)]
     async fn attach_child_locked(
         self: &Arc<Self>,
-        mut child: Child,
+        child: Child,
         my_gen: u64,
         engine_opt: Option<InstalledEngine>,
     ) {
         let pid = child.id().unwrap_or(0);
-
-        // Windows 端默认启用每代次 Job Object（JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE），
-        // AssignProcessToJobObject 失败时记 warn 并平滑回退锁内 PID 强杀。
         #[cfg(windows)]
-        let job_handle = if pid > 0 {
-            OwnedJobHandle::create_and_assign(pid)
-        } else {
-            None
-        };
+        {
+            let job_handle = if pid > 0 {
+                OwnedJobHandle::create_and_assign(pid).map(Arc::new)
+            } else {
+                None
+            };
+            let proc_handle = OwnedProcessHandle::open(pid).map(Arc::new);
+            self.attach_child_with_handles_locked(
+                child,
+                my_gen,
+                engine_opt,
+                None,
+                job_handle,
+                proc_handle,
+            )
+            .await;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = pid;
+            self.attach_child_with_handles_locked(child, my_gen, engine_opt, None)
+                .await;
+        }
+    }
+
+    /// 将已派生的 `Child` 接入事件驱动监控协程、stdout/stderr 异步 reader 与 Windows 代次 Job Object。
+    /// 调用方必须持有 `self.lifecycle` 锁。
+    async fn attach_child_with_handles_locked(
+        self: &Arc<Self>,
+        mut child: Child,
+        my_gen: u64,
+        engine_opt: Option<InstalledEngine>,
+        registry_entry_id: Option<u64>,
+        #[cfg(windows)] job_handle: Option<Arc<OwnedJobHandle>>,
+        #[cfg(windows)] proc_handle: Option<Arc<OwnedProcessHandle>>,
+    ) {
+        let pid = child.id().unwrap_or(0);
 
         // 管道排空完成信号（watch 电平触发，不会丢失唤醒）
         let (stdout_done_tx, stdout_done_rx) = watch::channel(false);
@@ -965,17 +1430,21 @@ impl ProcessGuard {
             *running = Some(RunningProcess {
                 generation: my_gen,
                 pid,
+                registry_entry_id,
                 ctrl_tx,
                 exit_rx: exit_rx.clone(),
                 stdout_done_rx: stdout_done_rx.clone(),
                 stderr_done_rx: stderr_done_rx.clone(),
                 #[cfg(windows)]
                 job_handle,
+                #[cfg(windows)]
+                proc_handle,
             });
         }
 
         // 启动事件驱动监控协程：完全拥有 Child，严禁获取 self.lifecycle 锁，零轮询。
         let running_ref = self.running.clone();
+        let registry_clone = self.registry.clone();
         let status_clone = self.status.clone();
         let shutting_down_clone = self.shutting_down.clone();
         let last_error_clone = self.last_error.clone();
@@ -1026,7 +1495,7 @@ impl ProcessGuard {
             };
 
             // 严格退出顺序（防 PID 复用与无环锁序）：
-            // 1. child.wait() 已返回 -> 2. 短持 std::sync::Mutex 验 generation 并清记录 -> 3. 释锁 -> 4. 最后 drop(child)
+            // 1. child.wait() 已返回 -> 2. 短持 std::sync::Mutex 验 generation 并清记录 -> 3. 标记 ProcessRegistry reaped -> 4. 最后 drop(child)
             let reaped = exit_result.is_ok();
             let removed = {
                 let mut guard = running_ref.lock().unwrap_or_else(|e| e.into_inner());
@@ -1036,6 +1505,9 @@ impl ProcessGuard {
                     None
                 }
             };
+            if let (Some(ref reg), Some(eid)) = (&registry_clone, registry_entry_id) {
+                reg.mark_reaped(eid);
+            }
             // 在 running 锁外析构 RunningProcess（含 Windows OwnedJobHandle::CloseHandle）
             drop(removed);
             drop(child);
@@ -2088,6 +2560,95 @@ mod tests {
         assert_eq!(
             derive_error_code("Warning: fallback triggered"),
             "ENGINE_ERROR"
+        );
+    }
+
+    #[test]
+    fn process_registry_self_registers_all_five_slots_and_tracks_lifecycle_states() {
+        let registry = ProcessRegistry::new();
+        let compliance = DriverComplianceService::new();
+
+        let g_lang = ProcessGuard::new_registered("language", registry.clone(), compliance.clone(), None);
+        let g_emb = ProcessGuard::new_registered("embedding", registry.clone(), compliance.clone(), None);
+        let g_trans = ProcessGuard::new_registered("translation", registry.clone(), compliance.clone(), None);
+        let g_diff = ProcessGuard::new_registered("diffusion", registry.clone(), compliance.clone(), None);
+        let g_aud = ProcessGuard::new_registered("audio", registry.clone(), compliance, None);
+
+        assert_eq!(registry.registered_guard_count(), 5);
+        assert!(registry.flush_all_logs_sync(Duration::from_millis(200)));
+
+        // 5 态推进: Reserved -> Spawned -> Terminating -> Reaped
+        let entry_id = registry.reserve("translation", 1);
+        assert_eq!(registry.entry_state(entry_id), Some(ProcessLifecycleState::Reserved));
+        #[cfg(windows)]
+        registry.mark_spawned(entry_id, 4242, None, None);
+        #[cfg(not(windows))]
+        registry.mark_spawned(entry_id, 4242);
+        assert_eq!(registry.entry_state(entry_id), Some(ProcessLifecycleState::Spawned));
+        registry.mark_terminating(entry_id);
+        assert_eq!(registry.entry_state(entry_id), Some(ProcessLifecycleState::Terminating));
+        registry.mark_reaped(entry_id);
+        assert_eq!(registry.entry_state(entry_id), None);
+
+        // 失败分支: Reserved -> SpawnFailed (终态后自动移出活跃表)
+        let failed_id = registry.reserve("audio", 2);
+        assert_eq!(registry.entry_state(failed_id), Some(ProcessLifecycleState::Reserved));
+        registry.mark_spawn_failed(failed_id);
+        assert_eq!(registry.entry_state(failed_id), None);
+
+        // 保持 5 个 guard 在作用域内存活，确认 drop 前均在册
+        drop((g_lang, g_emb, g_trans, g_diff, g_aud));
+    }
+
+    #[tokio::test]
+    async fn process_guard_suspended_spawn_job_assign_resume_and_registry_force_kill() {
+        let registry = ProcessRegistry::new();
+        let compliance = DriverComplianceService::new();
+        let translation_guard = ProcessGuard::new_registered(
+            "translation",
+            registry.clone(),
+            compliance,
+            None,
+        );
+
+        #[cfg(windows)]
+        let (exe, args) = (
+            PathBuf::from("cmd.exe"),
+            vec![
+                "/C".to_string(),
+                "ping -n 30 127.0.0.1 >nul".to_string(),
+            ],
+        );
+        #[cfg(not(windows))]
+        let (exe, args) = (
+            PathBuf::from("/bin/sh"),
+            vec!["-c".to_string(), "sleep 30".to_string()],
+        );
+
+        let engine = InstalledEngine {
+            dir_name: "test-translation".to_string(),
+            binary_path: exe,
+            tier: crate::hardware::AccelerationTier::Cpu,
+            build_num: None,
+        };
+
+        translation_guard
+            .start(&engine, &args, &[])
+            .await
+            .expect("CREATE_SUSPENDED -> Job -> ResumeThread 应成功启动子进程");
+
+        assert!(translation_guard.is_running().await);
+
+        // 通过 ProcessRegistry::force_kill_all_sync 统一强杀，验证 translation 槽不会漏杀
+        registry.force_kill_all_sync();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while translation_guard.is_running().await && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            !translation_guard.is_running().await,
+            "force_kill_all_sync 应终止已入册的 translation_guard 子进程"
         );
     }
 }

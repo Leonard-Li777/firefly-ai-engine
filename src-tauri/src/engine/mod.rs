@@ -22,7 +22,8 @@ pub use param_builder::{
     AuxFileSpec, AuxFileValidationError, EngineParams, LaunchProfile, ModelInfo, ParamBuilder,
 };
 pub use process_guard::{
-    LogEntry, LogSnapshot, ProcessError, ProcessEvent, ProcessGuard, ProcessStatus, StopOutcome,
+    LogEntry, LogSnapshot, ProcessError, ProcessEvent, ProcessGuard, ProcessLifecycleState,
+    ProcessRegistry, ProcessStatus, StopOutcome,
 };
 pub use scheduler::{EngineScheduler, InstalledEngine};
 pub use wemm_runner::{
@@ -319,6 +320,8 @@ pub struct EngineCoordinator {
     language_cancel_token: Arc<tokio::sync::RwLock<tokio_util::sync::CancellationToken>>,
     /// 当前语言 Worker 实际生效的 LaunchProfile 快照（供 `restore_baseline` 成对捕获）
     pub active_launch_profile: Arc<Mutex<LaunchProfile>>,
+    /// 统一子进程自注册表（所有 ProcessGuard 构造期自动入册，停机/强杀与日志刷盘唯一真源）
+    pub process_registry: Arc<ProcessRegistry>,
     /// Named Model Broker 过期租约后台回收守护是否已启动（惰性单次启动）
     broker_reaper_started: Arc<AtomicBool>,
 }
@@ -345,17 +348,43 @@ impl EngineCoordinator {
         log_dir: Option<PathBuf>,
     ) -> Arc<Self> {
         let scheduler = Arc::new(EngineScheduler::new(bin_dirs.clone(), compliance.clone()));
-        let guard = ProcessGuard::new_with_log_dir(compliance.clone(), log_dir.clone());
+        let process_registry = ProcessRegistry::new();
+        let guard = ProcessGuard::new_registered(
+            "language",
+            process_registry.clone(),
+            compliance.clone(),
+            log_dir.clone(),
+        );
         let embedding_log_dir = log_dir.as_ref().map(|d| d.join("embedding"));
-        let embedding_guard = ProcessGuard::new_with_log_dir(compliance.clone(), embedding_log_dir);
+        let embedding_guard = ProcessGuard::new_registered(
+            "embedding",
+            process_registry.clone(),
+            compliance.clone(),
+            embedding_log_dir,
+        );
         let translation_log_dir = log_dir.as_ref().map(|d| d.join("translation"));
-        let translation_guard = ProcessGuard::new_with_log_dir(compliance.clone(), translation_log_dir);
+        let translation_guard = ProcessGuard::new_registered(
+            "translation",
+            process_registry.clone(),
+            compliance.clone(),
+            translation_log_dir,
+        );
         let arbiter = crate::hardware::VramArbiter::new();
         let wemm_runner = wemm_runner::WeMMRunner::new(arbiter.clone());
         let diff_log_dir = log_dir.as_ref().map(|d| d.join("diffusion"));
-        let diffusion_guard = ProcessGuard::new_with_log_dir(compliance.clone(), diff_log_dir);
+        let diffusion_guard = ProcessGuard::new_registered(
+            "diffusion",
+            process_registry.clone(),
+            compliance.clone(),
+            diff_log_dir,
+        );
         let aud_log_dir = log_dir.as_ref().map(|d| d.join("audio"));
-        let audio_guard = ProcessGuard::new_with_log_dir(compliance.clone(), aud_log_dir);
+        let audio_guard = ProcessGuard::new_registered(
+            "audio",
+            process_registry.clone(),
+            compliance.clone(),
+            aud_log_dir,
+        );
         let (status_broadcast, _) = tokio::sync::broadcast::channel(32);
         let (shutdown_tx, _) = tokio::sync::watch::channel(false);
         let instance_id = uuid::Uuid::new_v4().to_string();
@@ -404,6 +433,7 @@ impl EngineCoordinator {
                 tokio_util::sync::CancellationToken::new(),
             )),
             active_launch_profile: Arc::new(Mutex::new(LaunchProfile::default())),
+            process_registry,
             broker_reaper_started: Arc::new(AtomicBool::new(false)),
         });
 
@@ -501,23 +531,17 @@ impl EngineCoordinator {
     }
 
     /// 崩溃自愈守护任务
-    /// 同步强杀全部托管子进程（仅限本实例各 ProcessGuard 当前代次 Job Object / PID，
-    /// 供 S5 5 秒硬看门狗、runtime 关闭回退及退出兜底调用，严禁调用无差别 `kill_stale_llama_servers(None)`）
+    /// 同步强杀全部托管子进程（统一委派给 `ProcessRegistry` 自注册表遍历，
+    /// 供 S5 5 秒硬看门狗、runtime 关闭回退及退出兜底调用，严禁手写枚举或无差别 `kill_stale_llama_servers(None)`）
+    // @pitfall: 新增任何 ProcessGuard 必须经由 ProcessGuard::new_registered(..., process_registry, ...) 构造，
+    // 禁止在此处重新手写枚举，避免再次漏杀 translation_guard 或新增侧车子进程。
     pub fn force_kill_all_sync(&self) {
-        self.guard.force_kill_sync();
-        self.embedding_guard.force_kill_sync();
-        self.diffusion_guard.force_kill_sync();
-        self.audio_guard.force_kill_sync();
+        self.process_registry.force_kill_all_sync();
     }
 
-    /// 同步有界刷盘全部运行时日志存储（供 S5 优雅停机编排器调用）
+    /// 同步有界刷盘全部运行时日志存储（统一委派给 `ProcessRegistry` 遍历，供 S5 优雅停机编排器调用）
     pub fn flush_all_logs_sync(&self, timeout: Duration) -> bool {
-        let mut all_ok = true;
-        all_ok &= self.guard.flush_logs(timeout);
-        all_ok &= self.embedding_guard.flush_logs(timeout);
-        all_ok &= self.diffusion_guard.flush_logs(timeout);
-        all_ok &= self.audio_guard.flush_logs(timeout);
-        all_ok
+        self.process_registry.flush_all_logs_sync(timeout)
     }
 
     /// 后台崩溃自愈守护任务（事件驱动：先 `subscribe()` 再查状态，彻底移除 2s 轮询）。
