@@ -1380,8 +1380,14 @@ impl VramArbiter {
         })
     }
 
-    /// 获取对外暴露的状态快照
-    pub async fn get_status_snapshot(&self) -> ArbiterStatusSnapshot {
+    /// 获取对外暴露的状态快照，并附带真实探测到的整卡已用显存（MB）。
+    ///
+    /// - 当平台无真实硬件探针或探针未拿到有效预算（`!probe_supported || budget_mb == 0`）时，
+    ///   第二返回值严格为 `None`，避免将 `fallback_static_vram()` 的静态保底假值透出给 UI。
+    /// - 若单次探测超时但 `sample_budget_async()` 回退到了上一次真实历史快照（`stale = true`
+    ///   且 `budget_mb > 0`），仍沿用最近一次真实值，避免 UI 显存条因单次抖动瞬时归零闪烁；
+    ///   首次探测即超时且无历史快照时 `budget_bytes == 0`，严格返回 `None`。
+    pub async fn get_status_snapshot_with_real_usage(&self) -> (ArbiterStatusSnapshot, Option<u64>) {
         let phase = *self.current_phase.read().await;
         let eta_ms = if phase == ArbiterPhase::Swapping {
             *self.swapping_eta_ms.lock().await
@@ -1390,26 +1396,34 @@ impl VramArbiter {
         };
 
         let snap = self.sample_budget_async().await;
-        let (budget_mb, used_mb) = if snap.budget_bytes > 0 {
-            (
-                snap.budget_bytes / (1024 * 1024),
-                snap.current_usage_bytes / (1024 * 1024),
-            )
+        let b_mb = snap.budget_bytes / (1024 * 1024);
+        let (budget_mb, used_mb, real_used_mb) = if snap.probe_supported && b_mb > 0 {
+            let u_mb = snap.current_usage_bytes / (1024 * 1024);
+            (b_mb, u_mb, Some(u_mb))
         } else {
             let fb = fallback_static_vram();
             (
                 fb.budget_bytes / (1024 * 1024),
                 fb.current_usage_bytes / (1024 * 1024),
+                None,
             )
         };
 
-        ArbiterStatusSnapshot {
-            phase,
-            eta_ms,
-            queue_position: 0,
-            vram_budget_mb: budget_mb,
-            vram_used_mb: used_mb,
-        }
+        (
+            ArbiterStatusSnapshot {
+                phase,
+                eta_ms,
+                queue_position: 0,
+                vram_budget_mb: budget_mb,
+                vram_used_mb: used_mb,
+            },
+            real_used_mb,
+        )
+    }
+
+    /// 获取对外暴露的状态快照
+    pub async fn get_status_snapshot(&self) -> ArbiterStatusSnapshot {
+        self.get_status_snapshot_with_real_usage().await.0
     }
 }
 

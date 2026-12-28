@@ -914,8 +914,13 @@ impl EngineCoordinator {
             None
         };
 
+        let (arbiter_snapshot, real_vram_used_mb) =
+            self.arbiter.get_status_snapshot_with_real_usage().await;
+
         let mut hardware = hardware;
         hardware.current_tier = active_backend.clone();
+        // 实时覆写已用显存（不污染 15s hardware_cache），无真实探针时保持 None
+        hardware.used_vram_gb = real_vram_used_mb.map(|mb| (mb as f64) / 1024.0);
 
         let downgrade_info = self.compliance.get_downgrade_info().await;
 
@@ -952,14 +957,14 @@ impl EngineCoordinator {
             active_embedding_model,
             models_dir,
             port: active_port,
-            vram_usage_mb: None,
+            vram_usage_mb: real_vram_used_mb,
             hardware,
             downgrade_info,
             runtime_params,
             last_error,
             last_error_code,
             last_stderr_tail,
-            arbiter: Some(self.arbiter.get_status_snapshot().await),
+            arbiter: Some(arbiter_snapshot),
             wemm: self.wemm_runner.get_sse_summary().await,
         }
     }

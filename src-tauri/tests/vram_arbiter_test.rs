@@ -1,10 +1,16 @@
 // tests/vram_arbiter_test.rs
 // Issue 05: DXGI 动态水位与 VRAM Arbiter 预算租约仲裁器全契约测试
 
+use firefly_ai_engine_lib::hardware::platform_probe::{
+    compute_discrete_net_vram, now_unix_ms, ManagedProcessHandle, ManagedProcessSpec,
+    MemoryBudgetSnapshot, MemoryPressureCallback, MemoryPressureLevel, PlatformProbe,
+    ProbeConfidence, ProbeSource, ProbeSubscription, ResumeCallback, VramReclaimProof,
+};
 use firefly_ai_engine_lib::hardware::vram_arbiter::{
     query_dxgi_vram, ArbiterPhase, DxgiVramInfo, TaskPriority, VramArbiter,
     MIN_SAFETY_WATERMARK_BYTES,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 #[test]
@@ -115,4 +121,119 @@ async fn test_ac4_status_snapshot_and_metrics() {
     let swapping_snapshot = arbiter.get_status_snapshot().await;
     assert_eq!(swapping_snapshot.phase, ArbiterPhase::Swapping);
     assert_eq!(swapping_snapshot.eta_ms, 6000);
+}
+
+struct MockBudgetProbe {
+    probe_supported: bool,
+    budget_bytes: u64,
+    usage_bytes: u64,
+}
+
+impl PlatformProbe for MockBudgetProbe {
+    fn platform_name(&self) -> &'static str {
+        "windows-mock"
+    }
+
+    fn is_supported(&self) -> bool {
+        self.probe_supported
+    }
+
+    fn sample_budget(&self) -> MemoryBudgetSnapshot {
+        let (wm, net) = compute_discrete_net_vram(self.budget_bytes, self.usage_bytes);
+        MemoryBudgetSnapshot {
+            platform: "windows".to_string(),
+            probe_supported: self.probe_supported,
+            source: ProbeSource::Dxgi,
+            confidence: ProbeConfidence::High,
+            is_unified_memory: false,
+            budget_bytes: self.budget_bytes,
+            current_usage_bytes: self.usage_bytes,
+            safety_watermark_bytes: wm,
+            net_vram_bytes: net,
+            net_vram_mb: net / (1024 * 1024),
+            physical_vram_mb: self.budget_bytes / (1024 * 1024),
+            free_ram_mb: 16384,
+            pressure: MemoryPressureLevel::Normal,
+            sampled_at_ms: now_unix_ms(),
+            stale: false,
+        }
+    }
+
+    fn prove_reclaim(&self, _pids: &[u32]) -> VramReclaimProof {
+        VramReclaimProof {
+            process_tree_exited: true,
+            gpu_reclaim_observed: true,
+            consecutive_zero_samples: 2,
+            probe_valid: true,
+        }
+    }
+
+    fn spawn_managed(
+        &self,
+        _spec: &ManagedProcessSpec,
+    ) -> anyhow::Result<Box<dyn ManagedProcessHandle>> {
+        anyhow::bail!("unused in test")
+    }
+
+    fn on_resume(&self, _cb: ResumeCallback) -> anyhow::Result<ProbeSubscription> {
+        Ok(ProbeSubscription::noop())
+    }
+
+    fn on_memory_pressure(
+        &self,
+        _cb: MemoryPressureCallback,
+    ) -> anyhow::Result<ProbeSubscription> {
+        Ok(ProbeSubscription::noop())
+    }
+}
+
+#[tokio::test]
+async fn test_status_snapshot_with_real_usage_returns_probed_vram() {
+    let probe = Arc::new(MockBudgetProbe {
+        probe_supported: true,
+        budget_bytes: 12 * 1024 * 1024 * 1024,
+        usage_bytes: 9 * 1024 * 1024 * 1024,
+    });
+    let arbiter = VramArbiter::new_with_probe(Some(probe));
+
+    let (snapshot, real_used_mb) = arbiter.get_status_snapshot_with_real_usage().await;
+    assert_eq!(snapshot.vram_budget_mb, 12 * 1024);
+    assert_eq!(snapshot.vram_used_mb, 9 * 1024);
+    assert_eq!(real_used_mb, Some(9 * 1024));
+}
+
+#[tokio::test]
+async fn test_status_snapshot_with_real_usage_returns_none_without_probe() {
+    let arbiter = VramArbiter::new_with_probe(None);
+
+    let (snapshot, real_used_mb) = arbiter.get_status_snapshot_with_real_usage().await;
+    // 无探针时 arbiter 仍走静态保底，但 real_used_mb 严禁泄漏保底假值
+    assert!(snapshot.vram_budget_mb > 0);
+    assert_eq!(real_used_mb, None);
+}
+
+#[tokio::test]
+async fn test_status_snapshot_with_real_usage_returns_none_when_budget_is_zero() {
+    let probe = Arc::new(MockBudgetProbe {
+        probe_supported: true,
+        budget_bytes: 0,
+        usage_bytes: 0,
+    });
+    let arbiter = VramArbiter::new_with_probe(Some(probe));
+
+    let (_snapshot, real_used_mb) = arbiter.get_status_snapshot_with_real_usage().await;
+    assert_eq!(real_used_mb, None);
+}
+
+#[tokio::test]
+async fn test_status_snapshot_with_real_usage_returns_none_when_probe_unsupported() {
+    let probe = Arc::new(MockBudgetProbe {
+        probe_supported: false,
+        budget_bytes: 12 * 1024 * 1024 * 1024,
+        usage_bytes: 4 * 1024 * 1024 * 1024,
+    });
+    let arbiter = VramArbiter::new_with_probe(Some(probe));
+
+    let (_snapshot, real_used_mb) = arbiter.get_status_snapshot_with_real_usage().await;
+    assert_eq!(real_used_mb, None);
 }
