@@ -420,10 +420,14 @@ pub struct UpdateModelsDirReq {
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateParamsReq {
+    #[serde(alias = "nGpuLayers")]
     pub n_gpu_layers: Option<i32>,
     pub threads: Option<u32>,
+    #[serde(alias = "ctxSize", alias = "contextSize", alias = "contextWindow")]
     pub ctx_size: Option<u32>,
+    #[serde(alias = "batchSize")]
     pub batch_size: Option<u32>,
+    #[serde(alias = "ubatchSize")]
     pub ubatch_size: Option<u32>,
 }
 
@@ -2172,7 +2176,41 @@ async fn switch_engine(
         );
     }
 
-    // 2. 更新首选后端配置并持久化到磁盘
+    // 2. 串行化引擎切换并执行 500ms 排空与 prove_reclaim 校验（严禁在写入新配置前强杀或静默吞错）
+    let _switch_lock = state.coordinator.engine_switch_lock.lock().await;
+    let proc_status = state.coordinator.guard.status().await;
+    let was_running = proc_status == crate::engine::ProcessStatus::Running
+        || proc_status == crate::engine::ProcessStatus::Starting;
+    if was_running {
+        debug!("当前引擎服务运行中，执行 500ms 排空与显存回收校验后切换至新后端: {}", payload.backend);
+        if let Err(e) = state
+            .coordinator
+            .prepare_engine_switch(std::time::Duration::from_millis(500))
+            .await
+        {
+            let err_str = e.to_string();
+            warn!("切换后端前排空/回收失败: {}", err_str);
+            if err_str.contains("ERR_ENGINE_BUSY") {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "success": false,
+                        "code": "ERR_ENGINE_BUSY",
+                        "error": err_str
+                    })),
+                );
+            }
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({
+                    "success": false,
+                    "error": err_str
+                })),
+            );
+        }
+    }
+
+    // 3. 更新首选后端配置并持久化到磁盘
     {
         let mut config = state.coordinator.config.lock().await;
         config.preferred_backend = Some(payload.backend.clone());
@@ -2181,18 +2219,11 @@ async fn switch_engine(
         }
     }
 
-    // 3. 用户显式切换引擎，重置历史降级记录与合规性缓存
+    // 4. 用户显式切换引擎，重置历史降级记录与合规性缓存
     state.coordinator.scheduler.reset_degradation().await;
 
-    // 4. 若当前推理服务正在运行或正在启动，执行热重启以无缝切换到新引擎
-    let proc_status = state.coordinator.guard.status().await;
-    let res = if proc_status == crate::engine::ProcessStatus::Running || proc_status == crate::engine::ProcessStatus::Starting {
-        debug!("当前引擎服务运行中，正在热重启以切换至新后端: {}", payload.backend);
-        // 先停掉旧服务
-        if let Err(e) = state.coordinator.stop_service().await {
-            warn!("切换后端时停止旧服务失败: {}", e);
-        }
-        // 启动新服务（start_service 内部会根据最新的 preferred_backend 选取新引擎启动）
+    // 5. 若此前服务运行中，则以新后端重启；否则清除缓存待下次启动生效
+    let res = if was_running {
         if let Err(e) = state.coordinator.start_service().await {
             let err_msg = format!("[I18N:ENGINE_SWITCH_START_FAILED|detail={}]", e);
             error!("{}", err_msg);
@@ -6352,25 +6383,44 @@ async fn set_thinking_mode(
 }
 
 /// POST /api/engine/params
-/// 更新引擎运行时启动参数
+/// 更新引擎运行时启动参数并持久化（支持 `ctx_size=0` 清除覆写以恢复默认推荐窗口）
 async fn update_params(
     State(state): State<AppState>,
     Json(payload): Json<UpdateParamsReq>,
 ) -> impl IntoResponse {
     let mut config = state.coordinator.config.lock().await;
+    let data_dir = config.data_dir.clone();
 
     // 更新配置中的参数
     if let Some(layers) = payload.n_gpu_layers {
         config.custom_gpu_layers = Some(layers);
     }
     if let Some(ctx) = payload.ctx_size {
-        config.custom_context_window = Some(ctx);
+        config.custom_context_window = if ctx == 0 { None } else { Some(ctx) };
     }
 
-    debug!("更新引擎参数: gpu_layers={:?}, ctx_size={:?}",
-        payload.n_gpu_layers, payload.ctx_size);
+    let store = crate::config::ConfigStore::new(data_dir);
+    if let Err(e) = store.save(&config) {
+        error!("持久化引擎参数失败: {}", e);
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "success": false, "error": e.to_string() })),
+        );
+    }
 
-    Json(json!({ "success": true }))
+    debug!(
+        "更新并持久化引擎参数: gpu_layers={:?}, ctx_size={:?}",
+        payload.n_gpu_layers, config.custom_context_window
+    );
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "success": true,
+            "ctx_size": config.custom_context_window,
+            "n_gpu_layers": config.custom_gpu_layers,
+        })),
+    )
 }
 
 /// POST /api/models/params
@@ -7829,6 +7879,61 @@ struct BrokerCoexistenceQuery {
     target_model: Option<String>,
 }
 
+/// POST /api/model-broker/stop-translation
+/// 显式停机并经 `prove_reclaim` 回收独立翻译侧车显存（空闲 60s 后由 Desktop SubtitleRuntimeService 调用）
+async fn broker_stop_translation(State(state): State<AppState>) -> impl IntoResponse {
+    let coordinator = state.coordinator.clone();
+    match tokio::spawn(async move {
+        coordinator
+            .stop_translation_sidecar_with_reclaim(3, std::time::Duration::from_millis(500))
+            .await
+    })
+    .await
+    {
+        Ok(Ok(report)) => (
+            StatusCode::OK,
+            Json(json!({
+                "success": true,
+                "stopped": report.stopped,
+                "reclaimed": report.reclaimed,
+                "attempts": report.attempts,
+                "state": report.state,
+                "vramDeltaMb": report.vram_delta_mb,
+                "detail": report.detail,
+            })),
+        ),
+        Ok(Err(err)) => {
+            let status = StatusCode::from_u16(err.http_status_code())
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            let msg = err.to_string();
+            let code = if msg.contains("ERR_SUBTITLE_ACTIVE") {
+                "ERR_SUBTITLE_ACTIVE"
+            } else {
+                err.code()
+            };
+            (
+                status,
+                Json(json!({
+                    "success": false,
+                    "stopped": false,
+                    "reclaimed": false,
+                    "code": code,
+                    "error": msg,
+                })),
+            )
+        }
+        Err(join_err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "success": false,
+                "stopped": false,
+                "reclaimed": false,
+                "error": format!("stop-translation task failed: {}", join_err),
+            })),
+        ),
+    }
+}
+
 /// GET /api/engine/broker/coexistence
 /// 评估当前显存余量是否允许通用语言模型与翻译模型常驻共存（加载翻译模型后仍 >= 3GB 空闲）
 async fn broker_check_coexistence(
@@ -7993,6 +8098,7 @@ pub fn management_routes() -> Router<AppState> {
         .route("/api/engine/broker/release", post(broker_release_model_slot))
         .route("/api/engine/broker/status", get(broker_get_status))
         .route("/api/engine/broker/coexistence", get(broker_check_coexistence))
+        .route("/api/model-broker/stop-translation", post(broker_stop_translation))
         .route("/api/engine/logs", get(get_engine_logs))
         .route("/api/engine/logs/clear", post(clear_engine_logs))
         .route("/api/engine/list", get(engine_list))

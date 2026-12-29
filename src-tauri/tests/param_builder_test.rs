@@ -47,6 +47,8 @@ fn make_base_model(param_b: f64, size_gb: f64) -> ModelInfo {
         enable_draft: true,
         draft_max_tokens: None,
         context_window: None,
+        recommended_ctx: None,
+        supports_device_none: None,
         force_gpu_layers: None,
         force_batch_size: None,
         force_ubatch_size: None,
@@ -365,8 +367,8 @@ fn test_ac1_budget_fixed_overhead_deduction() {
     model.draft_size_gb = Some(1.25);
 
     let params = ParamBuilder::compute(&resources, &model, "cuda");
-    // 权重(4.0) + mmproj(0.85) + 视觉激活(0.35) + 草稿权重(1.25) + 计算缓冲(1.0) + 草稿缓冲(0.25) = 7.70
-    let expected_fixed = 4.0 + 0.85 + 0.35 + 1.25 + 1.0 + 0.25;
+    // 权重(4.0) + mmproj(0.85) + 视觉激活(0.35) + 草稿权重(1.25) + 计算缓冲(0.75, <=4.5GB) + 草稿缓冲(0.25) = 7.45
+    let expected_fixed = 4.0 + 0.85 + 0.35 + 1.25 + 0.75 + 0.25;
     assert!(
         (params.fixed_overhead_gb - expected_fixed).abs() < 0.05,
         "固定占用必须严格涵盖权重、伴随模型与缓冲，实际: {}, 预期: {}",
@@ -381,6 +383,7 @@ fn test_ac2_continuous_pressure_quantization_switch() {
     // 32K 上下文在 f16 下需求约为 1.8GB -> lambda = 1.8 / 1.0 = 1.8 > 0.8 -> 自动切换 q8_0
     let tight_res = make_test_resources(8 * 1024, None);
     let mut tight_model = make_base_model(7.0, 4.5);
+    tight_model.context_window = Some(32768);
     tight_model.gguf_meta = Some(GgufMetadata {
         arch: "qwen2".to_string(),
         n_layer: 28,
@@ -483,9 +486,19 @@ fn test_ac4_auto_context_ceiling_cap() {
         ..Default::default()
     });
 
-    let params = ParamBuilder::compute(&res, &model, "cuda");
+    // 1. 默认单槽且未指定 recommended_ctx 时，按 8192/slot 启动以节省 KV 显存（AC-1）
+    let default_params = ParamBuilder::compute(&res, &model, "cuda");
     assert_eq!(
-        params.ctx_size, 65536,
+        default_params.ctx_size, 8192,
+        "默认未配置 recommended_ctx 时单槽上下文应收缩为 8192，而非无脑撑满 65536"
+    );
+
+    // 2. 即使配置超高 recommended_ctx * parallel，自动推导上下文上限仍必须产品级封顶于 65536
+    model.recommended_ctx = Some(32768);
+    model.parallel = Some(4);
+    let capped_params = ParamBuilder::compute(&res, &model, "cuda");
+    assert_eq!(
+        capped_params.ctx_size, 65536,
         "自动推导上下文上限必须产品级封顶于 65536，不得无脑顶到 131072 或 262144"
     );
 }

@@ -254,6 +254,16 @@ pub struct EngineParams {
 }
 
 impl EngineParams {
+    /// 计算在当前 `ctx_size` 与下限不变量（`total_ctx >= parallel * 2048`）下实际生效的并发槽位数
+    pub fn effective_parallel(&self, requested_parallel: u32) -> u32 {
+        ParamBuilder::clamp_total_ctx_and_parallel(
+            self.ctx_size,
+            requested_parallel,
+            self.max_train_ctx.max(self.ctx_size),
+        )
+        .1
+    }
+
     /// 转换为前端所需的推荐参数 JSON 结构（对应 RuntimeParams）
     pub fn to_recommended_json(&self) -> serde_json::Value {
         serde_json::json!({
@@ -264,7 +274,7 @@ impl EngineParams {
             "ubatch_size": self.ubatch_size,
             "cache_type_k": self.cache_type_k,
             "cache_type_v": self.cache_type_v,
-            "parallel": 1,
+            "parallel": self.effective_parallel(1),
             "enableVision": self.effective_enable_vision,
             "enableDraft": self.effective_enable_draft,
             "draftMaxTokens": 6
@@ -298,8 +308,10 @@ pub struct ModelInfo {
     /// 投机采样最大预测 token 步数（MTP/常规草稿默认 5；DSpark 草稿强制下限 15，
     /// 因其块扩散架构单次前向固定产出 15 个候选，低于该值会截断同一次计算的产出）
     pub draft_max_tokens: Option<u32>,
-    /// 用户指定上下文长度（None = 自动）
+    /// 用户指定上下文长度（per-slot 语义，None = 自动）
     pub context_window: Option<u32>,
+    /// 模型单槽推荐上下文窗口（None = 默认 8192；总窗按 recommended_ctx * parallel 折算）
+    pub recommended_ctx: Option<u32>,
     /// 用户强制 GPU 层数（None = 自动）
     pub force_gpu_layers: Option<i32>,
     /// 用户强制批大小（None = 自动）
@@ -349,6 +361,8 @@ pub struct ModelInfo {
     pub gguf_meta: Option<crate::engine::gguf_parser::GgufMetadata>,
     /// llama-server 二进制支持特性能力标志
     pub server_flags: Option<crate::engine::flag_detector::ServerFeatureFlags>,
+    /// 底层 llama-server 是否支持 `--device none`（None 默认 true；旧构建显式 false 时回退 `-ngl 0`）
+    pub supports_device_none: Option<bool>,
     /// 思考模式宽容 Jinja 模板路径（若需要注入 --chat-template-file）
     pub tolerant_template_path: Option<String>,
     /// 模型文件是否已在本地下载就绪
@@ -437,12 +451,54 @@ pub const COMPUTE_BUFFER_GB: f64 = 1.0;
 pub const COMPACT_KV_CTX_FLOOR: u32 = 4096;
 const COMPACT_KV_MAX_BYTES_PER_TOKEN: u64 = 64 * 1024;
 
-/// 自动推导上下文的产品上限
-///
-/// 历史 cap 直接取 `train_ctx.min(131072)`：只要可用显存 ≥7.3 GiB 就会一路顶到 131072，
-/// 12GB 级显卡配小模型必然被塞满长上下文。产品侧文件分析场景 64k 已远超实际需要，
-/// 故把自动推导上限收到 65536；用户显式指定时仍可突破（但须过预算闸）。
+/// 自动推导上下文的产品上限（多槽或高推荐窗场景总上下文硬封顶）
 pub const AUTO_CTX_CEILING: u32 = 65536;
+
+/// 默认单槽推荐上下文窗口（8192），避免 `< 8B` LLM 自动直冲 `65536` 造成 1.2GB+ 空闲 KV 显存虚胖
+pub const DEFAULT_RECOMMENDED_CTX_PER_SLOT: u32 = 8192;
+
+/// 单槽最小可用上下文下限（强制不变量：`total_ctx >= parallel_slots * MIN_CTX_PER_SLOT`）
+pub const MIN_CTX_PER_SLOT: u32 = 2048;
+
+/// 白名单模型默认前缀复用阈值（`--cache-reuse 256`）
+pub const DEFAULT_CACHE_REUSE_TOKENS: u32 = 256;
+
+/// 超长文档最大允许分块数（超过后直接返回可诊断终态跳过，防无限重试/毒药循环）
+pub const MAX_LONG_DOC_CHUNKS: u32 = 32;
+
+/// 超长文档终态跳过标准错误码（zero-poison，严禁重试）
+pub const DOC_EXCEEDS_MAX_CONTEXT_TERMINAL: &str = "DOC_EXCEEDS_MAX_CONTEXT_TERMINAL";
+
+/// 超长文档（> 单槽上下文）防毒化处置决策
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum LongDocHandlingDecision {
+    /// 请求在当前单槽上下文窗口内，直接放行
+    FitInWindow {
+        estimated_tokens: u32,
+        slot_ctx: u32,
+    },
+    /// 超过当前单槽窗口，走有界分块处理
+    Chunk {
+        estimated_tokens: u32,
+        slot_ctx: u32,
+        chunk_token_budget: u32,
+        chunk_count: u32,
+    },
+    /// 不支持分块但在预算与预训练窗口允许范围内，按需一次性扩窗
+    ExpandWindow {
+        estimated_tokens: u32,
+        target_ctx: u32,
+    },
+    /// 超过最大可承载范围，记录可诊断终态原因跳过（zero-poison，严禁陷入无限重试死循环）
+    TerminalSkip {
+        estimated_tokens: u32,
+        max_supported_ctx: u32,
+        reason_code: &'static str,
+        retryable: bool,
+        poison: bool,
+    },
+}
 
 /// 自动推导上下文的下限（低于此值模型基本不可用）
 pub const AUTO_CTX_FLOOR: u32 = 2048;
@@ -566,6 +622,167 @@ impl ParamBuilder {
         re_raise.replace_all(&cleaned, "").to_string()
     }
 
+    /// 校验并夹紧总上下文与并发槽位，强制维持不变量 `total_ctx >= effective_parallel * MIN_CTX_PER_SLOT (2048)`：
+    /// - vendored `llama.cpp` 的 `--ctx-size` 为全槽位总 KV 缓冲，运行时均分至 `--parallel` 个槽位；
+    /// - 当 `total_ctx < requested_parallel * 2048` 时，**优先缩减 `parallel_slots`** 至 `max(1, total_ctx / 2048)`，
+    ///   确保单槽永不低于 `2048`（仅当模型预训练上限本身 `< 2048` 时降为 `parallel = 1` 并按上限封顶）。
+    pub fn clamp_total_ctx_and_parallel(
+        desired_total_ctx: u32,
+        requested_parallel: u32,
+        max_allowed_ctx: u32,
+    ) -> (u32, u32) {
+        let req_parallel = requested_parallel.max(1);
+        let mut total_ctx = desired_total_ctx.min(max_allowed_ctx);
+        let min_required = req_parallel.saturating_mul(MIN_CTX_PER_SLOT);
+
+        if total_ctx < min_required {
+            // 优先缩减 parallel_slots，保证单槽 >= 2048
+            let reduced_parallel = (total_ctx / MIN_CTX_PER_SLOT).clamp(1, req_parallel);
+            // 若 max_allowed_ctx 允许容纳单槽下限且 desired_total_ctx 在缩减后仍不足单槽下限，按单槽下限回补
+            let reduced_min = reduced_parallel.saturating_mul(MIN_CTX_PER_SLOT);
+            if total_ctx < reduced_min && max_allowed_ctx >= reduced_min {
+                total_ctx = reduced_min;
+            }
+            (total_ctx, reduced_parallel)
+        } else {
+            (total_ctx, req_parallel)
+        }
+    }
+
+    /// 超长文档（> 单槽上下文）防毒化处置决策：
+    /// 优先分块；不允许分块时在预算/预训练上限内按需扩窗；仍超限或分块数超出有界上限时返回
+    /// 明确终态跳过（`retryable: false`, `poison: false`），严禁陷入无限重试死循环。
+    pub fn plan_long_document_handling(
+        estimated_tokens: u32,
+        slot_ctx: u32,
+        budget_ctx: u32,
+        max_train_ctx: u32,
+        allow_chunking: bool,
+    ) -> LongDocHandlingDecision {
+        let effective_slot_ctx = slot_ctx.max(1);
+        if estimated_tokens <= effective_slot_ctx {
+            return LongDocHandlingDecision::FitInWindow {
+                estimated_tokens,
+                slot_ctx: effective_slot_ctx,
+            };
+        }
+
+        if allow_chunking && effective_slot_ctx >= MIN_CTX_PER_SLOT {
+            // 每块预留 25% 给系统提示词与输出空间，最低不低于 1024 token
+            let chunk_token_budget = (effective_slot_ctx.saturating_mul(3) / 4).max(1024);
+            let chunk_count = estimated_tokens.div_ceil(chunk_token_budget);
+            if chunk_count <= MAX_LONG_DOC_CHUNKS {
+                return LongDocHandlingDecision::Chunk {
+                    estimated_tokens,
+                    slot_ctx: effective_slot_ctx,
+                    chunk_token_budget,
+                    chunk_count,
+                };
+            }
+            return LongDocHandlingDecision::TerminalSkip {
+                estimated_tokens,
+                max_supported_ctx: chunk_token_budget.saturating_mul(MAX_LONG_DOC_CHUNKS),
+                reason_code: DOC_EXCEEDS_MAX_CONTEXT_TERMINAL,
+                retryable: false,
+                poison: false,
+            };
+        }
+
+        let max_expandable = budget_ctx.min(max_train_ctx).min(AUTO_CTX_CEILING);
+        if estimated_tokens <= max_expandable {
+            // 向上对齐至 256 步长，且不超过 max_expandable
+            let aligned = ((estimated_tokens + 255) / 256).saturating_mul(256).min(max_expandable);
+            return LongDocHandlingDecision::ExpandWindow {
+                estimated_tokens,
+                target_ctx: aligned.max(effective_slot_ctx),
+            };
+        }
+
+        LongDocHandlingDecision::TerminalSkip {
+            estimated_tokens,
+            max_supported_ctx: max_expandable,
+            reason_code: DOC_EXCEEDS_MAX_CONTEXT_TERMINAL,
+            retryable: false,
+            poison: false,
+        }
+    }
+
+    /// 判断当前模型是否命中 `--cache-reuse 256` 前缀复用白名单：
+    /// 仅对标准 Transformer KV 架构白名单启用，排除嵌入模型及 SSM/循环混合架构（防 KV 偏移不兼容）。
+    pub fn is_cache_reuse_whitelisted(model_info: Option<&ModelInfo>) -> bool {
+        let Some(info) = model_info else {
+            return false;
+        };
+        if info.is_embedding || info.is_multimodal {
+            return false;
+        }
+        if let Some(ref flags) = info.server_flags {
+            if !flags.supports_cache_reuse {
+                return false;
+            }
+        }
+        if info.is_minicpm5 || info.is_nanbeige4 {
+            return true;
+        }
+        let Some(ref meta) = info.gguf_meta else {
+            return false;
+        };
+        let arch = meta.arch.trim().to_lowercase();
+        if arch.is_empty() {
+            return false;
+        }
+        // 显式排除循环/SSM/混合非标准 KV 偏移架构
+        const EXCLUDED_ARCH_PREFIXES: &[&str] = &["mamba", "rwkv", "jamba", "lfm2", "qwen3next", "bamba"];
+        if EXCLUDED_ARCH_PREFIXES.iter().any(|ex| arch.starts_with(ex)) {
+            return false;
+        }
+        // 标准 Transformer 家族白名单
+        const WHITELIST_ARCH_PREFIXES: &[&str] = &[
+            "llama", "qwen2", "qwen3", "minicpm", "gemma", "mistral", "phi3",
+            "deepseek", "internlm", "chatglm", "hunyuan", "nanbeige", "baichuan", "yi",
+        ];
+        WHITELIST_ARCH_PREFIXES.iter().any(|wl| arch.starts_with(wl))
+    }
+
+    /// 构建纯 CPU Embedding Worker 启动参数：
+    /// - 现代构建支持 `--device` 时显式传 `--device none` 彻底阻断 CUDA/Vulkan 上下文显存占位；
+    /// - 底层构建不支持 `--device` 时回退 `-ngl 0`。
+    pub fn build_cpu_embedding_args(
+        port: u16,
+        model_path: &str,
+        model_alias: &str,
+        ctx_size: u32,
+        threads: u32,
+        supports_device_none: bool,
+    ) -> Vec<String> {
+        let mut args = vec![
+            "--port".to_string(),
+            port.to_string(),
+            "-m".to_string(),
+            model_path.to_string(),
+            "--alias".to_string(),
+            model_alias.to_string(),
+            "--embedding".to_string(),
+        ];
+        if supports_device_none {
+            args.extend([
+                "--device".to_string(),
+                "none".to_string(),
+                "--n-gpu-layers".to_string(),
+                "0".to_string(),
+            ]);
+        } else {
+            args.extend(["-ngl".to_string(), "0".to_string()]);
+        }
+        args.extend([
+            "-c".to_string(),
+            ctx_size.max(512).to_string(),
+            "--threads".to_string(),
+            threads.max(1).to_string(),
+        ]);
+        args
+    }
+
     /// 全介质统一内存物理预算求解器（第一性原理数学模型）
     fn solve_plan(
         resources: &SystemResources,
@@ -577,7 +794,20 @@ impl ParamBuilder {
         let total_layers = model.effective_layers();
         let model_size_gb = model.effective_size_gb();
         let raw_train_ctx = model.train_context_size();
-        let target_ctx = raw_train_ctx.min(AUTO_CTX_CEILING);
+        let requested_parallel = model.parallel.unwrap_or(1).max(1);
+        let per_slot_recommended = model
+            .recommended_ctx
+            .filter(|&c| c > 0)
+            .unwrap_or(DEFAULT_RECOMMENDED_CTX_PER_SLOT);
+        let auto_target_ctx = per_slot_recommended
+            .saturating_mul(requested_parallel)
+            .min(raw_train_ctx)
+            .min(AUTO_CTX_CEILING);
+        let target_ctx = if let Some(user_ctx) = model.context_window.filter(|&c| c > 0) {
+            user_ctx.saturating_mul(requested_parallel).min(raw_train_ctx)
+        } else {
+            auto_target_ctx
+        };
 
         let threads = Self::compute_threads(&resources.cpu);
 
@@ -825,19 +1055,36 @@ impl ParamBuilder {
             );
         }
 
-        let final_ctx = if let Some(user_ctx) = model.context_window {
-            let capped = user_ctx.clamp(512, raw_train_ctx).min(budget_ctx);
-            if capped < user_ctx {
+        let (final_ctx, _effective_parallel) = if let Some(user_ctx) = model.context_window.filter(|&c| c > 0) {
+            let user_total_ctx = user_ctx.saturating_mul(requested_parallel);
+            let capped = user_total_ctx.clamp(512, raw_train_ctx).min(budget_ctx);
+            if capped < user_total_ctx {
                 warn!(
-                    requested = user_ctx,
+                    requested = user_total_ctx,
                     granted = capped,
                     budget = budget_ctx,
+                    parallel = requested_parallel,
                     "用户指定的上下文长度超出显存/内存预算，已自动下调；可降低 KV 量化(q8_0)或关闭识图/草稿来释放显存"
                 );
             }
-            capped
+            if requested_parallel > 1 {
+                Self::clamp_total_ctx_and_parallel(capped, requested_parallel, budget_ctx.min(raw_train_ctx))
+            } else {
+                (capped, 1)
+            }
         } else {
-            budget_ctx.min(AUTO_CTX_CEILING)
+            let desired_auto_total = budget_ctx.min(auto_target_ctx);
+            let (clamped_total, eff_parallel) = Self::clamp_total_ctx_and_parallel(
+                desired_auto_total,
+                requested_parallel,
+                budget_ctx.min(raw_train_ctx).min(AUTO_CTX_CEILING),
+            );
+            // 若并发槽位被缩减，重新按缩减后的 parallel 夹紧总窗，避免多余显存虚胖
+            let re_target = per_slot_recommended
+                .saturating_mul(eff_parallel)
+                .min(raw_train_ctx)
+                .min(AUTO_CTX_CEILING);
+            (clamped_total.min(re_target), eff_parallel)
         };
 
         // 批处理大小与微批约束 (ubatch <= batch；CPU 模式严格封顶 128/64 防页面交换颠簸)
@@ -1177,6 +1424,8 @@ impl ParamBuilder {
         let flags = model_info.and_then(|i| i.server_flags.as_ref());
         let supports_alias = flags.map(|f| f.supports_alias).unwrap_or(true);
 
+        let supports_device_none = model_info.and_then(|i| i.supports_device_none).unwrap_or(true);
+
         // ── 嵌入向量服务模式（WeMM-Embedding 等高维修正专用）──
         if model_info.map(|i| i.is_embedding).unwrap_or(false) {
             args.push("--embedding".to_string());
@@ -1187,7 +1436,7 @@ impl ParamBuilder {
             if supports_alias {
                 args.extend(["--alias".to_string(), model_alias.to_string()]);
             }
-            Self::push_compute_args(&mut args, params, verbose);
+            Self::push_compute_args(&mut args, params, verbose, supports_device_none);
             return args;
         }
 
@@ -1248,10 +1497,24 @@ impl ParamBuilder {
             }
         }
 
-        // 单一来源上下文窗口 (--ctx-size)
-        let effective_ctx_size = launch_profile
+        // 单一来源上下文窗口 (--ctx-size) 与并发槽位 (--parallel)：强制满足 total_ctx >= parallel * 2048
+        let raw_ctx_size = launch_profile
             .and_then(|p| p.ctx_size)
             .unwrap_or(params.ctx_size);
+        let requested_parallel = launch_profile
+            .and_then(|p| p.parallel)
+            .or_else(|| model_info.and_then(|i| i.parallel))
+            .unwrap_or(1);
+        let max_allowed_ctx = if params.max_train_ctx > 0 {
+            params.max_train_ctx
+        } else {
+            raw_ctx_size
+        };
+        let (effective_ctx_size, parallel_slots) = Self::clamp_total_ctx_and_parallel(
+            raw_ctx_size,
+            requested_parallel,
+            max_allowed_ctx,
+        );
         args.extend([
             "--ctx-size".to_string(),
             effective_ctx_size.to_string(),
@@ -1297,15 +1560,19 @@ impl ParamBuilder {
             cache_v.to_string(),
         ]);
 
-        // 单一来源并发槽位 (--parallel)
-        let parallel_slots = launch_profile
-            .and_then(|p| p.parallel)
-            .or_else(|| model_info.and_then(|i| i.parallel))
-            .unwrap_or(1);
+        // 单一来源并发槽位 (--parallel)：已通过 total_ctx >= parallel * 2048 下限不变量夹紧
         args.extend([
             "--parallel".to_string(),
             parallel_slots.to_string(),
         ]);
+
+        // 前缀 KV 缓存复用（仅对白名单模型且 llama-server 支持 --cache-reuse 时启用）
+        if Self::is_cache_reuse_whitelisted(model_info) {
+            args.extend([
+                "--cache-reuse".to_string(),
+                DEFAULT_CACHE_REUSE_TOKENS.to_string(),
+            ]);
+        }
 
         // 单一来源重复惩罚 (--repeat-penalty)，严禁并列追加冲突参数
         let rep_penalty = launch_profile
@@ -1423,13 +1690,18 @@ impl ParamBuilder {
             }
         }
 
-        Self::push_compute_args(&mut args, params, verbose);
+        Self::push_compute_args(&mut args, params, verbose, supports_device_none);
 
         args
     }
 
     /// 追加「算力卸载 / 批处理」通用参数（语言模型与嵌入模型共用）
-    fn push_compute_args(args: &mut Vec<String>, params: &EngineParams, verbose: bool) {
+    fn push_compute_args(
+        args: &mut Vec<String>,
+        params: &EngineParams,
+        verbose: bool,
+        supports_device_none: bool,
+    ) {
         // Flash Attention
         if params.flash_attention {
             args.extend(["-fa".to_string(), "auto".to_string()]);
@@ -1442,10 +1714,14 @@ impl ParamBuilder {
             args.extend(["--verbose".to_string()]);
         }
 
-        // GPU 层数
+        // GPU 层数（纯 CPU 模式优先传 --device none，若底层构建不支持则回退 -ngl 0）
         if params.is_cpu_mode || params.gpu_layers == 0 {
-            args.extend(["--device".to_string(), "none".to_string()]);
-            args.extend(["--n-gpu-layers".to_string(), "0".to_string()]);
+            if supports_device_none {
+                args.extend(["--device".to_string(), "none".to_string()]);
+                args.extend(["--n-gpu-layers".to_string(), "0".to_string()]);
+            } else {
+                args.extend(["-ngl".to_string(), "0".to_string()]);
+            }
         } else {
             args.extend([
                 "--n-gpu-layers".to_string(),
@@ -1510,6 +1786,7 @@ mod tests {
             enable_draft: true,
             draft_max_tokens: Some(5),
             context_window: None,
+            recommended_ctx: None,
             force_gpu_layers: None,
             force_batch_size: None,
             force_ubatch_size: None,
@@ -1533,6 +1810,7 @@ mod tests {
             is_embedding: false,
             gguf_meta: None,
             server_flags: None,
+            supports_device_none: None,
             tolerant_template_path: None,
             is_downloaded: true,
         }
@@ -2045,6 +2323,16 @@ mod tests {
         let mut model = make_model(1.8, 1.35);
         model.repeat_penalty = Some(1.1);
         model.parallel = Some(4);
+        model.context_window = Some(8192);
+        model.gguf_meta = Some(crate::engine::GgufMetadata {
+            arch: "qwen2".to_string(),
+            n_layer: 24,
+            n_head: Some(16),
+            n_kv_head: 2,
+            head_dim: 64,
+            train_ctx: 32768,
+            ..Default::default()
+        });
         let params = ParamBuilder::compute(&resources, &model, "cuda");
 
         // 1. 字幕 Hy-MT3 启动档案：单一来源覆盖 --parallel 1 / --ctx-size 8192 / --repeat-penalty 1.05 / --jinja / --chat-template-file
@@ -2161,5 +2449,231 @@ mod tests {
         );
         let err2 = verify_launch_profile_aux_files(&missing_tok_profile).unwrap_err();
         assert_eq!(err2.error_code(), "model_aux_file_missing");
+    }
+
+    #[test]
+    fn test_ac1_sub_8b_default_ctx_8192_saves_over_1_2gb_kv_vram() {
+        // 典型 < 8B 模型（如 7B Q4_K_M, 32 层, 8 KV heads, head_dim=128, f16 KV）
+        let res = make_resources_with_dgpu(16 * 1024);
+        let mut model = make_model(7.0, 4.3);
+        let meta = crate::engine::gguf_parser::GgufMetadata {
+            arch: "qwen2".to_string(),
+            n_layer: 32,
+            n_head: Some(32),
+            n_kv_head: 8,
+            head_dim: 128,
+            train_ctx: 131072,
+            ..Default::default()
+        };
+        model.gguf_meta = Some(meta.clone());
+
+        let params = ParamBuilder::compute(&res, &model, "cuda");
+        assert_eq!(params.ctx_size, DEFAULT_RECOMMENDED_CTX_PER_SLOT);
+        assert_eq!(params.effective_parallel(1), 1);
+
+        // 对比 65536 基线与当前默认 ctx_size 的 KV 缓存显存占用
+        let kv_per_token =
+            ParamBuilder::compute_kv_cache_bytes_per_token(&meta, "f16", "f16", 32) as f64;
+        let baseline_65k_gb = (kv_per_token * 65536.0) / (1024.0 * 1024.0 * 1024.0);
+        let tuned_8k_gb = (kv_per_token * params.ctx_size as f64) / (1024.0 * 1024.0 * 1024.0);
+        let saved_gb = baseline_65k_gb - tuned_8k_gb;
+        assert!(
+            saved_gb >= 1.2,
+            "AC-1: <8B 模型默认启动 KV 显存节省必须 >= 1.2 GB (baseline={:.2} GB, tuned={:.2} GB, saved={:.2} GB)",
+            baseline_65k_gb,
+            tuned_8k_gb,
+            saved_gb
+        );
+    }
+
+    #[test]
+    fn test_parallel_slot_lower_bound_reduces_parallel_before_clamping_ctx() {
+        // 1. 预算 4096、parallel=4 时，应优先降 parallel 到 2，确保每槽 >= 2048
+        let (ctx, par) = ParamBuilder::clamp_total_ctx_and_parallel(4096, 4, 65536);
+        assert_eq!(par, 2);
+        assert_eq!(ctx, 4096);
+        assert!(ctx >= par * MIN_CTX_PER_SLOT);
+
+        // 2. 预算 1024、parallel=4 时，先降 parallel 到 1，再向上夹紧至 MIN_CTX_PER_SLOT (2048)
+        let (ctx_min, par_min) = ParamBuilder::clamp_total_ctx_and_parallel(1024, 4, 65536);
+        assert_eq!(par_min, 1);
+        assert_eq!(ctx_min, MIN_CTX_PER_SLOT);
+
+        // 3. 预算充裕时保持原 parallel 与 total_ctx
+        let (ctx_ok, par_ok) = ParamBuilder::clamp_total_ctx_and_parallel(32768, 4, 65536);
+        assert_eq!(par_ok, 4);
+        assert_eq!(ctx_ok, 32768);
+    }
+
+    #[test]
+    fn test_set_context_size_explicit_override_and_zero_reset() {
+        let res = make_resources_with_dgpu(24 * 1024);
+        let mut model = make_model(7.0, 4.3);
+        model.gguf_meta = Some(crate::engine::gguf_parser::GgufMetadata {
+            arch: "qwen2".to_string(),
+            n_layer: 28,
+            n_head: Some(28),
+            n_kv_head: 4,
+            head_dim: 128,
+            train_ctx: 131072,
+            ..Default::default()
+        });
+
+        // 显式 setContextSize = 32768
+        model.context_window = Some(32768);
+        let override_params = ParamBuilder::compute(&res, &model, "cuda");
+        assert_eq!(override_params.ctx_size, 32768);
+
+        // 重置为 None（或 0 过滤后）恢复默认 8192
+        model.context_window = None;
+        let reset_params = ParamBuilder::compute(&res, &model, "cuda");
+        assert_eq!(reset_params.ctx_size, DEFAULT_RECOMMENDED_CTX_PER_SLOT);
+    }
+
+    #[test]
+    fn test_long_document_handling_chunk_expand_and_zero_poison_terminal_skip() {
+        // 1. 文档在当前窗口内直接通过
+        assert_eq!(
+            ParamBuilder::plan_long_document_handling(6000, 8192, 65536, 131072, true),
+            LongDocHandlingDecision::FitInWindow {
+                estimated_tokens: 6000,
+                slot_ctx: 8192,
+            }
+        );
+
+        // 2. 文档 > 8192 但可切片在 MAX_LONG_DOC_CHUNKS 内 -> Chunk
+        let chunk_decision =
+            ParamBuilder::plan_long_document_handling(20_000, 8192, 65536, 131072, true);
+        match chunk_decision {
+            LongDocHandlingDecision::Chunk {
+                chunk_token_budget,
+                chunk_count,
+                ..
+            } => {
+                assert!(chunk_token_budget >= 1024);
+                assert!(chunk_count > 1 && chunk_count <= MAX_LONG_DOC_CHUNKS);
+            }
+            other => panic!("expected Chunk, got {:?}", other),
+        }
+
+        // 3. 不允许分块但预算允许扩容 -> ExpandWindow
+        let expand_decision =
+            ParamBuilder::plan_long_document_handling(40_000, 8192, 65536, 131072, false);
+        match expand_decision {
+            LongDocHandlingDecision::ExpandWindow { target_ctx, .. } => {
+                assert!(target_ctx >= 40_000 && target_ctx <= 65536);
+            }
+            other => panic!("expected ExpandWindow, got {:?}", other),
+        }
+
+        // 4. 超过模型最大训练上下文与切片上限 -> 零毒丸终态跳过，绝不无限重试
+        let terminal =
+            ParamBuilder::plan_long_document_handling(500_000, 8192, 16384, 16384, false);
+        assert_eq!(
+            terminal,
+            LongDocHandlingDecision::TerminalSkip {
+                estimated_tokens: 500_000,
+                max_supported_ctx: 16384,
+                reason_code: DOC_EXCEEDS_MAX_CONTEXT_TERMINAL,
+                retryable: false,
+                poison: false,
+            }
+        );
+    }
+
+    #[test]
+    fn test_cache_reuse_whitelist_and_exclusions() {
+        let mut qwen = make_model(7.0, 4.3);
+        qwen.gguf_meta = Some(crate::engine::gguf_parser::GgufMetadata {
+            arch: "qwen2".to_string(),
+            n_layer: 28,
+            n_kv_head: 4,
+            head_dim: 128,
+            train_ctx: 32768,
+            ..Default::default()
+        });
+        assert!(ParamBuilder::is_cache_reuse_whitelisted(Some(&qwen)));
+
+        // Embedding 模型排除
+        let mut emb = qwen.clone();
+        emb.is_embedding = true;
+        assert!(!ParamBuilder::is_cache_reuse_whitelisted(Some(&emb)));
+
+        // 多模态 VL 模型排除
+        let mut vl = qwen.clone();
+        vl.is_multimodal = true;
+        assert!(!ParamBuilder::is_cache_reuse_whitelisted(Some(&vl)));
+
+        // Mamba / 混合架构排除
+        let mut mamba = qwen.clone();
+        mamba.gguf_meta.as_mut().unwrap().arch = "mamba2".to_string();
+        assert!(!ParamBuilder::is_cache_reuse_whitelisted(Some(&mamba)));
+
+        // server_flags 明确不支持 --cache-reuse 时排除
+        let mut no_flag = qwen.clone();
+        no_flag.server_flags = Some(crate::engine::flag_detector::ServerFeatureFlags {
+            supports_cache_reuse: false,
+            ..Default::default()
+        });
+        assert!(!ParamBuilder::is_cache_reuse_whitelisted(Some(&no_flag)));
+
+        // 生成命令行参数包含 --cache-reuse 256
+        let res = make_resources_with_dgpu(16 * 1024);
+        let params = ParamBuilder::compute(&res, &qwen, "cuda");
+        let args = ParamBuilder::to_args(&params, 38401, "/models/qwen2.gguf", "qwen2", Some(&qwen));
+        let pos = args
+            .iter()
+            .position(|a| a == "--cache-reuse")
+            .expect("should emit --cache-reuse");
+        assert_eq!(args.get(pos + 1).map(String::as_str), Some("256"));
+    }
+
+    #[test]
+    fn test_cpu_embedding_args_device_none_with_ngl_0_fallback() {
+        let args_with_device = ParamBuilder::build_cpu_embedding_args(
+            38402,
+            "/models/bge-m3.gguf",
+            "bge-m3",
+            2048,
+            4,
+            true,
+        );
+        assert!(args_with_device.windows(2).any(|w| w == ["--device", "none"]));
+        assert!(args_with_device.windows(2).any(|w| w == ["--n-gpu-layers", "0"]));
+        assert!(args_with_device.iter().any(|a| a == "--embedding"));
+
+        let args_fallback = ParamBuilder::build_cpu_embedding_args(
+            38402,
+            "/models/bge-m3.gguf",
+            "bge-m3",
+            2048,
+            4,
+            false,
+        );
+        assert!(!args_fallback.iter().any(|a| a == "--device"));
+        assert!(args_fallback.windows(2).any(|w| w == ["-ngl", "0"]));
+    }
+
+    #[test]
+    fn test_dspark_vs_draft_path_mutually_exclusive_flags() {
+        let res = make_resources_with_dgpu(24 * 1024);
+        let mut model = make_model(7.0, 4.3);
+        model.draft_path = Some("/models/qwen-0.5b-draft.gguf".to_string());
+        model.dspark_path = None;
+        let params = ParamBuilder::compute(&res, &model, "cuda");
+        let args = ParamBuilder::to_args(&params, 38401, "/models/qwen-7b.gguf", "qwen-7b", Some(&model));
+        assert!(args.windows(2).any(|w| w == ["--model-draft", "/models/qwen-0.5b-draft.gguf"]));
+        assert!(args.windows(2).any(|w| w == ["--spec-type", "draft-mtp"]));
+
+        model.dspark_path = Some("/models/qwen-dspark.gguf".to_string());
+        model.draft_path = None;
+        let args_dspark =
+            ParamBuilder::to_args(&params, 38401, "/models/qwen-7b.gguf", "qwen-7b", Some(&model));
+        assert!(args_dspark
+            .windows(2)
+            .any(|w| w == ["--model-draft", "/models/qwen-dspark.gguf"]));
+        assert!(args_dspark
+            .windows(2)
+            .any(|w| w == ["--spec-type", "draft-dspark"]));
     }
 }

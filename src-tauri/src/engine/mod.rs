@@ -299,6 +299,16 @@ pub struct EngineCoordinator {
     pub translation_guard: Arc<ProcessGuard>,
     /// 当前在 Translation 侧车中运行的物理模型绝对路径
     pub running_translation_model: Arc<Mutex<Option<String>>>,
+    /// 翻译侧车生命周期状态机（含 `Stopping` 排他态与 `DegradedReclaimPending` 降级待回收态）
+    pub translation_lifecycle: Arc<Mutex<TranslationSidecarState>>,
+    /// 待回收证实的翻译侧车 PID（防止 `DegradedReclaimPending` 下重试误命空闲快速路径）
+    pending_reclaim_translation_pid: Arc<Mutex<Option<u32>>>,
+    /// 翻译侧车状态变更通知器（供新进 `P0` `admit` 串行短队列等待 `Stopping` 结束）
+    translation_state_notify: Arc<tokio::sync::Notify>,
+    /// 翻译侧车停机串行互斥锁（防并发 `stop-translation` 竞态）
+    translation_stop_lock: Arc<Mutex<()>>,
+    /// 引擎切换串行互斥锁（防并发 `POST /api/engine/switch` 交错写盘与启停竞态）
+    pub engine_switch_lock: Arc<Mutex<()>>,
     pub arbiter: Arc<crate::hardware::VramArbiter>,
     /// WeMM 影音深度增强常驻服务与 FocusJob 运行时管理器
     pub wemm_runner: Arc<wemm_runner::WeMMRunner>,
@@ -420,6 +430,11 @@ impl EngineCoordinator {
             embedding_watchdog_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             translation_guard,
             running_translation_model: Arc::new(Mutex::new(None)),
+            translation_lifecycle: Arc::new(Mutex::new(TranslationSidecarState::Idle)),
+            pending_reclaim_translation_pid: Arc::new(Mutex::new(None)),
+            translation_state_notify: Arc::new(tokio::sync::Notify::new()),
+            translation_stop_lock: Arc::new(Mutex::new(())),
+            engine_switch_lock: Arc::new(Mutex::new(())),
             arbiter,
             wemm_runner,
             diffusion_guard,
@@ -925,10 +940,13 @@ impl EngineCoordinator {
         let downgrade_info = self.compliance.get_downgrade_info().await;
 
         let runtime_params = if let Some(ref p) = *self.last_runtime_params.lock().await {
+            let effective_parallel = p.effective_parallel(1);
             Some(serde_json::json!({
                 "n_gpu_layers": p.gpu_layers,
                 "threads": p.threads,
                 "ctx_size": p.ctx_size,
+                "parallel": effective_parallel,
+                "per_slot_ctx_size": p.ctx_size / effective_parallel.max(1),
                 "batch_size": p.batch_size,
                 "ubatch_size": p.ubatch_size,
             }))
@@ -1352,6 +1370,59 @@ impl EngineCoordinator {
         Ok(())
     }
 
+    /// 切换引擎后端前执行 500ms 排空等待 + 租约与活跃请求检查 + `prove_reclaim` 校验。
+    /// 若仍有活跃租约、在途请求未排空或旧进程显存未完成物理回收，返回带 `ERR_ENGINE_BUSY` 的错误（HTTP 409）。
+    pub async fn prepare_engine_switch(&self, drain_timeout: Duration) -> anyhow::Result<()> {
+        if self.arbiter.model_broker().has_active_lease().await {
+            let holder = self
+                .arbiter
+                .model_broker()
+                .active_holder()
+                .await
+                .unwrap_or_else(|| "active_lease".to_string());
+            return Err(anyhow::anyhow!(
+                "ERR_ENGINE_BUSY: active model lease held during engine switch (holder={})",
+                holder
+            ));
+        }
+
+        // 先等待在途推理请求排空（默认 500ms）
+        self.drain_language_requests(drain_timeout).await;
+        if self.active_requests.load(Ordering::SeqCst) > 0 {
+            return Err(anyhow::anyhow!(
+                "ERR_ENGINE_BUSY: in-flight inference requests did not drain within {}ms",
+                drain_timeout.as_millis()
+            ));
+        }
+
+        let prev_pid = self.guard.current_pid().await;
+        self.stop_service().await?;
+
+        if let (Some(pid), Some(probe)) = (prev_pid, self.arbiter.probe()) {
+            let mut reclaimed = false;
+            for attempt in 1..=3u32 {
+                let probe_clone = probe.clone();
+                let proof = tokio::task::spawn_blocking(move || probe_clone.prove_reclaim(&[pid]))
+                    .await
+                    .map_err(|e| anyhow::anyhow!("ERR_ENGINE_BUSY: prove_reclaim join error: {}", e))?;
+                if proof.is_reclaimed() {
+                    reclaimed = true;
+                    break;
+                }
+                if attempt < 3 {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            }
+            if !reclaimed {
+                return Err(anyhow::anyhow!(
+                    "ERR_ENGINE_BUSY: previous engine pid={} VRAM not reclaimed yet",
+                    pid
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// 停止引擎子进程服务（带原子租约门禁：持 `operation_lock` 内检查活跃 `LlmModelSlotHeld` 租约或在途请求，杜绝 TOCTOU）
     pub async fn stop_service(&self) -> anyhow::Result<()> {
         let _op_lock = self.operation_lock.lock().await;
@@ -1536,7 +1607,199 @@ impl EngineCoordinator {
         let stop_res = self.translation_guard.stop().await;
         *self.running_translation_model.lock().await = None;
         self.proxy_state.unregister_worker(crate::server::proxy::Capability::Translation).await;
+        *self.translation_lifecycle.lock().await = TranslationSidecarState::Idle;
+        self.translation_state_notify.notify_waiters();
         stop_res
+    }
+
+    /// 等待翻译侧车 `Stopping` 排他态排空（供新进 `P0` `admit` 串行短队列等待；超时返回 409 `EngineBusy`）
+    pub async fn wait_for_translation_stop_drain(
+        &self,
+        timeout: Duration,
+    ) -> Result<(), crate::hardware::ModelBrokerError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.translation_state_notify.notified();
+            tokio::pin!(notified);
+            {
+                let state = self.translation_lifecycle.lock().await;
+                if *state != TranslationSidecarState::Stopping {
+                    return Ok(());
+                }
+                // 持锁期间显式注册 waiter，杜绝释放锁与 poll 之间的 Lost Wakeup
+                notified.as_mut().enable();
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(crate::hardware::ModelBrokerError::EngineBusy {
+                    holder: Some("translation_sidecar_stopping".to_string()),
+                    message: "translation sidecar is currently stopping; retry after reclaim completes".to_string(),
+                });
+            }
+            if tokio::time::timeout(remaining, notified).await.is_err() {
+                let state = self.translation_lifecycle.lock().await;
+                if *state != TranslationSidecarState::Stopping {
+                    return Ok(());
+                }
+                return Err(crate::hardware::ModelBrokerError::EngineBusy {
+                    holder: Some("translation_sidecar_stopping".to_string()),
+                    message: "translation sidecar did not finish stopping within drain timeout".to_string(),
+                });
+            }
+        }
+    }
+
+    /// 显式回收独立翻译侧车并执行有限退避 `prove_reclaim` 校验（供 `POST /api/model-broker/stop-translation` 调用）。
+    pub async fn stop_translation_sidecar_with_reclaim(
+        &self,
+        max_retries: u32,
+        retry_backoff: Duration,
+    ) -> Result<TranslationSidecarStopReport, crate::hardware::ModelBrokerError> {
+        let probe = self.arbiter.probe();
+        self.stop_translation_sidecar_with_probe(max_retries, retry_backoff, move |pid| {
+            let probe_opt = probe.clone();
+            async move {
+                if let Some(p) = probe_opt {
+                    match tokio::task::spawn_blocking(move || p.prove_reclaim(&[pid])).await {
+                        Ok(proof) => (proof.is_reclaimed(), None),
+                        Err(_) => (false, None),
+                    }
+                } else {
+                    (true, None)
+                }
+            }
+        })
+        .await
+    }
+
+    /// 带可注入探针闭包的翻译侧车回收核心实现（供生产探针与单元测试复用）
+    pub async fn stop_translation_sidecar_with_probe<F, Fut>(
+        &self,
+        max_retries: u32,
+        retry_backoff: Duration,
+        prove_fn: F,
+    ) -> Result<TranslationSidecarStopReport, crate::hardware::ModelBrokerError>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = (bool, Option<i64>)>,
+    {
+        self.stop_translation_sidecar_with_probe_inner(max_retries, retry_backoff, None, prove_fn)
+            .await
+    }
+
+    async fn stop_translation_sidecar_with_probe_inner<F, Fut>(
+        &self,
+        max_retries: u32,
+        retry_backoff: Duration,
+        pid_override: Option<u32>,
+        mut prove_fn: F,
+    ) -> Result<TranslationSidecarStopReport, crate::hardware::ModelBrokerError>
+    where
+        F: FnMut(u32) -> Fut,
+        Fut: std::future::Future<Output = (bool, Option<i64>)>,
+    {
+        let _stop_lock = self.translation_stop_lock.lock().await;
+
+        if self.arbiter.model_broker().has_active_lease().await {
+            let holder = self.arbiter.model_broker().active_holder().await;
+            let is_subtitle_holder = holder
+                .as_deref()
+                .map(|h| h.to_lowercase().contains("subtitle") || h.to_lowercase().contains("translation"))
+                .unwrap_or(false);
+            if is_subtitle_holder {
+                return Err(crate::hardware::ModelBrokerError::EngineBusy {
+                    holder,
+                    message: "ERR_SUBTITLE_ACTIVE: active subtitle translation lease refuses sidecar stop".to_string(),
+                });
+            }
+        }
+
+        let current_state = *self.translation_lifecycle.lock().await;
+        let saved_pending_pid = *self.pending_reclaim_translation_pid.lock().await;
+        let prev_pid = pid_override
+            .or(self.translation_guard.current_pid().await)
+            .or(saved_pending_pid);
+        let running_model_present = self.running_translation_model.lock().await.is_some();
+        let guard_status = self.translation_guard.status().await;
+
+        // 仅当状态为 Idle 且无待回收 PID / 无活跃进程时才走空闲快速路径；
+        // 若处于 DegradedReclaimPending，严禁跳过 prove_reclaim 伪造 reclaimed: true。
+        if current_state == TranslationSidecarState::Idle
+            && prev_pid.is_none()
+            && !running_model_present
+            && guard_status == ProcessStatus::Stopped
+        {
+            *self.translation_lifecycle.lock().await = TranslationSidecarState::Idle;
+            self.translation_state_notify.notify_waiters();
+            return Ok(TranslationSidecarStopReport {
+                stopped: true,
+                reclaimed: true,
+                attempts: 0,
+                state: TranslationSidecarState::Idle,
+                vram_delta_mb: Some(0),
+                detail: "translation sidecar already stopped".to_string(),
+            });
+        }
+
+        if let Some(pid) = prev_pid {
+            *self.pending_reclaim_translation_pid.lock().await = Some(pid);
+        }
+        *self.translation_lifecycle.lock().await = TranslationSidecarState::Stopping;
+
+        let stop_res = self.translation_guard.stop().await;
+        *self.running_translation_model.lock().await = None;
+        self.proxy_state
+            .unregister_worker(crate::server::proxy::Capability::Translation)
+            .await;
+
+        let retries = max_retries.max(1);
+        let mut reclaimed = false;
+        let mut attempts = 0u32;
+        let mut last_delta: Option<i64> = None;
+
+        if let Some(pid) = prev_pid {
+            for attempt in 1..=retries {
+                attempts = attempt;
+                let (ok, delta) = prove_fn(pid).await;
+                last_delta = delta;
+                if ok {
+                    reclaimed = true;
+                    break;
+                }
+                if attempt < retries && !retry_backoff.is_zero() {
+                    tokio::time::sleep(retry_backoff).await;
+                }
+            }
+        } else {
+            reclaimed = current_state != TranslationSidecarState::DegradedReclaimPending && stop_res.is_ok();
+        }
+
+        let final_state = if reclaimed {
+            *self.pending_reclaim_translation_pid.lock().await = None;
+            TranslationSidecarState::Idle
+        } else {
+            TranslationSidecarState::DegradedReclaimPending
+        };
+        *self.translation_lifecycle.lock().await = final_state;
+        self.translation_state_notify.notify_waiters();
+
+        let detail = if reclaimed {
+            "translation sidecar stopped and VRAM reclaimed".to_string()
+        } else {
+            format!(
+                "translation sidecar stopped but prove_reclaim remained false after {} attempt(s); keeping gpu:heavy lease placeholder",
+                attempts
+            )
+        };
+
+        Ok(TranslationSidecarStopReport {
+            stopped: stop_res.is_ok(),
+            reclaimed,
+            attempts,
+            state: final_state,
+            vram_delta_mb: last_delta,
+            detail,
+        })
     }
 
     /// 确保独立翻译侧车 Worker 运行（供显存余量 >= 3GB 时与主语言模型常驻共存）
@@ -1615,6 +1878,8 @@ impl EngineCoordinator {
             Ok(_) => {
                 self.translation_guard.mark_running().await;
                 *self.running_translation_model.lock().await = Some(model_str.clone());
+                *self.translation_lifecycle.lock().await = TranslationSidecarState::Running;
+                self.translation_state_notify.notify_waiters();
                 self.proxy_state.register_worker(
                     crate::server::proxy::Capability::Translation,
                     crate::server::proxy::WorkerSlot {
@@ -1640,6 +1905,8 @@ impl EngineCoordinator {
         req: crate::hardware::AcquireModelSlotRequest,
     ) -> Result<crate::hardware::AcquireModelSlotGrant, crate::hardware::ModelBrokerError> {
         self.ensure_broker_lease_reaper();
+        // 若翻译侧车正处于 Stopping 排他回收态，串行短队列等待其收敛（超时返回 409）
+        self.wait_for_translation_stop_drain(Duration::from_secs(3)).await?;
 
         let mut remaining_after_mt_mb: Option<u64> = None;
         if req.allow_coexist {
@@ -1933,16 +2200,19 @@ impl EngineCoordinator {
         let gateway_port = self.active_port.lock().await.unwrap_or(38400);
         let emb_internal_port = find_available_port(gateway_port + 2).await;
 
-        // 4. 构建启动参数：强制 --n-gpu-layers 0，--embedding
-        let args = vec![
-            "--port".to_string(), emb_internal_port.to_string(),
-            "-m".to_string(), model_str.clone(),
-            "--alias".to_string(), model_alias.clone(),
-            "--embedding".to_string(),
-            "--n-gpu-layers".to_string(), "0".to_string(),
-            "-c".to_string(), "2048".to_string(),
-            "--threads".to_string(), "4".to_string(),
-        ];
+        // 4. 构建纯 CPU Embedding 启动参数：优先 `--device none` + `--n-gpu-layers 0`（老版本不支持 `--device` 时自动回退仅 `-ngl 0`）
+        let engine_bin = selected_engine.binary_path.clone();
+        let supports_device_none = tokio::task::spawn_blocking(move || engine_supports_device_flag(&engine_bin))
+            .await
+            .unwrap_or(false);
+        let args = ParamBuilder::build_cpu_embedding_args(
+            emb_internal_port,
+            &model_str,
+            &model_alias,
+            2048,
+            4,
+            supports_device_none,
+        );
 
         tracing::debug!(
             "正在启动独立常驻 Embedding Worker: model={}, port={}",
@@ -2167,48 +2437,10 @@ impl EngineCoordinator {
             };
             let is_multimodal = detected_mmproj.is_some() || declared_multimodal == Some(true);
 
-            let detected_dspark = {
-                let parent_dir = model_path.parent();
-                all_ggufs.iter().find(|(p, name)| {
-                    let n_lower = name.to_lowercase();
-                    (n_lower.contains("dspark") || n_lower.contains("draft"))
-                        && !n_lower.contains("mmproj")
-                        && p.parent() == parent_dir
-                }).or_else(|| {
-                    // 跨仓库或子目录伴随模型回溯：
-                    // 提取主模型核心家族与版本前缀（精确剥离量化标签如 Q4_K_M / UD-Q4_K_XL，严禁误杀 Qwen / Qwen3.5 等前缀）
-                    let is_quant_tag = |seg: &str| {
-                        let s = seg.to_uppercase();
-                        (s.starts_with('Q') && s.chars().nth(1).map_or(false, |c| c.is_ascii_digit()))
-                            || (s.starts_with("IQ") && s.chars().nth(2).map_or(false, |c| c.is_ascii_digit()))
-                            || s == "UD"
-                            || s.starts_with("UD_")
-                            || s == "F16"
-                            || s == "F32"
-                            || s == "BF16"
-                            || s == "GGUF"
-                    };
-                    let stem_prefix = model_path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .map(|s| {
-                            let clean = s.split(':').next().unwrap_or(s);
-                            let parts: Vec<&str> = clean.split('-')
-                                .filter(|seg| !is_quant_tag(seg))
-                                .take(3)
-                                .collect();
-                            parts.join("-").to_lowercase()
-                        });
-                    all_ggufs.iter().find(|(p, name)| {
-                        let n_lower = name.to_lowercase();
-                        let is_accel = (n_lower.contains("dspark") || n_lower.contains("draft") || n_lower.contains("assistant"))
-                            && !n_lower.contains("mmproj");
-                        if !is_accel { return false; }
-                        // 仅检查伴随文件名称或其所在直接快照目录名，避免对祖先绝对路径做误判
-                        let local_scope = format!("{}/{}", p.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()).unwrap_or(""), name).to_lowercase();
-                        stem_prefix.as_ref().map_or(false, |prefix| !prefix.is_empty() && local_scope.contains(prefix))
-                    })
-                }).map(|(p, _)| p.to_string_lossy().to_string())
-            };
+            // 伴随加速模型严格分流：dspark_path 仅匹配 DSpark 模型，draft_path 仅匹配标准 Draft/MTP/Assistant 模型；
+            // 若伴随文件物理不存在则优雅降级为 None，绝不误传错旗标。
+            let (detected_dspark, detected_draft) =
+                classify_companion_draft_paths(&model_path, &all_ggufs);
 
             let model_size_gb = std::fs::metadata(&model_path)
                 .map(|m| m.len() as f64 / (1024.0 * 1024.0 * 1024.0))
@@ -2245,7 +2477,11 @@ impl EngineCoordinator {
             };
 
             let force_gpu_layers = user_model_params.as_ref().map(|p| p.n_gpu_layers).or(custom_layers);
-            let context_window = user_model_params.as_ref().map(|p| p.ctx_size).or(custom_ctx);
+            let context_window = user_model_params
+                .as_ref()
+                .map(|p| p.ctx_size)
+                .or(custom_ctx)
+                .filter(|&c| c > 0);
             let force_batch_size = user_model_params.as_ref().map(|p| p.batch_size);
             let force_ubatch_size = user_model_params.as_ref().map(|p| p.ubatch_size);
             let draft_max_tokens = user_model_params.as_ref().and_then(|p| p.draft_max_tokens);
@@ -2271,6 +2507,8 @@ impl EngineCoordinator {
                 enable_draft,
                 draft_max_tokens,
                 context_window,
+                recommended_ctx: None,
+                supports_device_none: None,
                 force_gpu_layers,
                 force_batch_size,
                 force_ubatch_size,
@@ -2281,9 +2519,15 @@ impl EngineCoordinator {
                 mmproj_path: detected_mmproj.clone(),
                 mmproj_size_gb: detected_mmproj.as_ref().and_then(|p| file_size_gb(p)),
                 dspark_path: detected_dspark.clone(),
-                draft_size_gb: detected_dspark.as_ref().and_then(|p| file_size_gb(p)),
-                draft_path: None,
-                draft_gguf_meta: detected_dspark.as_ref().and_then(|p| GgufMetadata::parse_file(p).ok()),
+                draft_size_gb: detected_dspark
+                    .as_ref()
+                    .or(detected_draft.as_ref())
+                    .and_then(|p| file_size_gb(p)),
+                draft_path: detected_draft.clone(),
+                draft_gguf_meta: detected_dspark
+                    .as_ref()
+                    .or(detected_draft.as_ref())
+                    .and_then(|p| GgufMetadata::parse_file(p).ok()),
                 cache_type_k: user_model_params.as_ref().map(|p| p.cache_type_k.clone()),
                 cache_type_v: user_model_params.as_ref().map(|p| p.cache_type_v.clone()),
                 parallel: user_model_params.as_ref().map(|p| p.parallel),
@@ -2307,7 +2551,11 @@ impl EngineCoordinator {
             let enable_vision = user_model_params.as_ref().and_then(|p| p.enable_vision).unwrap_or(true);
             let enable_draft = user_model_params.as_ref().and_then(|p| p.enable_draft).unwrap_or(true);
             let force_gpu_layers = user_model_params.as_ref().map(|p| p.n_gpu_layers).or(custom_layers);
-            let context_window = user_model_params.as_ref().map(|p| p.ctx_size).or(custom_ctx);
+            let context_window = user_model_params
+                .as_ref()
+                .map(|p| p.ctx_size)
+                .or(custom_ctx)
+                .filter(|&c| c > 0);
             let force_batch_size = user_model_params.as_ref().map(|p| p.batch_size);
             let force_ubatch_size = user_model_params.as_ref().map(|p| p.ubatch_size);
             let draft_max_tokens = user_model_params.as_ref().and_then(|p| p.draft_max_tokens);
@@ -2321,6 +2569,8 @@ impl EngineCoordinator {
                 enable_draft,
                 draft_max_tokens,
                 context_window,
+                recommended_ctx: None,
+                supports_device_none: None,
                 force_gpu_layers,
                 force_batch_size,
                 force_ubatch_size,
@@ -3637,4 +3887,355 @@ pub fn clean_image_cache_lru(cache_dir: &std::path::Path, max_bytes: u64) -> std
 
     tracing::debug!("[LRU 缓存清理] 成功回收临时图片占用: {} MB", deleted_bytes / (1024 * 1024));
     Ok(deleted_bytes)
+}
+
+/// 翻译侧车显存回收生命周期状态
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationSidecarState {
+    Idle,
+    Running,
+    Stopping,
+    DegradedReclaimPending,
+}
+
+/// `POST /api/model-broker/stop-translation` 执行结果
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationSidecarStopReport {
+    pub stopped: bool,
+    pub reclaimed: bool,
+    pub attempts: u32,
+    pub state: TranslationSidecarState,
+    pub vram_delta_mb: Option<i64>,
+    pub detail: String,
+}
+
+/// 严格分流伴随加速模型路径：`dspark_path`（仅 `dspark`）与 `draft_path`（`draft`/`mtp`/`assistant`），
+/// 并校验物理文件存在性，不存在时优雅降级为 `None`。
+pub fn classify_companion_draft_paths(
+    model_path: &std::path::Path,
+    all_ggufs: &[(PathBuf, String)],
+) -> (Option<String>, Option<String>) {
+    let parent_dir = model_path.parent();
+    let is_quant_tag = |seg: &str| {
+        let s = seg.to_uppercase();
+        (s.starts_with('Q') && s.chars().nth(1).map_or(false, |c| c.is_ascii_digit()))
+            || (s.starts_with("IQ") && s.chars().nth(2).map_or(false, |c| c.is_ascii_digit()))
+            || s == "UD"
+            || s.starts_with("UD_")
+            || s == "F16"
+            || s == "F32"
+            || s == "BF16"
+            || s == "GGUF"
+    };
+    let stem_prefix = model_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| {
+            let clean = s.split(':').next().unwrap_or(s);
+            let parts: Vec<&str> = clean
+                .split('-')
+                .filter(|seg| !is_quant_tag(seg))
+                .take(3)
+                .collect();
+            parts.join("-").to_lowercase()
+        });
+
+    let find_matching = |predicate: fn(&str) -> bool| -> Option<String> {
+        all_ggufs
+            .iter()
+            .find(|(p, name)| {
+                let n_lower = name.to_lowercase();
+                predicate(&n_lower)
+                    && !n_lower.contains("mmproj")
+                    && p != model_path
+                    && p.parent() == parent_dir
+                    && p.exists()
+            })
+            .or_else(|| {
+                all_ggufs.iter().find(|(p, name)| {
+                    let n_lower = name.to_lowercase();
+                    if !predicate(&n_lower) || n_lower.contains("mmproj") || p == model_path || !p.exists() {
+                        return false;
+                    }
+                    let local_scope = format!(
+                        "{}/{}",
+                        p.parent()
+                            .and_then(|d| d.file_name())
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(""),
+                        name
+                    )
+                    .to_lowercase();
+                    stem_prefix
+                        .as_ref()
+                        .map_or(false, |prefix| !prefix.is_empty() && local_scope.contains(prefix))
+                })
+            })
+            .map(|(p, _)| p.to_string_lossy().to_string())
+    };
+
+    let dspark_path = find_matching(|n| n.contains("dspark"));
+    let draft_path = find_matching(|n| {
+        !n.contains("dspark") && (n.contains("draft") || n.contains("mtp") || n.contains("assistant"))
+    });
+
+    (dspark_path, draft_path)
+}
+
+/// 探测给定 `llama-server` 二进制是否支持 `--device` 参数（结果按路径进程内缓存）。
+/// 老版本二进制不支持时返回 `false`，由调用方优雅回退仅 `--n-gpu-layers 0`。
+pub fn engine_supports_device_flag(engine_bin: &std::path::Path) -> bool {
+    use std::collections::HashMap;
+    use std::sync::{Mutex as StdMutex, OnceLock};
+
+    static CACHE: OnceLock<StdMutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| StdMutex::new(HashMap::new()));
+
+    if let Ok(guard) = cache.lock() {
+        if let Some(&cached) = guard.get(engine_bin) {
+            return cached;
+        }
+    }
+
+    let mut cmd = std::process::Command::new(engine_bin);
+    cmd.arg("--help");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    let supported = match cmd.output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            stdout.contains("--device") || stderr.contains("--device")
+        }
+        Err(_) => false,
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(engine_bin.to_path_buf(), supported);
+    }
+    supported
+}
+
+#[cfg(test)]
+mod lane_b_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    struct StubLangBackend;
+
+    impl crate::hardware::LanguageWorkerBackend for StubLangBackend {
+        async fn current_running_baseline(&self) -> Option<crate::hardware::RestoreBaseline> {
+            None
+        }
+
+        async fn default_general_baseline(&self) -> Option<crate::hardware::RestoreBaseline> {
+            None
+        }
+
+        fn in_flight_request_count(&self) -> usize {
+            0
+        }
+
+        async fn drain_in_flight_requests(&self, _timeout: Duration) {}
+
+        async fn stop_language_worker(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        async fn start_and_verify_language_worker(
+            &self,
+            target_model: &str,
+            _launch_profile: &LaunchProfile,
+            _is_temporary: bool,
+        ) -> Result<String, String> {
+            Ok(target_model.to_string())
+        }
+
+        async fn notify_status_changed(&self) {}
+    }
+
+    fn make_test_coordinator() -> Arc<EngineCoordinator> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let data_dir = dir.path().to_path_buf();
+        std::mem::forget(dir);
+        let hardware = Arc::new(HardwareDetector::new(vec![]));
+        let compliance = DriverComplianceService::new();
+        let mut cfg = EngineConfig::default();
+        cfg.data_dir = data_dir;
+        let config = Arc::new(Mutex::new(cfg));
+        let proxy_state = ProxyState::new();
+        EngineCoordinator::new(hardware, compliance, vec![], config, proxy_state)
+    }
+
+    #[test]
+    fn test_classify_companion_draft_paths_separates_dspark_and_draft_with_existence_check() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let main_model = dir.path().join("Qwen3-7B-Q4_K_M.gguf");
+        let dspark_file = dir.path().join("Qwen3-7B-dspark.gguf");
+        let draft_file = dir.path().join("Qwen3-7B-draft-Q4_K_M.gguf");
+        let missing_draft = dir.path().join("Qwen3-7B-assistant.gguf");
+
+        std::fs::write(&main_model, b"main").unwrap();
+        std::fs::write(&dspark_file, b"dspark").unwrap();
+        std::fs::write(&draft_file, b"draft").unwrap();
+
+        let all_ggufs = vec![
+            (main_model.clone(), "Qwen3-7B-Q4_K_M.gguf".to_string()),
+            (dspark_file.clone(), "Qwen3-7B-dspark.gguf".to_string()),
+            (draft_file.clone(), "Qwen3-7B-draft-Q4_K_M.gguf".to_string()),
+        ];
+
+        let (dspark, draft) = classify_companion_draft_paths(&main_model, &all_ggufs);
+        assert_eq!(dspark.as_deref(), Some(dspark_file.to_string_lossy().as_ref()));
+        assert_eq!(draft.as_deref(), Some(draft_file.to_string_lossy().as_ref()));
+
+        let missing_only = vec![
+            (main_model.clone(), "Qwen3-7B-Q4_K_M.gguf".to_string()),
+            (missing_draft, "Qwen3-7B-assistant.gguf".to_string()),
+        ];
+        let (dspark2, draft2) = classify_companion_draft_paths(&main_model, &missing_only);
+        assert!(dspark2.is_none());
+        assert!(draft2.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_stopping_state_serializes_p0_admit_and_times_out_with_409() {
+        let coord = make_test_coordinator();
+
+        *coord.translation_lifecycle.lock().await = TranslationSidecarState::Stopping;
+        let err = coord
+            .wait_for_translation_stop_drain(Duration::from_millis(60))
+            .await
+            .expect_err("Stopping 超时应返回 409 EngineBusy");
+        assert_eq!(err.http_status_code(), 409);
+
+        let coord_bg = coord.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            *coord_bg.translation_lifecycle.lock().await = TranslationSidecarState::Idle;
+            coord_bg.translation_state_notify.notify_waiters();
+        });
+        coord
+            .wait_for_translation_stop_drain(Duration::from_millis(300))
+            .await
+            .expect("Stopping 在短队列内恢复 Idle 应放行");
+    }
+
+    #[tokio::test]
+    async fn test_stop_translation_active_lease_rejects_with_409_and_idle_fast_path() {
+        let coord = make_test_coordinator();
+
+        let idle_report = coord
+            .stop_translation_sidecar_with_probe(3, Duration::from_millis(5), |_| async { (false, None) })
+            .await
+            .expect("already stopped should succeed");
+        assert!(idle_report.stopped);
+        assert!(idle_report.reclaimed);
+        assert_eq!(idle_report.state, TranslationSidecarState::Idle);
+
+        let backend = StubLangBackend;
+        let lease_req = crate::hardware::AcquireModelSlotRequest {
+            holder: "subtitle-live-session".to_string(),
+            target_model: "hy-mt3".to_string(),
+            priority: crate::hardware::ModelSlotPriority::Foreground,
+            is_temporary: true,
+            lease_ttl_secs: Some(30),
+            allow_nested_override: false,
+            launch_profile: LaunchProfile::default(),
+            allow_coexist: false,
+            suspend_only: false,
+        };
+        coord
+            .arbiter
+            .model_broker()
+            .acquire_model_slot(lease_req, &backend)
+            .await
+            .expect("stub lease acquire should succeed");
+        let active_err = coord
+            .stop_translation_sidecar_with_probe(3, Duration::from_millis(5), |_| async { (true, Some(0)) })
+            .await
+            .expect_err("活跃字幕租约存在时必须拒绝停机");
+        assert_eq!(active_err.http_status_code(), 409);
+        assert!(active_err.to_string().contains("ERR_SUBTITLE_ACTIVE"));
+        let _ = coord
+            .arbiter
+            .model_broker()
+            .release_model_slot("subtitle-live-session", &backend)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn test_stop_translation_prove_reclaim_false_bounded_retries_and_keeps_degraded_state() {
+        let coord = make_test_coordinator();
+        let probe_calls = Arc::new(AtomicU32::new(0));
+        let probe_calls_ref = probe_calls.clone();
+
+        let report = coord
+            .stop_translation_sidecar_with_probe_inner(
+                3,
+                Duration::from_millis(5),
+                Some(42424),
+                move |_pid| {
+                    let calls = probe_calls_ref.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        (false, Some(0))
+                    }
+                },
+            )
+            .await
+            .expect("bounded retry failure should return degraded report, not error");
+
+        assert_eq!(probe_calls.load(Ordering::SeqCst), 3);
+        assert_eq!(report.attempts, 3);
+        assert!(!report.reclaimed);
+        assert_eq!(report.state, TranslationSidecarState::DegradedReclaimPending);
+        assert!(report.detail.contains("gpu:heavy"));
+        assert_eq!(
+            *coord.translation_lifecycle.lock().await,
+            TranslationSidecarState::DegradedReclaimPending
+        );
+
+        // Second attempt WITHOUT pid_override must NOT hit idle fast path while DegradedReclaimPending:
+        // it must reuse the saved pending_reclaim_translation_pid and re-verify via prove_reclaim!
+        let recover_calls = Arc::new(AtomicU32::new(0));
+        let recover_calls_ref = recover_calls.clone();
+        let recovered = coord
+            .stop_translation_sidecar_with_probe(
+                3,
+                Duration::from_millis(5),
+                move |pid| {
+                    let calls = recover_calls_ref.clone();
+                    async move {
+                        assert_eq!(pid, 42424, "DegradedReclaimPending 重试必须复用待回收 PID");
+                        let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                        (n >= 2, Some(-1400))
+                    }
+                },
+            )
+            .await
+            .expect("recovery should succeed");
+
+        assert_eq!(recovered.attempts, 2);
+        assert!(recovered.reclaimed);
+        assert_eq!(recovered.state, TranslationSidecarState::Idle);
+    }
+
+    #[tokio::test]
+    async fn test_prepare_engine_switch_returns_err_engine_busy_when_inflight_not_drained() {
+        let coord = make_test_coordinator();
+        coord.active_requests.store(1, Ordering::SeqCst);
+        let err = coord
+            .prepare_engine_switch(Duration::from_millis(40))
+            .await
+            .expect_err("在途请求未排空时必须返回 ERR_ENGINE_BUSY");
+        assert!(err.to_string().contains("ERR_ENGINE_BUSY"));
+        coord.active_requests.store(0, Ordering::SeqCst);
+    }
 }
