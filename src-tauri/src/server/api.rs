@@ -690,14 +690,14 @@ pub fn find_model_file(
 
     // 1. 若已经是存在且非伴随模型（mmproj/dspark/dflash/draft）的物理绝对路径或相对路径，直接采用
     let p = PathBuf::from(trimmed);
-    if p.is_absolute() && p.exists() {
+    if p.is_absolute() && p.is_file() {
         let nl = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if !is_companion_gguf_file(nl) {
             return Some(p);
         }
     }
     let joined = models_dir.join(trimmed);
-    if joined.exists() {
+    if joined.is_file() {
         let nl = joined.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if !is_companion_gguf_file(nl) {
             return Some(joined);
@@ -813,22 +813,24 @@ pub fn find_model_file(
         }
     }
 
-    // 5. 宽松匹配：文件名或路径中包含仓库短名（tail）并量化标签一致
+    // 5. 宽松匹配：文件名或路径中包含仓库短名（tail，兼容 `-`/`_`/`.` 分隔符差异，如 `-i1` vs `.i1`）并量化标签一致
     let repo_tail = repo_part.split('/').last().unwrap_or(repo_part);
     let repo_tail_clean = repo_tail.replace("-gguf", "").replace("-GGUF", "").to_lowercase();
-    let repo_tail_nounder = repo_tail_clean.replace('_', "-");
+    let repo_tail_sep_norm = repo_tail_clean.replace(['_', '.'], "-");
 
     let matched_by_tail = found_ggufs.iter().find(|(p, name)| {
         if is_companion_gguf_file(name) || has_conflicting_owner_repo(p) {
             return false;
         }
         let nl = name.to_lowercase();
+        let nl_sep_norm = nl.replace(['_', '.'], "-");
 
         let p_norm = p.to_string_lossy().replace('\\', "/").to_lowercase();
+        let p_sep_norm = p_norm.replace(['_', '.'], "-");
         let hit_tail = p_norm.contains(&repo_tail_clean)
-            || p_norm.contains(&repo_tail_nounder)
+            || p_sep_norm.contains(&repo_tail_sep_norm)
             || nl.contains(&repo_tail_clean)
-            || nl.contains(&repo_tail_nounder);
+            || nl_sep_norm.contains(&repo_tail_sep_norm);
 
         if !hit_tail {
             return false;
@@ -1272,64 +1274,34 @@ pub(crate) fn verify_model_artifacts(
     model_id: &str,
     is_multimodal: bool,
 ) -> (bool, bool) {
+    const MIN_MAIN_MODEL_BYTES: u64 = 10 * 1024 * 1024;
     if !models_dir.exists() {
         return (false, false);
     }
     let found_ggufs = collect_all_ggufs(models_dir);
     let model_id_lower = model_id.to_lowercase();
     let id_clean_source = model_id_lower.split('@').next().unwrap_or(&model_id_lower);
-
-    let (repo_part, tag_part) = match id_clean_source.split_once(':') {
-        Some((r, t)) => (r, Some(t)),
-        None => (id_clean_source, None),
-    };
+    let repo_part = id_clean_source.split_once(':').map(|(r, _)| r).unwrap_or(id_clean_source);
     let id_tail = repo_part.split('/').last().unwrap_or(repo_part);
     let id_clean = id_tail.replace("-gguf", "");
 
-    let tag_clean = tag_part.map(|t| t.trim_start_matches("ud-").to_string());
-
-    let requested_identity = extract_structured_repo_identity_from_id(model_id);
-    let mut main_model_path: Option<PathBuf> = None;
-
     // 1. 查找主模型（必须大于 10MB 且非伴随模型 mmproj/dspark/dflash/draft）
-    for (p, name) in &found_ggufs {
-        let nl = name.to_lowercase();
-        if is_companion_gguf_file(name) || !nl.ends_with(".gguf") {
-            continue;
-        }
-        if has_conflicting_structured_identity(
-            &requested_identity,
-            &extract_structured_repo_identity_from_path(&p.to_string_lossy()),
-        ) {
-            continue;
-        }
+    // 复用 find_model_file 统一口径：支持 ModelScope/HuggingFace 仓库目录结构、跨 owner 隔离、
+    // 紧凑量化归一（Q4_K_M vs q4km）以及 `-`/`_`/`.` 分隔符差异（如 `-i1-GGUF` vs `.i1-Q4_K_M.gguf`）。
+    let valid_main_ggufs: Vec<(PathBuf, String)> = found_ggufs
+        .iter()
+        .filter(|(p, name)| {
+            let nl = name.to_lowercase();
+            !is_companion_gguf_file(name)
+                && nl.ends_with(".gguf")
+                && std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) >= MIN_MAIN_MODEL_BYTES
+        })
+        .cloned()
+        .collect();
 
-        let file_size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        if file_size < 10 * 1024 * 1024 {
-            continue;
-        }
-
-        // 匹配确切文件名
-        if let Some(ref exact_file) = tag_part {
-            if exact_file.ends_with(".gguf") && nl == *exact_file {
-                main_model_path = Some(p.clone());
-                break;
-            }
-        }
-
-        // 检查 quant tag
-        let file_quant = extract_quant_tag_from_name(&nl);
-        let tag_ok = match (&tag_clean, &file_quant) {
-            (Some(expected), Some(actual)) => expected == actual,
-            (Some(expected), None) => nl.contains(expected),
-            (None, _) => true,
-        };
-
-        if tag_ok && (nl.contains(&id_clean) || id_clean.contains(&nl.replace(".gguf", ""))) {
-            main_model_path = Some(p.clone());
-            break;
-        }
-    }
+    let main_model_path = find_model_file(model_id, models_dir, &valid_main_ggufs).filter(|p| {
+        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) >= MIN_MAIN_MODEL_BYTES
+    });
 
     let main_exists = main_model_path.is_some();
     if !main_exists {
@@ -8959,6 +8931,103 @@ mod tests {
             !liquid_main,
             "LiquidAI 绝不可借用 seaeye 目录下同名 LFM3-VL-2B-Q4_K_M.gguf 判定主模型就绪"
         );
+    }
+
+    /// 回归测试：verify_model_artifacts 必须正确识别 ModelScope/HF 仓库中文件名与仓库名存在
+    /// 分隔符差异（如 `-i1-GGUF` 对应 `.i1-Q4_K_M.gguf`）、短文件名或紧凑量化（`q4km` vs `Q4_K_M`）的主模型文件
+    #[test]
+    fn test_verify_model_artifacts_imatrix_dot_and_repo_dir() {
+        let unique = format!(
+            "ff_verify_imatrix_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(unique);
+
+        // 1. ModelScope 真实仓库场景：仓库名含 `-i1-GGUF`，落盘文件名含 `.i1-Q4_K_M.gguf`
+        let repo_dir = root
+            .join("hub")
+            .join("models")
+            .join("seaeye")
+            .join("MiniCPM5-1B-Flawless-Peymandc-i1-GGUF");
+        std::fs::create_dir_all(&repo_dir).expect("create temp repo dir");
+        let gguf_path = repo_dir.join("MiniCPM5-1B-Flawless-Peymandc.i1-Q4_K_M.gguf");
+        let file = std::fs::File::create(&gguf_path).expect("create temp gguf");
+        file.set_len(11 * 1024 * 1024).expect("set temp gguf len");
+        drop(file);
+
+        let (matched_ms, _) = verify_model_artifacts(
+            &root,
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q4_K_M",
+            false,
+        );
+        let (wrong_quant, _) = verify_model_artifacts(
+            &root,
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q8_0",
+            false,
+        );
+
+        // 2. 短文件名 + 紧凑量化（q4km vs Q4_K_M）
+        let heretic_dir = root
+            .join("hub")
+            .join("models")
+            .join("zensignGG")
+            .join("MiniCPM5-1B-Claude-Opus-Fable5-V2-Thinking-heretic-GGUF");
+        std::fs::create_dir_all(&heretic_dir).expect("create heretic dir");
+        let heretic_path = heretic_dir.join("minicpm5_1b_heretic_q4km.gguf");
+        let hf = std::fs::File::create(&heretic_path).expect("create heretic gguf");
+        hf.set_len(11 * 1024 * 1024).expect("set heretic len");
+        drop(hf);
+
+        let (matched_compact, _) = verify_model_artifacts(
+            &root,
+            "zensignGG/MiniCPM5-1B-Claude-Opus-Fable5-V2-Thinking-heretic-GGUF:Q4_K_M",
+            false,
+        );
+
+        // 3. 根目录平铺文件（无 hub/models/owner/repo 层级，仅靠分隔符归一匹配）
+        let flat_root = root.join("flat_only");
+        std::fs::create_dir_all(&flat_root).expect("create flat dir");
+        let flat_path = flat_root.join("MiniCPM5-1B-Flawless-Peymandc.i1-Q4_K_M.gguf");
+        let ff = std::fs::File::create(&flat_path).expect("create flat gguf");
+        ff.set_len(11 * 1024 * 1024).expect("set flat len");
+        drop(ff);
+
+        let (matched_flat, _) = verify_model_artifacts(
+            &flat_root,
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q4_K_M",
+            false,
+        );
+
+        // 4. 小于 10MB 的残缺文件必须继续拦截
+        let tiny_root = root.join("tiny_only");
+        let tiny_dir = tiny_root
+            .join("hub")
+            .join("models")
+            .join("seaeye")
+            .join("MiniCPM5-1B-Flawless-Peymandc-i1-GGUF");
+        std::fs::create_dir_all(&tiny_dir).expect("create tiny dir");
+        let tiny_path = tiny_dir.join("MiniCPM5-1B-Flawless-Peymandc.i1-Q4_K_M.gguf");
+        let tf = std::fs::File::create(&tiny_path).expect("create tiny gguf");
+        tf.set_len(1024 * 1024).expect("set tiny len");
+        drop(tf);
+
+        let (matched_tiny, _) = verify_model_artifacts(
+            &tiny_root,
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q4_K_M",
+            false,
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(matched_ms, "ModelScope 仓库下 .i1-Q4_K_M.gguf 应判定主模型就绪");
+        assert!(!wrong_quant, "量化不匹配（Q8_0 vs Q4_K_M）绝不可误判就绪");
+        assert!(matched_compact, "仓库内短文件名 + 紧凑量化 q4km 应匹配 Q4_K_M");
+        assert!(matched_flat, "平铺目录下 .i1 与 -i1 分隔符差异应正确匹配");
+        assert!(!matched_tiny, "小于 10MB 的残缺文件必须判定未完成");
     }
 
     /// 验证 is_engine_dir_matching_backend 精准匹配后端，避免淘汰旧版本时误伤或遗漏
