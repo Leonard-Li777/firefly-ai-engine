@@ -741,9 +741,9 @@ pub fn find_model_file(
         )
     };
 
-    // 3. 优先检查冒号后是否直接指定了物理文件名（以 .gguf 结尾）
+    // 3. 优先检查冒号后是否直接指定了物理文件名（以 .gguf 结尾，大小写不敏感）
     if let Some(exact_file) = tag_part {
-        if exact_file.ends_with(".gguf") {
+        if exact_file.to_ascii_lowercase().ends_with(".gguf") {
             if let Some((p, _)) = found_ggufs.iter().find(|(p, name)| {
                 !is_companion_gguf_file(name)
                     && !has_conflicting_owner_repo(p)
@@ -814,38 +814,44 @@ pub fn find_model_file(
     }
 
     // 5. 宽松匹配：文件名或路径中包含仓库短名（tail，兼容 `-`/`_`/`.` 分隔符差异，如 `-i1` vs `.i1`）并量化标签一致
-    let repo_tail = repo_part.split('/').last().unwrap_or(repo_part);
-    let repo_tail_clean = repo_tail.replace("-gguf", "").replace("-GGUF", "").to_lowercase();
+    let repo_tail_lower = repo_part.split('/').last().unwrap_or(repo_part).to_lowercase();
+    let repo_tail_clean = repo_tail_lower
+        .strip_suffix("-gguf")
+        .unwrap_or(&repo_tail_lower);
     let repo_tail_sep_norm = repo_tail_clean.replace(['_', '.'], "-");
 
-    let matched_by_tail = found_ggufs.iter().find(|(p, name)| {
-        if is_companion_gguf_file(name) || has_conflicting_owner_repo(p) {
-            return false;
-        }
-        let nl = name.to_lowercase();
-        let nl_sep_norm = nl.replace(['_', '.'], "-");
-
-        let p_norm = p.to_string_lossy().replace('\\', "/").to_lowercase();
-        let p_sep_norm = p_norm.replace(['_', '.'], "-");
-        let hit_tail = p_norm.contains(&repo_tail_clean)
-            || p_sep_norm.contains(&repo_tail_sep_norm)
-            || nl.contains(&repo_tail_clean)
-            || nl_sep_norm.contains(&repo_tail_sep_norm);
-
-        if !hit_tail {
-            return false;
-        }
-
-        match &clean_tag {
-            Some(tag) => {
-                if let Some(fq) = extract_quant_tag_from_name(&nl) {
-                    return fq.replace('_', "") == *tag;
-                }
-                nl.replace('_', "").contains(tag)
+    let matched_by_tail = if repo_tail_clean.is_empty() {
+        None
+    } else {
+        found_ggufs.iter().find(|(p, name)| {
+            if is_companion_gguf_file(name) || has_conflicting_owner_repo(p) {
+                return false;
             }
-            None => true,
-        }
-    });
+            let nl = name.to_lowercase();
+            let nl_sep_norm = nl.replace(['_', '.'], "-");
+
+            let p_norm = p.to_string_lossy().replace('\\', "/").to_lowercase();
+            let p_sep_norm = p_norm.replace(['_', '.'], "-");
+            let hit_tail = p_norm.contains(repo_tail_clean)
+                || p_sep_norm.contains(&repo_tail_sep_norm)
+                || nl.contains(repo_tail_clean)
+                || nl_sep_norm.contains(&repo_tail_sep_norm);
+
+            if !hit_tail {
+                return false;
+            }
+
+            match &clean_tag {
+                Some(tag) => {
+                    if let Some(fq) = extract_quant_tag_from_name(&nl) {
+                        return fq.replace('_', "") == *tag;
+                    }
+                    nl.replace('_', "").contains(tag)
+                }
+                None => true,
+            }
+        })
+    };
 
     if let Some((p, _)) = matched_by_tail {
         return Some(p.clone());
@@ -1007,15 +1013,30 @@ fn scan_and_merge_models(
                 .next()
                 .unwrap_or("")
                 .to_lowercase();
-            let repo_tail_nogguf = repo_tail.replace("-gguf", "");
-            found_ggufs.iter().find(|(_, n)| {
+            let repo_tail_nogguf = repo_tail.strip_suffix("-gguf").unwrap_or(&repo_tail);
+            let repo_tail_sep_norm = repo_tail_nogguf.replace(['_', '.'], "-");
+            let entry_identity = extract_structured_repo_identity_from_id(&entry.id);
+            found_ggufs.iter().find(|(p, n)| {
+                if is_companion_gguf_file(n) {
+                    return false;
+                }
+                if has_conflicting_structured_identity(
+                    &entry_identity,
+                    &extract_structured_repo_identity_from_path(&p.to_string_lossy()),
+                ) {
+                    return false;
+                }
                 let nl = n.to_lowercase();
+                let nl_sep_norm = nl.replace(['_', '.'], "-");
                 !repo_tail_nogguf.is_empty()
-                    && nl.contains(&repo_tail_nogguf)
+                    && (nl.contains(repo_tail_nogguf) || nl_sep_norm.contains(&repo_tail_sep_norm))
                     && match &entry.quant {
-                        Some(q) => extract_quant_tag_from_name(&nl)
-                            .map(|fq| fq == q.to_lowercase())
-                            .unwrap_or(false),
+                        Some(q) => {
+                            let q_compact = q.to_lowercase().replace('_', "");
+                            extract_quant_tag_from_name(&nl)
+                                .map(|fq| fq.replace('_', "") == q_compact)
+                                .unwrap_or(false)
+                        }
                         None => false,
                     }
             })
@@ -1300,7 +1321,13 @@ pub(crate) fn verify_model_artifacts(
         .collect();
 
     let main_model_path = find_model_file(model_id, models_dir, &valid_main_ggufs).filter(|p| {
-        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) >= MIN_MAIN_MODEL_BYTES
+        let is_valid_gguf_name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_ascii_lowercase().ends_with(".gguf") && !is_companion_gguf_file(n))
+            .unwrap_or(false);
+        is_valid_gguf_name
+            && std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) >= MIN_MAIN_MODEL_BYTES
     });
 
     let main_exists = main_model_path.is_some();
@@ -1329,7 +1356,11 @@ pub(crate) fn verify_model_artifacts(
                 return true;
             }
         }
-        nl.contains(&id_clean) || (id_clean.contains("bonsai") && nl.contains("bonsai"))
+        let id_clean_sep_norm = id_clean.replace(['_', '.'], "-");
+        let nl_sep_norm = nl.replace(['_', '.'], "-");
+        nl.contains(&id_clean)
+            || nl_sep_norm.contains(&id_clean_sep_norm)
+            || (id_clean.contains("bonsai") && nl.contains("bonsai"))
     });
 
     (main_exists, mmproj_exists)
@@ -6630,15 +6661,20 @@ pub(crate) fn is_model_matching_active(model_id: &str, active_slot: Option<&str>
         }
     }
 
-    let target_tail = target_id
+    let target_tail_raw = target_id
         .rsplit('/')
         .next()
         .unwrap_or("")
         .split(':')
         .next()
-        .unwrap_or("")
-        .replace("-gguf", "");
-    !target_tail.is_empty() && act_id.contains(&target_tail)
+        .unwrap_or("");
+    let target_tail = target_tail_raw
+        .strip_suffix("-gguf")
+        .unwrap_or(target_tail_raw);
+    let target_tail_sep_norm = target_tail.replace(['_', '.'], "-");
+    let act_id_sep_norm = act_id.replace(['_', '.'], "-");
+    !target_tail.is_empty()
+        && (act_id.contains(target_tail) || act_id_sep_norm.contains(&target_tail_sep_norm))
 }
 
 /// 判断运行态记录的模型路径/标识是否指向待删除的模型文件或其所在目录。
@@ -7497,15 +7533,26 @@ pub fn is_same_model(target: &str, running: &str) -> bool {
 
     let t_stem = extract_stem(&t_base);
     let r_stem = extract_stem(&r_base);
+    let t_stem_sep_norm = t_stem.replace(['_', '.'], "-");
+    let r_stem_sep_norm = r_stem.replace(['_', '.'], "-");
+    let t_base_sep_norm = t_base.replace(['_', '.'], "-");
+    let r_base_sep_norm = r_base.replace(['_', '.'], "-");
 
-    if !t_stem.is_empty() && !r_stem.is_empty() && t_stem == r_stem {
+    if !t_stem.is_empty()
+        && !r_stem.is_empty()
+        && (t_stem == r_stem || t_stem_sep_norm == r_stem_sep_norm)
+    {
         return true;
     }
 
-    if !t_stem.is_empty() && r_base.contains(&t_stem) {
+    if !t_stem.is_empty()
+        && (r_base.contains(&t_stem) || r_base_sep_norm.contains(&t_stem_sep_norm))
+    {
         return true;
     }
-    if !r_stem.is_empty() && t_base.contains(&r_stem) {
+    if !r_stem.is_empty()
+        && (t_base.contains(&r_stem) || t_base_sep_norm.contains(&r_stem_sep_norm))
+    {
         return true;
     }
 
@@ -9021,6 +9068,60 @@ mod tests {
             false,
         );
 
+        // 5. 同名目录绝不可被 Step 1 误命中为文件（锁死 is_file()）
+        let dir_only_root = root.join("dir_only");
+        let fake_dir = dir_only_root.join("seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF");
+        std::fs::create_dir_all(&fake_dir).expect("create fake model dir");
+        let found_dir = find_model_file(
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF",
+            &dir_only_root,
+            &[],
+        );
+
+        // 6. 仅存在 >=10MB 伴生文件（mmproj / dspark）时不可判定主模型就绪
+        let comp_root = root.join("companion_only");
+        let comp_dir = comp_root
+            .join("hub")
+            .join("models")
+            .join("seaeye")
+            .join("MiniCPM5-1B-Flawless-Peymandc-i1-GGUF");
+        std::fs::create_dir_all(&comp_dir).expect("create companion dir");
+        for cname in [
+            "mmproj-MiniCPM5-1B-Flawless-Peymandc.i1-Q4_K_M.gguf",
+            "MiniCPM5-1B-dspark-Q4_K_M.gguf",
+        ] {
+            let cf = std::fs::File::create(comp_dir.join(cname)).expect("create companion gguf");
+            cf.set_len(11 * 1024 * 1024).expect("set companion len");
+            drop(cf);
+        }
+        let (matched_companion_only, _) = verify_model_artifacts(
+            &comp_root,
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q4_K_M",
+            false,
+        );
+
+        // 7. 同目录多量化并存时精确选择目标量化
+        let q8_path = repo_dir.join("MiniCPM5-1B-Flawless-Peymandc.i1-Q8_0.gguf");
+        let q8f = std::fs::File::create(&q8_path).expect("create q8 gguf");
+        q8f.set_len(11 * 1024 * 1024).expect("set q8 len");
+        drop(q8f);
+        let all_in_root = collect_all_ggufs(&root);
+        let found_q8 = find_model_file(
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q8_0",
+            &root,
+            &all_in_root,
+        );
+
+        // 8. 孪生门禁 is_model_matching_active / is_same_model 兼容平铺 `.i1` 与逻辑 `-i1`
+        let active_matches_dot = is_model_matching_active(
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q4_K_M",
+            Some("D:\\models\\MiniCPM5-1B-Flawless-Peymandc.i1-Q4_K_M.gguf"),
+        );
+        let same_model_dot = is_same_model(
+            "seaeye/MiniCPM5-1B-Flawless-Peymandc-i1-GGUF:Q4_K_M",
+            "D:\\models\\MiniCPM5-1B-Flawless-Peymandc.i1-Q4_K_M.gguf",
+        );
+
         let _ = std::fs::remove_dir_all(&root);
 
         assert!(matched_ms, "ModelScope 仓库下 .i1-Q4_K_M.gguf 应判定主模型就绪");
@@ -9028,6 +9129,11 @@ mod tests {
         assert!(matched_compact, "仓库内短文件名 + 紧凑量化 q4km 应匹配 Q4_K_M");
         assert!(matched_flat, "平铺目录下 .i1 与 -i1 分隔符差异应正确匹配");
         assert!(!matched_tiny, "小于 10MB 的残缺文件必须判定未完成");
+        assert!(found_dir.is_none(), "同名目录不可被 find_model_file 误命中");
+        assert!(!matched_companion_only, "仅含 >=10MB 伴生文件时不可误判主模型就绪");
+        assert_eq!(found_q8, Some(q8_path), "同目录多量化并存时应精确命中 Q8_0");
+        assert!(active_matches_dot, "is_model_matching_active 应兼容平铺 .i1 与逻辑 -i1");
+        assert!(same_model_dot, "is_same_model 应兼容平铺 .i1 与逻辑 -i1");
     }
 
     /// 验证 is_engine_dir_matching_backend 精准匹配后端，避免淘汰旧版本时误伤或遗漏

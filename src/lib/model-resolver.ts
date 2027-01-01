@@ -489,20 +489,27 @@ export function mergeScannedWithRecommended(recommendedList: ModelItem[], scanne
         return recTagNorm ? recTagNorm === mTagNorm : true
       }
 
-      // 策略 C: 物理文件路径（或文件名）包含模型核心仓库名且量化 tag 吻合
+      // 策略 C: 物理文件路径（或文件名）包含模型核心仓库名且量化 tag 吻合（兼容 `-`/`_`/`.` 分隔符差异，如 `-i1` vs `.i1`）
       const localPathNorm = (m.localPath || '').replace(/\\/g, '/').toLowerCase()
+      const localPathSepNorm = localPathNorm.replace(/[_.]/g, '-')
       const localFileNameLower = localFileName.toLowerCase()
+      const localFileNameNoExt = localFileNameLower.replace(/\.gguf$/, '')
+      const localFileNameSepNorm = localFileNameNoExt.replace(/[_.]/g, '-')
       const recTailClean = recTail.replace(/_/g, '-')
       const recTailUnder = recTail.replace(/-/g, '_')
+      const recTailNoGguf = recTail.replace(/-gguf$/, '')
+      const recTailSepNorm = recTailNoGguf.replace(/[_.]/g, '-')
       const matchesRepo =
         (localPathNorm && (
           localPathNorm.includes(recTail) ||
           localPathNorm.includes(recTailClean) ||
           localPathNorm.includes(recTailUnder) ||
-          localPathNorm.includes(recIdClean)
+          localPathNorm.includes(recIdClean) ||
+          (recTailSepNorm.length > 0 && localPathSepNorm.includes(recTailSepNorm))
         )) ||
         localFileNameLower.includes(recTail) ||
-        localFileNameLower.replace(/\.gguf$/, '').includes(recTail.replace(/-gguf$/, ''))
+        localFileNameNoExt.includes(recTailNoGguf) ||
+        (recTailSepNorm.length > 0 && localFileNameSepNorm.includes(recTailSepNorm))
 
       if (matchesRepo) {
         return recTagNorm ? recTagNorm === mTagNorm : true
